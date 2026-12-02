@@ -63,6 +63,20 @@
   `test/pc-updater.test.js`: the allowed git subcommands, the box job's name, useHttpPath read before the one ask, the
   token only after a 404 or 401 and then through the Actions API, one place that asks for it and one that sends it.
 
+## chart 1.63.1 (2026-12-02): the Bot tab back in line in the top bar (page only, no F5)
+
+In plain words (Anthony 2026-12-02, a screenshot of the top bar): the Bot tab sat lower than Chart and Legion and hung out
+under their pill. It now sits in the same row, at the same height, inside the pill.
+
+- **The cause** (`live/agent.css`): the Bot button's group kept a two-row grid from 1.51.0, an 11 px row for Praetorian's
+  caption over its two sides. The caption and the Agent side left the chart page with plan step 3.2, but the empty row
+  stayed, so the Bot button sat 11 px low and the group made the pill 37 px tall.
+- **The fix:** the group is one row (`.pr-tabs` a flex row, 26 px), the Bot button at the row's height. The thin line
+  before it and the button's own states (pressed, the alert) are unchanged. Measured in Chromium against the fake bridge
+  at 1920 and 1366 px: the Bot button's top now matches Chart's, and the pill is 32 px.
+- **Not in this release:** the new Bot tab (Eval, Funded and Personal rows) from the closing-the-loop plan replaces this
+  button in the next batch.
+
 ## chart 1.63.0 (2026-12-02): the setup tag on a fill, from The Desk (page only, no F5)
 
 In plain words (Anthony 2026-12-02, "Yes. That was the plan"): hovering a fill on the chart says the setup and the tag
