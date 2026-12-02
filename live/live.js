@@ -2387,7 +2387,11 @@ function mount(container, options) {
     // day (ChartBridge HtfStart) while the session opens at 18:00 the evening before, so a fill is placed six hours later,
     // for its bar only (its time and price are unchanged): an evening fill then sits on its own session's candle.
     const tf = TF[S.tf];
-    if (tf && tf.mode === 'htf' && tf.htf !== '4h') list = list.map(f => Object.assign({}, f, { t: f.t + SESSION_LEAD_S }));
+    if (tf && tf.mode === 'htf' && tf.htf !== '4h') {
+      const lead = f => Object.assign({}, f, { t: f.t + SESSION_LEAD_S });
+      list = list.map(lead);
+      groupMarks = groupMarks.map(lead);          // the group fill's hover finds its mark where it is drawn
+    }
     chart.setMarkers(list);
   }
   /* decimals needed to show every tick exactly: 0.25 -> 2, 0.1 -> 1, 1 -> 0 */

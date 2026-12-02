@@ -384,5 +384,5 @@ test('versions and the changelog (1.40.0, 1.41.0, 1.42.0, 1.42.1, 1.42.2, 1.42.3
 test('1.61.2: a fill on a 1D or 1W chart is placed on its own session\'s candle, nowhere else', () => {
   const src = read('live/live.js');
   assert.match(src, /const SESSION_LEAD_S = 6 \* 3600;/);
-  assert.match(src, /tf\.mode === 'htf' && tf\.htf !== '4h'\) list = list\.map\(f => Object\.assign\(\{\}, f, \{ t: f\.t \+ SESSION_LEAD_S \}\)\)/);
+  assert.match(src, /tf\.mode === 'htf' && tf\.htf !== '4h'\) \{\s*const lead = f => Object\.assign\(\{\}, f, \{ t: f\.t \+ SESSION_LEAD_S \}\);\s*list = list\.map\(lead\);\s*groupMarks = groupMarks\.map\(lead\);/);
 });
