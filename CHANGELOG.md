@@ -63,6 +63,16 @@
   `test/pc-updater.test.js`: the allowed git subcommands, the box job's name, useHttpPath read before the one ask, the
   token only after a 404 or 401 and then through the Actions API, one place that asks for it and one that sends it.
 
+## chart 1.61.2 (2026-12-02): a fill on the daily and weekly charts sits on its own session's candle (page only, no F5)
+
+In plain words: a 1D or 1W bar starts at 00:00 of its trading day (ChartBridge's `HtfStart`), while the session opens at
+18:00 the evening before. The page put a fill on the last bar starting at or before it, so a fill taken in the evening
+landed on the prior day's candle (Anthony 2026-11-30: "its showing on air over the prior candle"). On 1D and 1W only, a
+fill is now placed six hours later (`SESSION_LEAD_S`, `live/live.js` `applyMarkers`), for its bar only; its time and
+price are unchanged, and 4h and every intraday chart are as before. `live/COMPAT.json` `minChartBridge` stays 0.6.2.
+
+- Tests: `test/lifecycle.test.js` (the version, the COMPAT history, and the shift on 1D and 1W only).
+
 ## ChartBridge 0.6.26 and chart 1.61.1 (2026-11-27): after a cold start, the higher-timeframe bars and the tick charts come back by themselves; the Quote board after a holiday
 
 In plain words: HOME started cold at 09:39 ET on 2026-11-27, NinjaTrader at 09:42 with no session data. The Range 40 chart got

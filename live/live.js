@@ -1070,6 +1070,7 @@ const TF = {
   h4: { mode: 'htf', htf: '4h', sec: 4 * 3600, label: '4h' }, d1: { mode: 'htf', htf: '1D', sec: 86400, label: '1D' },
   w1: { mode: 'htf', htf: '1W', sec: 7 * 86400, label: '1W' },
 };
+const SESSION_LEAD_S = 6 * 3600;   // 1.61.2: 18:00 ET to the next day's 00:00, a 1D or 1W fill's placement
 const GLIDE = { smooth: { candle: 55, fit: 120, follow: 110 }, fast: { candle: 20, fit: 60, follow: 60 }, off: { candle: 0, fit: 0, follow: 0 } };
 /* One clock for the whole page (every chart, the workspace, the ticket link's stamps): it follows Windows clock fixes. */
 const PAGE_CLOCK = window.ChartLivePageClock || (window.ChartLivePageClock = LP.pageClock({ perfNow: () => performance.now(), wallNow: () => Date.now(), origin: performance.timeOrigin }).start());
@@ -2381,6 +2382,15 @@ function mount(container, options) {
     if (!S.layers.fills) {
       const pos = HOST && HT.root === D.root ? HT.position : null;
       list = OT.openEntryFills(mine, pos ? pos.qty : undefined);
+    }
+    // 1.61.2 (Anthony 2026-11-30, "its showing on air over the prior candle"): a 1D or 1W bar starts at 00:00 of its trading
+    // day (ChartBridge HtfStart) while the session opens at 18:00 the evening before, so a fill is placed six hours later,
+    // for its bar only (its time and price are unchanged): an evening fill then sits on its own session's candle.
+    const tf = TF[S.tf];
+    if (tf && tf.mode === 'htf' && tf.htf !== '4h') {
+      const lead = f => Object.assign({}, f, { t: f.t + SESSION_LEAD_S });
+      list = list.map(lead);
+      groupMarks = groupMarks.map(lead);          // the group fill's hover finds its mark where it is drawn
     }
     chart.setMarkers(list);
   }
