@@ -3225,7 +3225,10 @@ $('wsRing').addEventListener('click', e => {
   if (!b || !r || !views.has(r.v.panel.id)) { closeRing(); return; }
   const c = r.v.pane.chart, what = b.dataset.ring, name = r.v.panel.root + ' ' + W.tfLabel(r.v.panel.tf, r.v.panel.range);
   closeRing();
-  if (what === 'clear') { c.clearDrawings(); note('Drawings cleared on ' + name + '.', false); return; }
+  if (what === 'clear') {                                // 1.62.0: with The Desk's drawings, every layer turned off
+    if (r.v.pane.clearDrawings) r.v.pane.clearDrawings(); else c.clearDrawings();
+    note('Drawings cleared on ' + name + '.', false); return;
+  }
   for (const o of chartViews()) if (o !== r.v && o.pane.chart.getTool()) o.pane.chart.setTool(null);   // one armed tool at a time
   c.setTool(what);
   note(RING_NAMES[what] + ' on ' + name + '. Escape cancels.', false, 6000);

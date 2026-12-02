@@ -63,6 +63,30 @@
   `test/pc-updater.test.js`: the allowed git subcommands, the box job's name, useHttpPath read before the one ask, the
   token only after a 404 or 401 and then through the Actions API, one place that asks for it and one that sends it.
 
+## chart 1.62.0 (2026-12-02): drawings across charts, kept by The Desk (page only, no F5)
+
+In plain words (Anthony 2026-11-29: "mark up my larger time frame pivot zones, with labels on them and if I turn them
+on, I want to see them on my execution charts"): a price line, trend line or zone drawn on any chart of a market shows
+on every chart of that market, on every PC, because The Desk keeps them (NQ and MNQ are one market, ES and MES one).
+
+- The store (`live/drawings.js`, new, on the install list and loaded by every page with a chart): reads
+  `GET /api/chart-drawings?market=` when the instrument is chosen and every 30 s while nothing is being drawn or
+  selected; each edit sends only what changed (`PUT /api/chart-drawings`, `POST /api/chart-drawings/retire`). A drawing
+  taken off is retired on The Desk, never deleted, so a trade tagged at it keeps its tag. The first time The Desk has
+  none for a market, this browser's own drawings go up. With a Desk that does not answer (or an older one), the page
+  says so and shows this browser's copy, as before.
+- The engine (`src/chart-engine.js`): a drawing's label, width (1 to 4 px), line type (solid, dashed, dotted) and colour,
+  and a zone's fill, border and extend (runs on to the right edge); `updateDrawing(id, change)`,
+  `selectedDrawing()` and the `drawingSelect` event. A drawing without them draws exactly as before.
+- My levels (the Levels button in the drawing bar): every drawing of the market with its label, layer, on and off,
+  and the style of the selected one; layers (`PUT /api/chart-layers`) turn a set of drawings on or off on every chart.
+  Clear turns every layer of the market off (My levels turns them on again) instead of deleting.
+- The Desk's side is its migration 047 and `thedesk/chart_drawings.py`; its setup tag reads the drawings as "my level"
+  (no hindsight: only a drawing on the chart at the entry, with the shape it had then).
+- `live/COMPAT.json` `minChartBridge` stays 0.6.2. ChartBridge unchanged.
+- Tests: `test/drawings.test.js` (the market, the shapes to and from The Desk, the diff, the layers, the store against
+  a made-up Desk), `test/lifecycle.test.js` and `test/agent.test.js` (the version and the COMPAT history).
+
 ## chart 1.61.2 (2026-12-02): a fill on the daily and weekly charts sits on its own session's candle (page only, no F5)
 
 In plain words: a 1D or 1W bar starts at 00:00 of its trading day (ChartBridge's `HtfStart`), while the session opens at

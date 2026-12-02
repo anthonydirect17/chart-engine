@@ -51,6 +51,7 @@
     { "from": "live/multi-account.css", "to": "multi-account.css" },
     { "from": "live/workspace.css", "to": "workspace.css" },
     { "from": "live/accounts.js", "to": "accounts.js" },
+    { "from": "live/drawings.js", "to": "drawings.js" },
     { "from": "live/accounts.css", "to": "accounts.css" },
     { "from": "live/groups.js", "to": "groups.js" },
     { "from": "live/motion.js", "to": "motion.js" },
