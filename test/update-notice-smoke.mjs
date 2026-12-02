@@ -121,7 +121,7 @@ try {
   writeUpdate('build-b', Date.now() - 1000, { copied: '0.3.5' });   // the fake's hello says 0.3.4: F5 not pressed yet
   await poll(page);
   const n3 = await note(page);
-  check(n3 && /ChartBridge 0\.3\.5(: F5 when flat| copied: press F5 when flat)$/.test(n3.text) && await whole(page), 'ChartBridge copied, waiting for F5: ' + (n3 && n3.text));
+  check(n3 && /ChartBridge 0\.3\.5(: F5 when flat| copied: press F5 in NinjaTrader when flat)$/.test(n3.text) && await whole(page), 'ChartBridge copied, waiting for F5: ' + (n3 && n3.text));
   { const b3 = await boxes(page); check(samePlace(before.obar, b3.obar) && same(before.stage, b3.stage), 'still nothing moved with the longer notice' + (samePlace(before.obar, b3.obar) && same(before.stage, b3.stage) ? '' : ': ' + JSON.stringify([before, b3]))); }
   await page.screenshot({ path: path.join(out, 'update-notice-1920-chartbridge.png'), clip: { x: 0, y: 0, width: 1920, height: 100 } });
   // 1.16.0: the ChartBridge this page is connected to (its hello: 0.3.4) is already the copied version: no F5 note, at once

@@ -2598,6 +2598,10 @@ namespace NinjaTrader.NinjaScript.AddOns
                    ",\"reason\":" + CbJson.Str(s.Reason) + ",\"state\":" + CbJson.Str(state) + ",\"seenAt\":" + Ms(seen) + ",\"answeredAt\":" + Ms(answered) + "}";
         }
 
+        // 0.6.27 (plan step 5): the personal bot armed (any mode but shadow), for /diag copyGate. Read only; asked whether the switch is
+        // on or not (off, the mode stays shadow).
+        public static bool ArmedForCopy() { lock (Sync) return mode != "shadow"; }
+
         // /diag "bot" (only with the switch on): counts and state. Never the secret: only whether its file reads.
         public static string DiagJson()
         {

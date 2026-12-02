@@ -275,16 +275,25 @@ across fake restarts.
 
 ### Keep this PC up to date
 
-`nt8\update-pc.ps1` keeps the chart page on each trading PC (HOME, the laptop, WORK) up to date by itself, and gets a
-new ChartBridge ready for Anthony to install by hand. Windows PowerShell and git only; no admin, no Python, no token of
+`nt8\update-pc.ps1` keeps the chart page on each trading PC (HOME, the laptop, WORK) up to date by itself, and copies a
+new ChartBridge into NinjaTrader by itself when that is safe; Anthony presses F5. Windows PowerShell and git only; no admin, no Python, no token of
 its own (once the repo is private it reads CI with this PC's chart-engine token, the one git fetch uses: below).
 
 - **The page updates by itself.** The updater checks when you sign in and twice a day, at 9:00 AM and 5:00 PM New York
   time (Anthony, 2026-10-23: every updater checks twice a day and at sign-in). It installs the newest commit on `main` whose CI is green: `unit` on both ubuntu-latest and
   windows-latest (today's workflow), or `unit-windows` on HOMESERVER's runner (after the move below), and only when that page works with the ChartBridge compiled on this PC (`live/COMPAT.json`). An open
   page keeps running what it loaded, so an open trade is never disturbed.
-- **ChartBridge never installs by itself.** A new one is fetched and staged; Anthony installs it with one command while
-  flat, then presses F5.
+- **ChartBridge copies itself; F5 is Anthony's one hand step** (chart 1.64.0, ChartBridge 0.6.27; Anthony 2026-11-29:
+  "I am okay with the F5 being the only part that is not automated"). A new one is fetched and staged, and the scheduled
+  check copies it into `bin\Custom\AddOns` by itself, through the same all-or-nothing copy as `-InstallChartBridge` (the
+  files it replaces kept first, for `rollback-chartbridge`), only when it can tell all of these, and otherwise waits for its
+  next check, saying why: every account is flat with no working order, and no bot is armed (ChartBridge's own `/diag`
+  `copyGate`: no account not connected, the personal bot and every agent in Shadow), and the NinjaScript Editor is closed
+  (no window of NinjaTrader titled NinjaScript Editor: an open editor compiles as soon as a file changes). It asks again
+  just before the first file is replaced. Anything it cannot read is "could not tell", and could not tell always waits.
+  It never compiles: the page then says **ChartBridge x.y.z copied: press F5 in NinjaTrader when flat** until the
+  compiled version is the new one. A ChartBridge older than 0.6.27 cannot answer the gate, so the first one, 0.6.27,
+  goes in by hand once (`-InstallChartBridge`, below), as before. `status` and `check` print what the gate says now.
 - **Your clone is never moved.** The updater only fetches `main` and stages what it needs under `updater\staged\`; it
   never checks out, pulls or merges. Pull the clone yourself when you want to (that changes nothing the task runs).
 - **The task runs its own copy** of the updater, `updater\bin\update-pc.ps1`: always the file of a commit on `main`
@@ -407,10 +416,15 @@ For example `powershell -NoProfile -ExecutionPolicy Bypass -File $u status`. It 
 it never moves them; it never reloads anything):
 
 - **Update ready: reload when flat**: new page files are installed. Reload the page when flat to use them.
-- **ChartBridge x.y.z ready to install (flat, then F5)**: a new ChartBridge is staged. Nothing happens until Anthony
-  installs it (below). A Windows notification says the same once, and so do `update.log` and `status.json`.
-- **ChartBridge x.y.z copied: press F5 when flat**: it was copied; it runs after F5 in the NinjaScript Editor. The note goes as soon as
-  the ChartBridge the page is connected to says it is x.y.z or newer (1.16.0).
+- **ChartBridge x.y.z waits to copy itself: not flat** (or: a bot is armed; close the NinjaScript Editor; held after a
+  rollback; could not tell): a new ChartBridge is staged, and the last check did not copy it, for that reason. It copies
+  itself at the next check (sign-in, 9:00 AM or 5:00 PM) once every answer is yes. `status` says the reason in full.
+  A Windows notification says once that it is ready, and so do `update.log` and `status.json`.
+- **ChartBridge x.y.z ready to install (flat, then F5)**: a new ChartBridge is staged by an updater that does not copy
+  it by itself (older than chart 1.64.0), or a check that did not reach the copy. Anthony installs it (below).
+- **ChartBridge x.y.z copied: press F5 in NinjaTrader when flat**: it was copied (by itself or by hand); it runs after F5
+  in the NinjaScript Editor. The note goes as soon as the ChartBridge the page is connected to says it is x.y.z or newer
+  (1.16.0). A Windows notification says the same once when it copied itself.
 - **Page files are being updated: do not reload yet**: files are being replaced right now (a few seconds).
 - **Page update cut off: run update-pc.ps1 status**: an install was cut off (a power loss, a closed lid). Do not
   reload. The next check repairs it by itself; when flat you can run `repair` (page files only, never ChartBridge).
@@ -424,8 +438,9 @@ it never moves them; it never reloads anything):
 
 On a narrow window the notice is shortened ("Update ready"); hovering it shows the whole text.
 
-**Install a new ChartBridge** (while flat in every account, with the NinjaScript Editor closed: an open editor compiles
-as soon as a file changes):
+**Install a new ChartBridge by hand** (while flat in every account, with the NinjaScript Editor closed: an open editor
+compiles as soon as a file changes). The scheduled check does this by itself when it can tell it is safe (above); by hand
+it is the first 0.6.27, a version held after a rollback, or now rather than at the next check:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File $u -InstallChartBridge
@@ -461,7 +476,8 @@ once (type `y`). Each install records the set it kept and every file's sha256 in
 saying why, when that record is missing (a set kept by an older updater), the set is gone or incomplete, a file does not
 match its sha256, AddOns changed since that install, or the kept set is the same as AddOns (an install run twice keeps the
 earlier set). The files it replaces are kept first, so running it again goes forward again. It never changes the page
-(`rollback` does that).
+(`rollback` does that). The version it went back from (and anything older) never copies itself again; a newer one on
+`main` does, and `-InstallChartBridge` by hand ends the hold.
 
 **Pause, roll back, and the rest:**
 

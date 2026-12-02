@@ -1136,6 +1136,15 @@ trades; 0 when NinjaTrader's was kept, -1 when there was none), `ntTailVolume` a
 NinjaTrader's and rebuilt from trades; null when not compared); and `accounts`: one row per watched account with `name`, `connection` (status),
 `executions`, `orders`, `positions` (counts NinjaTrader holds) and `fillEvents`, `orderEvents`,
 `positionEvents` (events seen). Account names are in this local page; never copy them into reports.
+`copyGate` (0.6.27, plan step 5: what the PC updater, `nt8/update-pc.ps1`, asks before it copies a new ChartBridge into
+AddOns by itself; counts only, never a name; read only): `listed` (the accounts NinjaTrader lists, Backtest and Playback
+never counted), `notKnown` (listed accounts not Connected now, plus accounts seen Connected this run that NinjaTrader no
+longer lists: their positions and orders cannot be seen), `positions` (Connected accounts with a position in any
+contract, long, short or a quantity), `working` (Connected accounts with an order that may still fill: any state that is
+not done), `botArmed` (the personal bot in any mode but shadow), `agentsArmed` (agents in any mode but shadow, or about to
+get a saved Auto back). A failure reads `{"error": "..."}`. The updater copies only with `listed` 1 or more, every count
+0 and `botArmed` false (and no NinjaScript Editor window open, which it reads itself); anything missing or not read
+makes it wait.
 `sides` (0.3.4, see Trade side): one entry per instrument with `live` (null before its first quote or trade:
 `trades`, `aggressor`, `bidAsk`, `tickRule`, `none` counts since the start, `liveTieChanged` (trades the other tie rule,
 a quote at the trade's own time counts, would call differently), `quoteAfterTrade` (trades whose latest-arrived

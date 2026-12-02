@@ -352,6 +352,21 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
         }
 
+        // 0.6.27 (plan step 5): how many accounts seen Connected this run are not among `listed` (the names NinjaTrader lists now): their
+        // positions and orders cannot be seen, so the PC updater's copy gate (/diag copyGate) counts them as not known. Never a name out.
+        public static int SeenNotListed(ICollection<string> listed)
+        {
+            lock (Mem) return EverConnected.Count(n => !listed.Contains(n));
+        }
+
+        // 0.6.27 (plan step 5): for /diag copyGate, one account: a position in any contract (long, short or a quantity; a row
+        // NinjaTrader lists as null counts) and an order that may still fill (any state not done; a null row counts). Read only.
+        public static void ExposureForCopy(Account a, out bool held, out bool open)
+        {
+            lock (a.Positions) held = a.Positions.Any(p => p == null || p.MarketPosition != MarketPosition.Flat || p.Quantity != 0);
+            lock (a.Orders) open = a.Orders.Any(o => o == null || ChartBridgeOrders.AgentMayFillState(o.OrderState));
+        }
+
         // 0.5.1: an account Connected now is marked seen (and its time kept, saved at most once an hour); then whether it has been
         // seen this session. For ChartBridgeServer.WatchAccounts (the fills) and the lists. Never Backtest or Playback.
         public static bool SeenConnected(Account a)
