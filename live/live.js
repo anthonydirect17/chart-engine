@@ -1196,6 +1196,7 @@ function markup(p, o) {
       <button type="button" class="btn" id="${p}toolTrend" aria-pressed="false" title="Trend line: click two points or drag">Trend line</button>
       <button type="button" class="btn" id="${p}toolHline" aria-pressed="false" title="Horizontal line: click a price">Price line</button>
       <button type="button" class="btn" id="${p}clearDraw" title="Remove all drawings on this instrument">Clear</button>
+      <button type="button" class="btn" id="${p}levelsBtn" title="My levels: every drawing of this market, its layer, label and style">Levels</button>
     </div>
 
     <div class="group">
@@ -1338,6 +1339,16 @@ function mount(container, options) {
     get(k, d) { const v = prefs.raw.get(k); return v === null ? d : v; },
     set(k, v) { prefs.raw.set(k, v); },
   };
+  /* 1.62.0, drawings across charts (live/drawings.js): The Desk keeps them, one set a market (NQ and MNQ one), so every
+     chart, pane and PC of the market shows the same; this browser's copy stays as the fallback and the first upload */
+  const DWC = typeof window !== 'undefined' && window.DeskDrawings ? window.DeskDrawings : null;
+  let drawLayer = store.get('live-draw-layer', DWC ? DWC.DEFAULT_LAYER : 'My levels');
+  let dwPanel = null;
+  const DW = DWC ? DWC.createStore({
+    root: null,
+    onShown: list => { chart.setDrawings(list); store.set(drawingsKey(D.root), list); if (dwPanel) dwPanel.refresh(); },
+    onState: w => { if (w) setStatus(w, 'warn'); },
+  }) : null;
 
   /* exchange clock: New York wall time as bar-time seconds; the offset is refreshed every minute */
   let etOffset = U.zoneSeconds(Date.now() / 1000) - Date.now() / 1000;
@@ -1456,7 +1467,17 @@ function mount(container, options) {
       chart.setBars([], { barSeconds: TF[S.tf].sec });
       chart.setLevels([]);
     }
-    chart.setDrawings(store.get(drawingsKey(root), []));
+    const localDrawings = store.get(drawingsKey(root), []);
+    chart.setDrawings(localDrawings);
+    if (DW) {                                             // 1.62.0: The Desk's set; the first time, this browser's goes up
+      DW.setRoot(root);
+      DW.load(root).then(ok => {
+        if (ok && D.root === root && !DW.list().length && Array.isArray(localDrawings) && localDrawings.length) {
+          DW.changed(localDrawings, { layer: drawLayer, tf: S.tf });
+          chart.setDrawings(localDrawings);
+        }
+      });
+    }
     applyMarkers();
     if (HOST) renderHost();
   }
@@ -2891,7 +2912,19 @@ function mount(container, options) {
     legendAt = e;                                         // the bar under the crosshair (else the newest), for the Data Box
     if (barSubs.size) barChanged();
   });
-  chart.on('drawings', list => store.set(drawingsKey(D.root), list));
+  chart.on('drawings', list => {
+    store.set(drawingsKey(D.root), list);
+    if (DW && DW.market()) DW.changed(list, { layer: drawLayer, tf: S.tf }).then(() => { if (dwPanel) dwPanel.refresh(); });
+  });
+  chart.on('drawingSelect', id => { if (dwPanel) dwPanel.select(id); });
+  /* 1.62.0: Clear with The Desk's drawings turns every layer of the market off (My levels turns them on again): one
+     click never wipes the market's levels on every chart */
+  function clearDrawings() {
+    if (!DW || !DW.market()) { chart.clearDrawings(); return; }
+    const names = new Set(DW.layers().map(l => l.name).concat(DW.list().map(e => e.layer || DWC.DEFAULT_LAYER)));
+    for (const n of names) DW.setLayer(n, false);
+    setStatus('Every layer is off on ' + DW.market() + '. Levels turns them on again.');
+  }
 
   /* ---------------- the Data Box (1.16.0, Anthony: the workspace's panel): what a host shows of the bar under the crosshair,
      else the newest. Nothing is worked out unless a host listens (onBar); then once per change of the legend (after a draw
@@ -3923,7 +3956,14 @@ function mount(container, options) {
   $('acctPick').addEventListener('change', e => pickViewAccount(e.target.value));
   $('toolTrend').addEventListener('click', () => chart.setTool(chart.getTool() === 'trend' ? null : 'trend'));
   $('toolHline').addEventListener('click', () => chart.setTool(chart.getTool() === 'hline' ? null : 'hline'));
-  $('clearDraw').addEventListener('click', () => chart.clearDrawings());
+  $('clearDraw').addEventListener('click', clearDrawings);
+  if (DWC && DW) {
+    dwPanel = DWC.mountPanel({ doc: document, host: rootEl, chart, store: DW, fmt: p => Number(p).toFixed(precisionOf()),
+      layerNow: () => drawLayer, setLayerNow: n => { drawLayer = n; store.set('live-draw-layer', n); } });
+    $('levelsBtn').addEventListener('click', () => dwPanel.toggle());
+    cleanups.push(DW.poll(() => !chart.getTool() && !chart.selectedDrawing()));
+    cleanups.push(() => dwPanel.destroy());
+  } else $('levelsBtn').hidden = true;
   $('resetBtn').addEventListener('click', () => chart.reset());
   syncButtons();
   syncAccounts();
@@ -4060,7 +4100,7 @@ function mount(container, options) {
     } finally { colorsQuiet = false; }
   }
   colorsLive = true;
-  return { destroy, chart, element: rootEl, paneId: PANE, setIndicatorOption, indicatorOptions: id => Object.assign({}, Object.prototype.hasOwnProperty.call(S.options, id) ? S.options[id] : {}),
+  return { destroy, chart, element: rootEl, paneId: PANE, clearDrawings, setIndicatorOption, indicatorOptions: id => Object.assign({}, Object.prototype.hasOwnProperty.call(S.options, id) ? S.options[id] : {}),
     setView, view: () => ({ root: S.root, tf: S.tf, range: ranges[S.root] }), refreshSettings, refreshColors, setTrade,
     indicators: $('indWrap'), chips: $('indChips'), colors: themePanel.element,
     /** For a host that shows one status line for all its charts: this chart's delays (medians, ms) and frame rate. */

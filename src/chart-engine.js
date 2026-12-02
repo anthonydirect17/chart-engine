@@ -1438,7 +1438,7 @@ function create(container, options) {
   let labelFirst = null, prevOd = null;                    // prevOd: the pressed order's { id, off } as the last frame drew it (1.39.1)
   const lineTop = y => clamp(y - ORDER_LH / 2, 0, Math.max(0, plotH - ORDER_LH));   // the top of a label drawn at its line
   const pendingMoves = new Map();          // order id -> price asked for, until the next setOrders
-  const listeners = { bubble: [], legend: [], live: [], drawings: [], tool: [], orderMove: [], orderCancel: [], orderPlace: [], orderPlanAdd: [], orderPressOff: [], error: [], paneResize: [], scaleLock: [], fitOrders: [], drawn: [], room: [] };
+  const listeners = { bubble: [], legend: [], live: [], drawings: [], drawingSelect: [], tool: [], orderMove: [], orderCancel: [], orderPlace: [], orderPlanAdd: [], orderPressOff: [], error: [], paneResize: [], scaleLock: [], fitOrders: [], drawn: [], room: [] };
   const emit = (ev, arg) => { for (const fn of listeners[ev]) { try { fn(arg); } catch (e) { setTimeout(() => { throw e; }); } } };
 
   const AXIS_W = o.axisWidth, TIME_H = o.timeAxisHeight;
@@ -1534,7 +1534,8 @@ function create(container, options) {
            stays a pan */
         const r = zoneRect(d), xs = [r.x0, r.x1], ys = [r.y0, r.y1];
         for (const cx of xs) for (const cy of ys) if (Math.hypot(p.x - cx, p.y - cy) <= 7) return { d, part: (cx === r.xa ? 'a' : 'b') + (cy === r.ya ? 'a' : 'b') };
-        const inX = p.x >= r.x0 - 5 && p.x <= r.x1 + 5, inY = p.y >= r.y0 - 5 && p.y <= r.y1 + 5;
+        const xEnd = d.extend ? Math.max(r.x1, plotW) : r.x1;      // 1.62.0: an extended zone is hit where it is drawn
+        const inX = p.x >= r.x0 - 5 && p.x <= xEnd + 5, inY = p.y >= r.y0 - 5 && p.y <= r.y1 + 5;
         const onEdge = (inY && (Math.abs(p.x - r.x0) <= 5 || Math.abs(p.x - r.x1) <= 5)) || (inX && (Math.abs(p.y - r.y0) <= 5 || Math.abs(p.y - r.y1) <= 5));
         if (onEdge || (d.id === selectedId && inX && inY)) return { d, part: 'body' };
       }
@@ -1564,6 +1565,17 @@ function create(container, options) {
     return parent ? roundTo(orderPrice(parent) + ord.plan.offset * o.tick, o.tick) : ord.price;
   };
   const cloneDrawing = d => JSON.parse(JSON.stringify(d));
+  /* 1.62.0 (Anthony 2026-11-29: "more options for line sizes, types, colors ext. Same for drawing zones or boxes"): a
+     drawing's own style, kept on it: width 1 to 4, dash solid | dashed | dotted, a label, and for a zone fill (0 to 1),
+     border (false: none) and extend (right, to the plot's edge). Any other field rides along untouched (the page's). */
+  const DASHES = { dashed: [6, 4], dotted: [2, 3] };
+  const dashOf = k => DASHES[k] || [];
+  function drawLabel(text, x, y, col, base) {
+    ctx.save(); ctx.font = '500 11px ' + T.fontMono; ctx.textBaseline = base; ctx.fillStyle = col;
+    ctx.fillText(String(text).slice(0, 40), x, y); ctx.restore();
+  }
+  let selectedSent = null;                                      // 1.62.0: the selection told to the page once a change
+  function selectionChanged() { if (selectedSent !== selectedId) { selectedSent = selectedId; emit('drawingSelect', selectedId); } }
   function drawingsChanged() { emit('drawings', drawings.map(cloneDrawing)); }
   function setToolInternal(t) { if (tool !== t) { tool = t; draft = null; emit('tool', tool); } dirty = true; }
   function finishDraft() {
@@ -2523,12 +2535,17 @@ function create(container, options) {
     if (drawings.length || draft) {
       for (const d of draft ? drawings.concat([draft]) : drawings) {
         if (d.type !== 'zone') continue;
-        const r = zoneRect(d), lw = Math.max(1, Math.round(dpr)), col = d.color || T.drawing;
+        const r = zoneRect(d), lw = Math.max(1, Math.round(dpr)) * (d.width || 1), col = d.color || T.drawing;
+        if (d.extend) r.x1 = Math.max(r.x1, plotW);                 // 1.62.0: extend right, to the plot's edge
         if (r.x1 < 0 || r.x0 > plotW || r.y1 < 0 || r.y0 > plotH) continue;
         const x0 = crisp(r.x0, lw), x1 = crisp(r.x1, lw), y0 = crisp(r.y0, lw), y1 = crisp(r.y1, lw);
-        ctx.fillStyle = rgba(col, d.id === selectedId || d === draft ? 0.16 : 0.10); ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
-        ctx.strokeStyle = col; ctx.globalAlpha = 0.85; ctx.lineWidth = lw / dpr; ctx.setLineDash([]);
-        ctx.strokeRect(x0, y0, x1 - x0, y1 - y0); ctx.globalAlpha = 1;
+        const fill = typeof d.fill === 'number' ? d.fill : 0.10;    // 1.62.0: the fill's strength, 0 to 1
+        ctx.fillStyle = rgba(col, Math.min(1, fill + (d.id === selectedId || d === draft ? 0.06 : 0))); ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+        if (d.border !== false) {
+          ctx.strokeStyle = col; ctx.globalAlpha = 0.85; ctx.lineWidth = lw / dpr; ctx.setLineDash(dashOf(d.dash));
+          ctx.strokeRect(x0, y0, x1 - x0, y1 - y0); ctx.globalAlpha = 1; ctx.setLineDash([]);
+        }
+        if (d.label) drawLabel(d.label, Math.max(x0, 0) + 4, y0 + 3, col, 'top');
       }
     }
 
@@ -2668,14 +2685,17 @@ function create(container, options) {
       const handle = (x, y) => { ctx.fillStyle = T.bg; ctx.fillRect(x - 3.5, y - 3.5, 7, 7); ctx.strokeRect(x - 3.5, y - 3.5, 7, 7); };
       for (const d of all) {
         const sel = d.id === selectedId || d === draft, col = d.color || T.drawing;
-        ctx.strokeStyle = col; ctx.lineWidth = sel ? 2 : 1.5; ctx.setLineDash([]);
+        const w = d.width ? d.width + (sel ? 0.5 : 0) : (sel ? 2 : 1.5);         // 1.62.0: width 1 to 4, dash
+        ctx.strokeStyle = col; ctx.lineWidth = w; ctx.setLineDash(dashOf(d.dash));
         if (d.type === 'hline') {
           const y = yOf(d.price);
-          ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(plotW, y); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(plotW, y); ctx.stroke(); ctx.setLineDash([]);
+          if (d.label) drawLabel(d.label, 6, y - 3, col, 'bottom');
           if (sel) { ctx.lineWidth = 1.5; handle(plotW / 2, y); }
         } else if (d.type === 'trend') {
           const ax = xOf(idxOfTime(d.a.t)), ay = yOf(d.a.p), bx = xOf(idxOfTime(d.b.t)), by = yOf(d.b.p);
-          ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke(); ctx.setLineDash([]);
+          if (d.label) drawLabel(d.label, bx + 4, by - 3, col, 'bottom');
           if (sel) { ctx.lineWidth = 1.5; handle(ax, ay); handle(bx, by); }
         } else if (d.type === 'zone' && sel && d !== draft) {      // the box is drawn behind the candles; its corners on top
           const r = zoneRect(d); ctx.lineWidth = 1.5;
@@ -3426,7 +3446,7 @@ function create(container, options) {
       const t0 = performance.now();
       const moving = step(dt, now);
       if (moving || dirty) {
-        dirty = false; draw(now);
+        dirty = false; draw(now); selectionChanged();
         const cost = performance.now() - t0;
         emaDraw = emaDraw * 0.92 + cost * 0.08;
         const gap = now - lastDraw;
@@ -3645,6 +3665,15 @@ function create(container, options) {
     getTool() { return tool; },
     setDrawings(list) { drawings = (list || []).filter(d => d && (d.type === 'hline' || d.type === 'trend' || d.type === 'zone')).map(cloneDrawing); selectedId = null; draft = null; dirty = true; },
     getDrawings() { return drawings.map(cloneDrawing); },
+    /** 1.62.0: change one drawing's own fields (its style, label or the page's), never its points; emits 'drawings'. */
+    updateDrawing(id, patch) {
+      const d = drawings.find(x => x.id === id);
+      if (!d || !patch || typeof patch !== 'object') return false;
+      for (const [k, v] of Object.entries(patch)) if (!['id', 'type', 'a', 'b', 'price'].includes(k)) { if (v === undefined) delete d[k]; else d[k] = v; }
+      drawingsChanged(); dirty = true; return true;
+    },
+    /** 1.62.0: the selected drawing (a copy), or null. 'drawingSelect' tells each change of selection with its id. */
+    selectedDrawing() { const d = drawings.find(x => x.id === selectedId); return d ? cloneDrawing(d) : null; },
     deleteSelected() { if (!selectedId) return false; drawings = drawings.filter(d => d.id !== selectedId); selectedId = null; drawingsChanged(); dirty = true; return true; },
     clearDrawings() { drawings = []; selectedId = null; draft = null; drawingsChanged(); dirty = true; },
     setBarSeconds(sec) { o.barSeconds = sec; dirty = true; },
