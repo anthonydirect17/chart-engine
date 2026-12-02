@@ -1349,6 +1349,17 @@ function mount(container, options) {
     onShown: list => { chart.setDrawings(list); store.set(drawingsKey(D.root), list); if (dwPanel) dwPanel.refresh(); },
     onState: w => { if (w) setStatus(w, 'warn'); },
   }) : null;
+  /* 1.63.0, the setup tag on a fill (live/fill-tags.js): The Desk's tag of the fill's trade on hover, its fix on a click */
+  const FTC = typeof window !== 'undefined' && window.FillTags ? window.FillTags : null;
+  const FT = FTC ? FTC.createStore({}) : null;
+  let ftMenu = null;
+  let drawnMarks = [];                                 // the fills drawn now (not a group's): the tag's hover finds them
+  function loadTags() {
+    if (!FT || !D.root) return;
+    const bs = chart.bars();
+    if (!bs.length) return;
+    FT.load(D.root, FTC.windowOf(bs[0].t, bs[bs.length - 1].t));
+  }
 
   /* exchange clock: New York wall time as bar-time seconds; the offset is refreshed every minute */
   let etOffset = U.zoneSeconds(Date.now() / 1000) - Date.now() / 1000;
@@ -1480,6 +1491,7 @@ function mount(container, options) {
     }
     applyMarkers();
     if (HOST) renderHost();
+    if (FT) setTimeout(loadTags, 1500);                  // 1.63.0: the fills' tags once the bars are in
   }
 
   function tfSeconds() { return TF[S.tf].sec; }
@@ -2341,7 +2353,7 @@ function mount(container, options) {
   /* ---------------- fills */
   function addFill(f) {
     if (!f || !f.id) return;
-    fills.set(f.account + '|' + f.id, { t: f.t, price: f.p, side: f.side, qty: f.qty, root: f.root, name: f.name, account: f.account });
+    fills.set(f.account + '|' + f.id, { t: f.t, price: f.p, side: f.side, qty: f.qty, root: f.root, name: f.name, account: f.account, id: f.id });
     if (f.account && !accountsSeen.has(f.account)) { accountsSeen.add(f.account); syncAccounts(); }
   }
   /* Accounts known to this chart (ChartBridge's list and any with fills), those with fills first. */
@@ -2413,6 +2425,7 @@ function mount(container, options) {
       list = list.map(lead);
       groupMarks = groupMarks.map(lead);          // the group fill's hover finds its mark where it is drawn
     }
+    drawnMarks = grp ? [] : list;
     chart.setMarkers(list);
   }
   /* decimals needed to show every tick exactly: 0.25 -> 2, 0.1 -> 1, 1 -> 0 */
@@ -2733,6 +2746,56 @@ function mount(container, options) {
    */
   const BOTH_KEYS = 'Ctrl and Shift together: nothing was sent. Shift+click buys; Shift+right click or Ctrl+click sells.';
   let lastUp = null;
+  /* 1.63.0, the setup tag on a fill (live/fill-tags.js): on every chart page with fills, hosted or not */
+  function setupFillTags() {
+    const host = $('chart'), cv = host.querySelector('canvas');
+    if (!cv || !FT) return;
+    /* 1.63.0: the fill drawn under the mouse (within 8 px of its tip) that The Desk knows, or null */
+    function fillAt(pt) {
+      if (!FT || !drawnMarks.length) return null;
+      const bs = chart.bars();
+      if (!bs.length) return null;
+      const idx = t => { let lo = 0, hi = bs.length - 1; if (t < bs[0].t) return 0; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (bs[mid].t <= t) lo = mid; else hi = mid - 1; } return lo; };
+      for (const m of drawnMarks) {
+        if (!m.id) continue;
+        const x = chart.barToX(idx(m.t)), y = chart.priceToY(m.price);
+        if (Math.abs(x - pt.x) <= 8 && Math.abs(y - pt.y) <= 10) {
+          const trade = FT.tradeOf(m.id);
+          if (trade) return { mark: m, trade, x, y };
+        }
+      }
+      return null;
+    }
+    function fillTagTip(pt) { const hit = fillAt(pt); return hit ? FTC.tagText(hit.trade) : ''; }
+    /* 1.63.0: a plain click on a fill The Desk knows (no key held, no tool, no drag): the tag's one-click fix */
+    let tagDown = null;
+    host.addEventListener('pointerdown', e => {
+      tagDown = e.target === cv && e.button === 0 && !e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey && e.pointerType !== 'touch'
+        ? { x: e.clientX, y: e.clientY } : null;
+    }, true);
+    host.addEventListener('click', e => {
+      const d = tagDown; tagDown = null;
+      if (!d || !FT || !ftMenu || e.target !== cv || chart.getTool()) return;
+      if (Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) > 3) return;
+      const r = cv.getBoundingClientRect(), pt = { x: e.clientX - r.left, y: e.clientY - r.top };
+      const hit = fillAt(pt);
+      if (!hit) return;
+      const hr = rootEl.getBoundingClientRect();
+      ftMenu.open(e.clientX - hr.left + 8, e.clientY - hr.top + 8, hit.trade, play => {
+        FT.fix(hit.mark.id, play).then(j => {
+          setStatus('Tag set: ' + ((j && j.setup && j.setup.name) || play) + '.');
+          loadTags();
+        }, err => setStatus('The tag was not changed: ' + err.message, 'warn'));
+      });
+    });
+    host.addEventListener('pointermove', e => {
+      if (e.target !== cv || cv.dataset.groupTip === '1') return;   // a group's own tip first (setupSellClicks)
+      const r = cv.getBoundingClientRect();
+      const tip = fillTagTip({ x: e.clientX - r.left, y: e.clientY - r.top });
+      if (cv.title !== tip && (tip || cv.dataset.fillTag)) { cv.title = tip; cv.dataset.fillTag = tip ? '1' : ''; }
+    });
+  }
+
   function setupSellClicks(sell) {
     const host = $('chart'), cv = host.querySelector('canvas');
     host.addEventListener('contextmenu', e => e.preventDefault());   // the whole chart: plot, axes, delta pane (Anthony 2026-10-01)
@@ -3962,6 +4025,12 @@ function mount(container, options) {
       layerNow: () => drawLayer, setLayerNow: n => { drawLayer = n; store.set('live-draw-layer', n); } });
     $('levelsBtn').addEventListener('click', () => dwPanel.toggle());
     cleanups.push(DW.poll(() => !chart.getTool() && !chart.selectedDrawing()));
+    if (FT) {                                            // 1.63.0: the fills' tags, read again every minute
+      ftMenu = FTC.mountMenu({ doc: document, host: rootEl });
+      setupFillTags();
+      cleanups.push(FT.poll(loadTags));
+      cleanups.push(() => ftMenu.destroy());
+    }
     cleanups.push(() => dwPanel.destroy());
   } else $('levelsBtn').hidden = true;
   $('resetBtn').addEventListener('click', () => chart.reset());

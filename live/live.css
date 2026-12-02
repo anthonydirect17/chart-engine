@@ -529,3 +529,13 @@
 .dw-panel .dw-list { width: 100%; border-collapse: collapse; margin-top: 6px; }
 .dw-panel .dw-list th, .dw-panel .dw-list td { text-align: left; padding: 3px 6px; border-top: 1px solid var(--line, #1b1b20); }
 .dw-panel .dw-num { font-family: var(--font-mono, monospace); white-space: nowrap; }
+
+/* 1.63.0, the setup tag on a fill: the one-click fix's menu (live/fill-tags.js mountMenu) */
+.ft-menu { position: absolute; z-index: 32; min-width: 180px; max-width: 280px; max-height: 60%; overflow: auto; padding: 6px;
+  border: 1px solid var(--line-strong, #2a2824); border-radius: 8px; background: var(--surface-2, #111114);
+  color: var(--text, #ece9e2); font-size: 12px; box-shadow: 0 10px 24px rgba(0, 0, 0, .5); }
+.ft-menu .ft-title { padding: 4px 6px 6px; color: var(--text-2, #a6a196); }
+.ft-menu .ft-group { padding: 6px 6px 2px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-2, #a6a196); }
+.ft-menu .ft-opt { display: block; width: 100%; text-align: left; border: 0; background: none; color: inherit; padding: 5px 8px;
+  border-radius: 5px; cursor: pointer; font: inherit; }
+.ft-menu .ft-opt:hover, .ft-menu .ft-opt:focus-visible { background: var(--surface-3, #1a1a1e); color: var(--gold, #d4af5f); outline: none; }

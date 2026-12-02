@@ -63,6 +63,25 @@
   `test/pc-updater.test.js`: the allowed git subcommands, the box job's name, useHttpPath read before the one ask, the
   token only after a 404 or 401 and then through the Actions API, one place that asks for it and one that sends it.
 
+## chart 1.63.0 (2026-12-02): the setup tag on a fill, from The Desk (page only, no F5)
+
+In plain words (Anthony 2026-12-02, "Yes. That was the plan"): hovering a fill on the chart says the setup and the tag
+The Desk gave its trade (the level within the zone at the entry and how it was played: Breakout, Retest, Fade, At, or No
+level, with the other levels in the zone), and a plain click on the fill opens a small menu to change it in one click:
+each level that was in the zone with its three plays, and No level. The change is The Desk's own Review one-click play.
+
+- `live/fill-tags.js` (new, on the install list and loaded with `drawings.js` by every page with a chart): the words and
+  the choices (pure, `test/fill-tags.test.js`), the store and the menu. It reads `GET /api/chart-tags?root=&from=&to=`
+  for the chart's newest 30 days when the instrument is chosen and every minute, and sends `POST /api/chart-tags/fix`
+  `{exec_id, play}`. ChartBridge gives the page and The Desk the same execution id for a fill, so a fill finds its trade.
+  No account, no price and no trade id travels.
+- `live/live.js`: each fill keeps its execution id; the hover and the click on any chart page with fills (hosted or
+  not); a group's fill keeps its own tip and gets no tag. Escape or a click elsewhere closes the menu; a drawing tool, a
+  drag or a key held (the order clicks) never opens it.
+- With an older Desk the hover says nothing more than before and the click does nothing.
+- `live/COMPAT.json` `minChartBridge` stays 0.6.2. ChartBridge unchanged.
+- Tests: `test/fill-tags.test.js`, `test/lifecycle.test.js` and `test/agent.test.js` (the version and the COMPAT history).
+
 ## chart 1.62.0 (2026-12-02): drawings across charts, kept by The Desk (page only, no F5)
 
 In plain words (Anthony 2026-11-29: "mark up my larger time frame pivot zones, with labels on them and if I turn them

@@ -1,0 +1,178 @@
+/*
+ * The setup tag on a fill (chart 1.63.0; Anthony 2026-12-02, "Yes. That was the plan"): hovering a fill on the chart says
+ * the setup and tag The Desk gave its trade (the level within the zone at the entry and how it was played), and a click
+ * on the fill offers the one-click fix: the levels that were in the zone at the entry, each with Breakout, Retest and
+ * Fade, and No level. The fix is The Desk's Review one-click play (POST /api/chart-tags/fix).
+ *
+ * The Desk answers GET /api/chart-tags?root=&from=&to= with each trade's fills' execution ids: ChartBridge gives the page
+ * and The Desk the same id for a fill, so a fill on the chart finds its trade. No account, no price, no trade id travels:
+ * a trade is told by its fills' ids, a tag by level keys and ticks. With The Desk out of reach the hover says nothing more
+ * than before and the click does nothing.
+ *
+ * This file has two parts:
+ *   FillTagsCore   pure: a tag in words, the fix's choices. No DOM; it loads in Node for test/fill-tags.test.js.
+ *   createStore    the browser's: reads The Desk for the chart's window and sends a fix.
+ *   mountMenu      the fix's small menu beside the fill.
+ */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.FillTags = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+  const DESK_DEFAULT = 'http://localhost:8800';
+  const ROOTS = ['NQ', 'MNQ', 'ES', 'MES'];
+  const DAY_S = 86400;
+  const MAX_DAYS = 30;                 // The Desk answers 31 days at most: the chart asks for its newest 30, padded a day
+  const POLL_MS = 60000;
+  const TICK = 0.25;
+  /** Short names as the chart labels the levels (The Desk's thedesk/tags.py TAG_NAMES). */
+  const TAG_NAMES = {
+    pdh: 'PDH', pdl: 'PDL', pc: 'prior close', onh: 'ONH', onl: 'ONL', orh: 'OR high', orl: 'OR low', vwap: 'VWAP',
+    vah: 'VAH', val: 'VAL', poc: 'prior POC', ibh: 'IBH', ibl: 'IBL', rthh: 'RTH high', rthl: 'RTH low', dpoc: 'dev POC',
+    drawn: 'my level',
+  };
+  const PLAYS = [['breakout', 'Breakout'], ['retest', 'Retest'], ['fade', 'Fade']];
+  const PLAY_NAMES = { breakout: 'Breakout', retest: 'Retest', fade: 'Fade', at: 'At' };
+  const SOURCES = { reviewed: 'your pick', tag: 'automatic', auto: 'named setup', reviewed_none: 'no setup (your pick)' };
+
+  /** A level as the hover says it: a session level by its short name; a drawing as "my level" or "my zone" and its label. */
+  function levelName(key, drawing) {
+    if (key === 'drawn' && drawing) {
+      const what = drawing.kind === 'zone' ? 'my zone' : 'my level';
+      return drawing.label ? what + ' "' + drawing.label + '"' : what;
+    }
+    return TAG_NAMES[key] || key;
+  }
+  const points = ticks => { const p = Math.abs(ticks) * TICK; return Number.isInteger(p) ? String(p) : String(Math.round(p * 100) / 100); };
+
+  /** The hover's words for one trade of GET /api/chart-tags: its setup, then the tag in plain words. */
+  function tagText(t) {
+    if (!t) return '';
+    const s = t.setup || {};
+    const head = 'Setup: ' + (s.name || 'none') + (SOURCES[s.source] ? ' (' + SOURCES[s.source] + ')' : '');
+    const g = t.tag;
+    if (!g) {
+      if (t.untagged === 'before_start') return head + '\nNot tagged: before tagging started.';
+      if (t.untagged === 'root') return head + '\nNot tagged: this contract is not tagged.';
+      if (t.waiting) return head + '\nTag: waiting for bars.';
+      return head + '\nNo tag' + (t.bar_note ? ': ' + t.bar_note : '.');
+    }
+    if (g.value === 'none') return head + '\nTag: No level within ' + g.zone_points + ' points of the entry.';
+    const lv = levelName(g.level || '', g.drawing);
+    const where = g.inside ? 'inside ' + lv : points(g.ticks || 0) + ' points ' + ((g.ticks || 0) >= 0 ? 'above ' : 'below ') + lv;
+    const lines = [head, 'Tag: ' + (PLAY_NAMES[g.play] || g.play) + ' ' + lv + ', entry ' + where + '.'];
+    const c = g.confluence || [];
+    if (c.length) lines.push('Also in the zone: ' + c.slice(0, 3).map(x => levelName(x.level, x.drawing) + ' ' + points(x.ticks)).join(', ')
+      + ' pts' + (c.length > 3 ? ', +' + (c.length - 3) + ' more' : '') + '.');
+    lines.push('Click the fill to change it.');
+    return lines.join('\n');
+  }
+
+  /** The fix's choices: each level that was in the zone (the named one first, every drawing as one "my level"), with its
+   *  three plays, then No level. [{group, options: [{value, text}]}] */
+  function choices(t) {
+    const g = t && t.tag;
+    const out = [];
+    const levels = g && g.level ? [{ level: g.level, drawing: g.drawing }].concat(g.confluence || []) : [];
+    const drawn = levels.filter(x => x.level === 'drawn').length;
+    const seen = new Set();
+    for (const x of levels) {
+      if (seen.has(x.level)) continue;
+      seen.add(x.level);
+      const name = x.level === 'drawn' && drawn > 1 ? 'my levels' : levelName(x.level, x.drawing);
+      out.push({ group: 'At ' + name, options: PLAYS.map(([p, w]) => ({ value: p + '@' + x.level, text: w + ' ' + (TAG_NAMES[x.level] || x.level) })) });
+    }
+    out.push({ group: 'No level', options: [{ value: 'none', text: 'No level' }] });
+    return out;
+  }
+
+  /** The window The Desk is asked for: the chart's bars' first and last times (exchange wall-clock seconds), its newest 30
+   *  days, padded a day each side (wall-clock against UTC is hours apart), as UTC ms. */
+  function windowOf(firstT, lastT) {
+    if (!(isFinite(firstT) && isFinite(lastT)) || lastT < firstT) return null;
+    const from = Math.max(firstT, lastT - MAX_DAYS * DAY_S) - DAY_S;
+    return { from: Math.round(from * 1000), to: Math.round((lastT + DAY_S) * 1000) };
+  }
+
+  /** The browser's store. env: { fetch } */
+  function createStore(env) {
+    const f = env.fetch || ((u, o) => fetch(u, o));
+    let base = null, byExec = new Map(), asked = '', timer = null;
+    const deskBase = () => base || (base = Promise.resolve().then(() => f('/diag', { cache: 'no-store' }))
+      .then(r => (r.ok ? r.json() : null)).then(j => {
+        const u = j && j.desk && typeof j.desk.deskUrl === 'string' ? j.desk.deskUrl : '';
+        return /^https?:\/\/[^\s"'<>]+$/.test(u) ? u.replace(/\/+$/, '') : DESK_DEFAULT;
+      }, () => { base = null; return DESK_DEFAULT; }));
+    const call = (method, path, body) => deskBase().then(url => f(url + path, Object.assign({ method, mode: 'cors', credentials: 'omit', cache: 'no-store' },
+      body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})))
+      .then(r => r.json().catch(() => ({})).then(j => { if (!r.ok) throw new Error(j && j.detail ? j.detail : 'The Desk said ' + r.status); return j; }));
+
+    /** Reads the root's trades for the window. Resolves true when The Desk answered. */
+    function load(rootName, win) {
+      const r = String(rootName || '').toUpperCase();
+      if (!ROOTS.includes(r) || !win) { byExec = new Map(); asked = ''; return Promise.resolve(false); }
+      const key = r + '|' + win.from + '|' + win.to;
+      asked = key;
+      return call('GET', '/api/chart-tags?root=' + r + '&from=' + win.from + '&to=' + win.to).then(j => {
+        if (asked !== key) return false;                   // another root or window was asked meanwhile
+        const m = new Map();
+        for (const t of j.trades || []) for (const id of t.exec_ids || []) m.set(String(id), t);
+        byExec = m;
+        return true;
+      }, () => false);
+    }
+    return {
+      load,
+      tradeOf: execId => byExec.get(String(execId)) || null,
+      fix: (execId, play) => call('POST', '/api/chart-tags/fix', { exec_id: String(execId), play }),
+      poll(again) {
+        if (timer) clearInterval(timer);
+        timer = setInterval(again, POLL_MS);
+        return () => { if (timer) clearInterval(timer); timer = null; };
+      },
+    };
+  }
+
+  /** The fix's menu beside a fill. env: { doc, host }. open(x, y, trade, onPick) */
+  function mountMenu(env) {
+    const doc = env.doc;
+    const box = doc.createElement('div');
+    box.className = 'ft-menu';
+    box.setAttribute('role', 'menu');
+    box.hidden = true;
+    env.host.append(box);
+    const close = () => { box.hidden = true; box.replaceChildren(); };
+    doc.addEventListener('keydown', e => { if (e.key === 'Escape' && !box.hidden) close(); });
+    doc.addEventListener('pointerdown', e => { if (!box.hidden && !box.contains(e.target)) close(); }, true);
+    function open(x, y, trade, onPick) {
+      box.replaceChildren();
+      const title = doc.createElement('div');
+      title.className = 'ft-title';
+      title.textContent = 'Change the tag: ' + ((trade.setup && trade.setup.name) || 'none');
+      box.append(title);
+      for (const g of choices(trade)) {
+        const head = doc.createElement('div');
+        head.className = 'ft-group';
+        head.textContent = g.group;
+        box.append(head);
+        for (const o of g.options) {
+          const b = doc.createElement('button');
+          b.type = 'button';
+          b.className = 'ft-opt';
+          b.setAttribute('role', 'menuitem');
+          b.textContent = o.text;
+          b.addEventListener('click', () => { close(); onPick(o.value); });
+          box.append(b);
+        }
+      }
+      box.style.left = Math.max(4, Math.round(x)) + 'px';
+      box.style.top = Math.max(4, Math.round(y)) + 'px';
+      box.hidden = false;
+      const first = box.querySelector('button');
+      if (first) first.focus();
+    }
+    return { open, close, isOpen: () => !box.hidden, destroy() { box.remove(); } };
+  }
+
+  return { TAG_NAMES, ROOTS, levelName, tagText, choices, windowOf, createStore, mountMenu };
+});
