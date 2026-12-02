@@ -91,6 +91,13 @@ test('the page: the Colosseum on Legion (plan step 3.2; was the chart page\'s to
   assert.match(read('live/legion.html'), /<section class="lg-view lx-lg" id="lgView" aria-label="Colosseum">/);
   assert.match(html, /<div id="wsTabHold" hidden>\s*<!--[^>]*-->\s*<button[^>]*id="wsBotTab"[^>]*>Bot<\/button>\s*<\/div>/, 'the Bot\'s own button waits in the hold');
   assert.match(html, /id="wsLegion"[^>]*>Legion<\/a>\s*<!--[^>]*-->\s*<span class="pr-tabs" id="wsPrGroup"[^>]*>\s*<span class="ws-tabslot" id="wsTabSlot"><\/span>/, 'the Bot button\'s slot after the Legion link');
+  /* 1.63.1 (Anthony 2026-12-02, a screenshot): the Bot button's group is one row, so the button sits in line with Chart and
+     Legion; the 11 px caption row of 1.51.0 (Praetorian's name, gone with plan step 3.2) pushed it under the pill */
+  const pr = read('live/agent.css').match(/\n\.pr-tabs \{[^}]*\}/);
+  assert.ok(pr, 'the group\'s rule');
+  assert.match(pr[0], /display: inline-flex/);
+  assert.doesNotMatch(pr[0], /grid-template-rows/, 'no caption row over the Bot button');
+  assert.doesNotMatch(read('live/agent.css'), /\.pr-tabs [^{]*\{[^}]*grid-row: 2/, 'nothing placed on a second row');
   assert.doesNotMatch(html, /data-add="agentdesk"/, 'no agent panel');
   assert.doesNotMatch(html, /data-add="bot"/, '1.36.0: no Bot panel (merged into the Agents strip)');
   assert.doesNotMatch(html, /data-do="league"/);
