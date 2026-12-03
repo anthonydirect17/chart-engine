@@ -288,8 +288,9 @@ its own (once the repo is private it reads CI with this PC's chart-engine token,
   check copies it into `bin\Custom\AddOns` by itself, through the same all-or-nothing copy as `-InstallChartBridge` (the
   files it replaces kept first, for `rollback-chartbridge`), only when it can tell all of these, and otherwise waits for its
   next check, saying why: every account is flat with no working order, and no bot is armed (ChartBridge's own `/diag`
-  `copyGate`: no account not connected, counting every account ChartBridge knows is ticked to trade, a group seat or the
-  personal pick, while an unticked one never holds the copy (Anthony 2026-12-03), the personal bot
+  `copyGate`: no account not connected, counting every account ChartBridge knows is ticked to trade, a group seat, the
+  personal pick or seen Connected this run, listed or not, while an unticked one never holds the copy, listed or not
+  (Anthony 2026-12-03; ChartBridge 0.6.28 for a listed one), the personal bot
   and every agent in Shadow), and the NinjaScript Editor is closed (an open editor compiles as soon as a file changes),
   read twice: ChartBridge's own window list inside NinjaTrader (`copyGate` `editor`, read only for `/diag?copyGate=1`), and no window of NinjaTrader titled
   NinjaScript Editor read from outside. After a `rollback-chartbridge`, that version and older wait for a hand
@@ -297,7 +298,8 @@ its own (once the repo is private it reads CI with this PC's chart-engine token,
   just before the first file is replaced. Anything it cannot read is "could not tell", and could not tell always waits.
   It never compiles: the page then says **ChartBridge x.y.z copied: press F5 in NinjaTrader when flat** until the
   compiled version is the new one. A ChartBridge older than 0.6.27 cannot answer the gate, so the first one, 0.6.27,
-  goes in by hand once (`-InstallChartBridge`, below), as before. `status` and `check` print what the gate says now.
+  goes in by hand once (`-InstallChartBridge`, below), as before. `status` and `check` print what the gate says now, and
+  beside it the NinjaScript Editor's state (open, closed or unknown, chart 1.64.1), whatever the accounts answer.
 - **Your clone is never moved.** The updater only fetches `main` and stages what it needs under `updater\staged\`; it
   never checks out, pulls or merges. Pull the clone yourself when you want to (that changes nothing the task runs).
 - **The task runs its own copy** of the updater, `updater\bin\update-pc.ps1`: always the file of a commit on `main`

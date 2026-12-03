@@ -854,15 +854,19 @@ function Get-CompiledChartBridge($State) {
 #     later; an older one does not say, so it waits until one hand -InstallChartBridge brings 0.6.27). Counts only, never a
 #     name. NinjaTrader listing no account, or an account not connected now (or known to ChartBridge and not listed), is
 #     could not tell. Armed: the personal bot in any mode but Shadow; an agent (a lane's trader, the runner) in
-#     any mode but Shadow or about to get a saved Auto back. Not connected now counts every account ChartBridge knows is ticked
-#     to trade, a group seat or the personal pick that NinjaTrader does not list (a connection that never came up), and a
-#     saved file it could not read; an unticked one never (Anthony 2026-12-03).
+#     any mode but Shadow or about to get a saved Auto back. Not connected now counts every account ChartBridge knows as
+#     trading (ticked to trade, a group seat, the personal pick, or seen Connected this run) that is not listed and Connected
+#     now, listed or not (ChartBridge 0.6.28: a connection that never came up, or one lost or still connecting), and a saved
+#     file it could not read; an unticked one never, listed or not (Anthony 2026-12-03, "Ignore unticked accounts").
 #   - the NinjaScript Editor closed (an open editor compiles as soon as a file in AddOns changes), read twice and both must say
 #     closed: from inside NinjaTrader, ChartBridge's own window list, read only when asked (/diag?copyGate=1, always asked
 #     here; copyGate's editor: "closed"; "open", "unknown", "not asked", missing or anything else waits), and from outside, the titles of NinjaTrader's windows (Get-EditorState). Either says open:
-#     editor_open; either cannot tell: unknown.
-# Read only. Returns @{ ok; code; why }: code '' (go), 'not_flat', 'bot_armed', 'editor_open' or 'unknown'. The code alone
-# goes into www\update.json (the page words it); the why, with counts only, into update.log and status.json.
+#     editor_open; either cannot tell: unknown. Both are read at every ask, whatever the accounts answer (chart 1.64.1, WORK
+#     2026-12-03: an account not known stopped the old order before the editor was read), and the answer says the editor in
+#     one word (Get-EditorWord: open, closed or unknown), so status and check name it beside the accounts' answer.
+# Read only. Returns @{ ok; code; why; editor; editorWhy }: code '' (go), 'not_flat', 'bot_armed', 'editor_open' or
+# 'unknown'. The code alone goes into www\update.json (the page words it); the why, with counts only, into update.log and
+# status.json. The order of the answers is unchanged: any part that says wait, waits.
 $script:GateSince = '0.6.27'
 function New-GateAnswer([string]$Code, [string]$Why) { return @{ ok = ($Code -eq ''); code = $Code; why = $Why } }
 
@@ -875,9 +879,22 @@ function Get-GateCount($Gate, [string]$Name) {
 
 function Get-CopyGate {
   $d = Read-Diag -CopyGate
+  $g = Get-Field $d.doc 'copyGate'
+  # the NinjaScript Editor: read from inside (ChartBridge, /diag?copyGate=1) and from outside (the titles) at every ask, first
+  $ed = $null
+  if ($g -is [System.Collections.IDictionary]) { $ed = Get-Field $g 'editor' $null }
+  $e = Get-EditorState
+  $a = Get-CopyGateAnswer $d $g $ed $e
+  $w = Get-EditorWord $ed $e
+  $a['editor'] = $w.word
+  $a['editorWhy'] = $w.why
+  return $a
+}
+
+# The answer from what was read (Get-CopyGate): every part in its order, the first that says wait wins; yes only at the end.
+function Get-CopyGateAnswer($d, $g, $ed, $e) {
   if (-not $d.ok) { return (New-GateAnswer 'unknown' "could not tell: $($d.detail)") }
   $v = [string](Get-Field $d.doc 'version' '')
-  $g = Get-Field $d.doc 'copyGate'
   if (-not ($g -is [System.Collections.IDictionary])) {
     return (New-GateAnswer 'unknown' "could not tell: ChartBridge $v does not say whether every account is flat and no bot is armed ($($script:GateSince) and later do); copy one by hand once, when flat: update-pc.ps1 -InstallChartBridge, then F5")
   }
@@ -895,8 +912,6 @@ function Get-CopyGate {
   if ($n['positions'] -gt 0 -or $n['working'] -gt 0) { return (New-GateAnswer 'not_flat' "not flat: $($n['positions']) account(s) with a position, $($n['working']) with an order that may still fill") }
   if ($bot) { return (New-GateAnswer 'bot_armed' 'a bot is armed: the personal bot is not in Shadow') }
   if ($n['agentsArmed'] -gt 0) { return (New-GateAnswer 'bot_armed' "a bot is armed: $($n['agentsArmed']) agent(s) (a lane's trader or the runner) not in Shadow") }
-  $ed = Get-Field $g 'editor' $null
-  $e = Get-EditorState
   if (($ed -is [string]) -and $ed -eq 'open') { return (New-GateAnswer 'editor_open' "the NinjaScript Editor is open (it compiles as soon as a file in AddOns changes): close it (ChartBridge sees its window in NinjaTrader)") }
   if ($e.known -and $e.open) { return (New-GateAnswer 'editor_open' "the NinjaScript Editor is open (it compiles as soon as a file in AddOns changes): close it ($($e.detail))") }
   if (-not (($ed -is [string]) -and $ed -ceq 'closed')) { return (New-GateAnswer 'unknown' "could not tell whether the NinjaScript Editor is open: ChartBridge could not read its own windows (/diag copyGate editor: $(if ($null -eq $ed) { 'missing' } else { [string]$ed }))") }
@@ -904,11 +919,24 @@ function Get-CopyGate {
   return (New-GateAnswer '' "every account flat with no working order ($($n['listed']) listed), no bot armed, the NinjaScript Editor closed")
 }
 
-# One line for check and status: what the copy gate says now (read only).
+# The NinjaScript Editor in one word, for status and check (chart 1.64.1): open when either read says open, closed only when
+# both say closed (ChartBridge's own window list exactly "closed" and the titles read from outside with none the editor),
+# else unknown; the why names both reads (no account name is in either).
+function Get-EditorWord($Ed, $E) {
+  $inside = if ($null -eq $Ed) { 'missing' } else { [string]$Ed }
+  $why = "inside NinjaTrader (ChartBridge): $inside; from outside: $($E.detail)"
+  if ((($Ed -is [string]) -and $Ed -eq 'open') -or ($E.known -and $E.open)) { return @{ word = 'open'; why = $why } }
+  if ((($Ed -is [string]) -and $Ed -ceq 'closed') -and $E.known -and -not $E.open) { return @{ word = 'closed'; why = $why } }
+  return @{ word = 'unknown'; why = $why }
+}
+
+# One line for check and status: what the copy gate says now (read only), and beside it the NinjaScript Editor's state,
+# read whatever the accounts answer (chart 1.64.1), so the editor check can be tried on any PC.
 function Get-GateLine {
   $g = Get-CopyGate
-  if ($g.ok) { return "yes: $($g.why)" }
-  return "waits ($($g.code)): $($g.why)"
+  $ed = "; the NinjaScript Editor: $($g.editor) ($($g.editorWhy))"
+  if ($g.ok) { return "yes: $($g.why)$ed" }
+  return "waits ($($g.code)): $($g.why)$ed"
 }
 
 # The NinjaScript Editor open or not, read from outside NinjaTrader: the titles of the top-level windows of NinjaTrader's

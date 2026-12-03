@@ -63,6 +63,55 @@
   `test/pc-updater.test.js`: the allowed git subcommands, the box job's name, useHttpPath read before the one ask, the
   token only after a 404 or 401 and then through the Actions API, one place that asks for it and one that sends it.
 
+## ChartBridge 0.6.28 and chart 1.64.1 (2026-12-03): the copy gate on the first real PC
+
+In plain words: WORK was the first PC to run the copy gate (its report of 2026-12-03, counts only). NinjaTrader there lists
+112 accounts, and 100 of them are old or inactive accounts that are not connected. ChartBridge 0.6.27 counted every listed
+account that is not connected as "not known", so the gate answered "waits (unknown): could not tell: 100 account(s) not
+connected now (or no longer listed), so their positions and orders are not known", and nothing would ever copy itself on
+WORK. And because that answer came first, the NinjaScript Editor was never read, so the editor check could not be tried.
+
+Anthony's ruling of 2026-12-03 applies, word for word. Asked how old accounts should be handled, he chose "Ignore unticked
+accounts": "An account unticked on ChartBridge's Accounts tab (off, not trading) never holds the copy; only ticked ones it
+can't see do. Less upkeep; a little less strict." The last round applied it only to accounts NinjaTrader does not list;
+this one applies it the same way to accounts NinjaTrader lists but has not Connected now. The page is unchanged and works
+with any ChartBridge from 0.6.2 (`live/COMPAT.json` `minChartBridge` stays 0.6.2). ChartBridge 0.6.28 needs F5 once; the
+updater can copy it by itself only once the gate says yes, so on WORK it goes in by hand (below).
+
+- **ChartBridge 0.6.28** (`nt8/ChartBridge.cs` `CopyGateJson`, `nt8/ChartBridgeAccounts.cs` `KnownNotConnected`, which
+  replaces 0.6.27's `KnownNotListed`): `copyGate`'s `notKnown` counts an account that is not listed and Connected now, listed
+  or not, only when ChartBridge knows it as trading: ticked to trade in `accounts.txt` (with `accountChecks` off: named in
+  `tradeAccounts` in `config.txt`, gate 2 then), a group seat, the personal pick, or seen Connected this run. An unticked one,
+  or one in no file at all and in no seat or pick and not seen Connected this run, never counts; archived never does; an
+  unreadable `accounts.txt`, `groups.txt` or `personal-account.txt` still adds one each. A listed and Connected account is
+  counted for its positions and working orders as before, ticked or not: a position on any connected account still holds
+  the copy. When the updater asks (`/diag?copyGate=1`), the NinjaScript Editor is read first and said in every answer,
+  whatever the accounts answer, an error too (`{"error": ..., "editor": ...}`); a plain `/diag` still never reads it ("not
+  asked"). Counts only, never a name; read only, no order path change.
+- **The updater** (`nt8/update-pc.ps1`, chart 1.64.1): `Get-CopyGate` reads the editor both ways (ChartBridge's own window
+  list and the window titles from outside) at every ask, before the answer, and its answer carries the editor in one word
+  (`Get-EditorWord`: open when either read says open, closed only when both say closed, else unknown). `status` ("copy
+  gate:") and `check` ("copy gate now") name it beside the accounts' answer, with both reads, for example "waits (unknown):
+  could not tell: 1 account(s) not connected now ...; the NinjaScript Editor: open (inside NinjaTrader (ChartBridge): open;
+  from outside: ...)". The gate's order and its codes are unchanged: any part that says wait, waits.
+- **Tests:** `nt8/check/CopyGateHarness.cs` (check:orders): WORK's shape, 100 listed unticked accounts not connected (half
+  off in `accounts.txt`, half in no file) and 12 connected flat ones: nothing not known, so the gate says yes with the
+  editor closed and no bot armed; a ticked listed account not connected waits, and so does a group seat, the personal pick,
+  an account named in `tradeAccounts` with `accountChecks` off, and one seen Connected this run and then lost; a new run
+  forgets that last one; a position or a working order on a connected account in no file still holds the copy; the editor
+  read and said open, closed or unknown while the accounts say wait, and in an error answer. `test/pc-updater.tests.ps1`:
+  112 listed with none not known says yes; `status` and `check` name the editor open, closed or unknown while the accounts
+  say wait, in each mix of the two reads, with an error answer and with no `/diag`; the code stays the accounts'.
+  `test/pc-updater.test.js`: the editor read both ways before any answer, the editor word, the gate line, and
+  ChartBridge's `KnownNotConnected`. The PowerShell tests were not run in the cloud (no pwsh there); the CI runs them.
+- **What WORK does, once** (no trade involved): while flat in every account, run `update-pc.ps1 -InstallChartBridge` by
+  hand, then press F5 in NinjaTrader. Then the editor check, open and closed: open the NinjaScript Editor, open
+  `http://localhost:<port>/diag?copyGate=1` in a browser (it must say `"editor":"open"`) and run `update-pc.ps1 status`
+  ("copy gate:" must end "the NinjaScript Editor: open (...)"); close the editor and look again (`"editor":"closed"`, and
+  "the NinjaScript Editor: closed (...)"). With the editor closed and every account flat, "copy gate:" should now say
+  "yes" (or name a ticked account it cannot see: tick it off on the Accounts tab if it is old). A plain `/diag` (without
+  `?copyGate=1`) always says "not asked"; that is expected.
+
 ## ChartBridge 0.6.27 and chart 1.64.0 (2026-12-02): ChartBridge copies itself; F5 is Anthony's one hand step
 
 In plain words (Anthony 2026-11-29: "I am okay with the F5 being the only part that is not automated. but the rest of this
