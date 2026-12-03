@@ -69,7 +69,10 @@
      (its recorded tf, "Drawn on"); a named set's drawings on any chart where the set is on. A plain drawing with no
      recorded timeframe (the page always records one; only another writer to The Desk could leave it out) shows on every
      chart of its market and is flagged in My levels. */
-  const ownHere = (e, tf) => (e.layer || DEFAULT_LAYER) !== DEFAULT_LAYER || !e.tf || e.tf === tf;
+  /* A Range chart records its size (range40): a plain drawing recorded as bare "range" (before its size was recorded) shows
+     on every Range chart of its market, flagged in My levels as the no-timeframe case is. */
+  const ownHere = (e, tf) => (e.layer || DEFAULT_LAYER) !== DEFAULT_LAYER || !e.tf || e.tf === tf
+    || (e.tf === 'range' && /^range\d*$/.test(String(tf)));
   const PLAIN_WORDS = 'This chart only';
   /** A layer as the page names it: the default layer is "This chart only". */
   const layerWords = name => (!name || name === DEFAULT_LAYER ? PLAIN_WORDS : name);
@@ -484,8 +487,10 @@
             const out = el(doc, 'button', { type: 'button', class: 'btn', title: 'Take it off every chart (kept on The Desk with its date)' }, 'Retire');
             out.addEventListener('click', () => { if (out.dataset.sure) st.retire(e.id).then(draw); else { out.dataset.sure = '1'; out.textContent = 'Retire it?'; } });
             return el(doc, 'tr', { 'data-id': e.id }, el(doc, 'td', null, on), el(doc, 'td', null, name), el(doc, 'td', null, KIND_WORDS[e.type] || e.type),
-              el(doc, 'td', { class: 'dw-num' }, priceWords(e, fmt)), el(doc, 'td', null, layerWords(e.layer)), el(doc, 'td', null, e.tf || ((e.layer || DEFAULT_LAYER) === DEFAULT_LAYER
-                ? el(doc, 'span', { class: 'dw-flag', title: 'No timeframe recorded: shown on every chart of the market' }, 'none: every chart') : '')),
+              el(doc, 'td', { class: 'dw-num' }, priceWords(e, fmt)), el(doc, 'td', null, layerWords(e.layer)), el(doc, 'td', null, (e.layer || DEFAULT_LAYER) !== DEFAULT_LAYER ? e.tf || ''
+                : !e.tf ? el(doc, 'span', { class: 'dw-flag', title: 'No timeframe recorded: shown on every chart of the market' }, 'none: every chart')
+                : e.tf === 'range' ? el(doc, 'span', { class: 'dw-flag', title: 'No Range size recorded: shown on every Range chart of the market' }, 'range: every Range chart')
+                : e.tf),
               el(doc, 'td', null, (e.made || '').slice(0, 10)), el(doc, 'td', null, out));
           })))
           : el(doc, 'p', { class: 'dw-fine' }, 'No drawing on this market yet. Draw a price line, a trend line or a zone.'));

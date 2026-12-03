@@ -311,6 +311,30 @@ test('1.66.0: the panel names the default layer "This chart only" and flags a pl
   assert.match(js, /set\(\{ layer: layerOfWords\(layer\.value\) \}\)/, 'typing This chart only moves a drawing back');
   assert.match(js, /'none: every chart'/);
   const live = fs.readFileSync(path.join(__dirname, '..', 'live/live.js'), 'utf8');
-  assert.match(live, /tf: \(\) => S\.tf,/); assert.match(live, /const viewChanged = \(\) => \{ if \(DW\) DW\.retf\(\);/);
+  assert.match(live, /tf: \(\) => drawTf\(\),/); assert.match(live, /const viewChanged = \(\) => \{ if \(DW\) DW\.retf\(\);/);
   assert.match(live, /const drawLayerNow = \(\) => \(DW \? DW\.drawLayer\(\) : 'My levels'\);/, 'the old shared choice is not read');
+});
+
+test('1.66.0: a Range chart\'s size is part of its timeframe: Range 20 and Range 40 are two charts; a bare "range" one shows on every Range chart', async () => {
+  const R40 = { id: 'r40', kind: 'hline', layer: 'My levels', label: '', tf: 'range40', price: 27600, style: {} };
+  const BARE = { id: 'rb', kind: 'hline', layer: 'My levels', label: '', tf: 'range', price: 27500, style: {} };
+  const desk = fakeDesk([R40, BARE]);
+  const hub = DW.createHub({ fetch: desk.fetch });
+  let size = 40;
+  const a = pane(hub, { tf: () => 'range' + size }), b = pane(hub, { tf: () => 'range20' }), m1 = pane(hub, { tf: () => 'm1' });
+  await a.st.load('NQ'); await b.st.load('NQ'); await m1.st.load('NQ');
+  assert.deepEqual(a.ids(), ['r40', 'rb'], 'Range 40: its own line and the bare range one');
+  assert.deepEqual(b.ids(), ['rb'], 'Range 20: not the Range 40 line');
+  assert.deepEqual(m1.ids(), [], 'a 1 min chart: neither');
+  await b.st.changed(b.shown.concat([{ id: 'r20', type: 'hline', price: 27700 }]), { layer: b.st.drawLayer(), tf: 'range20' });
+  assert.equal(desk.drawings.find(d => d.id === 'r20').tf, 'range20', 'recorded with its size');
+  assert.ok(!a.at('r20'));
+  size = 20; a.st.retf();
+  assert.deepEqual(a.ids(), ['r20', 'rb'], 'the chart set to Range 20: Range 20\'s plain drawings');
+  const fs = require('node:fs'), path = require('node:path');
+  const live = fs.readFileSync(path.join(__dirname, '..', 'live/live.js'), 'utf8');
+  assert.match(live, /function drawTf\(\) \{ return S\.tf === 'range' \? 'range' \+ ranges\[S\.root\] : S\.tf; \}/);
+  assert.equal((live.match(/tf: drawTf\(\)/g) || []).length, 2, 'every drawing sent records it');
+  assert.match(live, /if \(DW && root === S\.root && S\.tf === 'range'\) DW\.retf\(\);/, 'a new Range size switches the plain drawings');
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'live/drawings.js'), 'utf8'), /'range: every Range chart'/, 'flagged in My levels');
 });

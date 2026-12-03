@@ -97,7 +97,9 @@ zones on for your execution charts)"); and My levels opens from every chart.
   chart picks a set ("New drawings go to"; the one choice every chart shared before 1.66.0 is no longer read). A plain
   drawing with no recorded timeframe (the page always records one; only another writer to The Desk could leave it out)
   shows on every chart of its market, flagged "none: every chart" in My levels. Switching a chart's timeframe switches its
-  plain drawings with it.
+  plain drawings with it. A Range chart records its size with it (`range40`): a Range 20 and a Range 40 chart are two
+  charts; a plain drawing recorded as bare `range` (before 1.66.0) shows on every Range chart of its market, flagged
+  "range: every Range chart".
 - **Layers per chart:** which layers a chart shows is the chart's own view, kept with the workspace layout (the panel's
   `drawLayers`; another page's chart: in this browser), and so is the layer its new drawings go to. The layers and their
   drawings stay The Desk's, shared by every chart and PC. A layer seen for the first time after a chart has its view

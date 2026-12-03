@@ -1352,7 +1352,7 @@ function mount(container, options) {
   const DW = DWC ? DWC.createStore({
     root: null,
     hub: DWC.pageHub ? DWC.pageHub() : undefined,
-    tf: () => S.tf,                                       // 1.66.0: a plain drawing shows on its own timeframe only
+    tf: () => drawTf(),                                   // 1.66.0: a plain drawing shows on its own timeframe only
     view: onDrawLayers ? opt.drawLayers : store.get(drawViewKey, null),
     onView: v => { if (onDrawLayers) { try { onDrawLayers(v); } catch (e) { setTimeout(() => { throw e; }); } } else store.set(drawViewKey, v); },
     onShown: list => { chart.setDrawings(list, { keep: true }); store.set(drawingsKey(D.root), list); if (dwPanel) dwPanel.refresh(); },
@@ -1361,6 +1361,9 @@ function mount(container, options) {
   /* 1.66.0: a chart's new drawings go to its own choice, else "This chart only" (the default layer: plain, this timeframe);
      the one choice every chart shared before 1.66.0 ('live-draw-layer') is no longer read, so nothing is shared unasked */
   const drawLayerNow = () => (DW ? DW.drawLayer() : 'My levels');
+  /* 1.66.0: the timeframe a drawing records ("Drawn on"): a Range chart with its size (range40), so a Range 20 and a Range 40
+     chart are two charts for "This chart only" (Anthony's rule: "stays on the chart you drew it on") */
+  function drawTf() { return S.tf === 'range' ? 'range' + ranges[S.root] : S.tf; }
   /* 1.63.0, the setup tag on a fill (live/fill-tags.js): The Desk's tag of the fill's trade on hover, its fix on a click */
   const FTC = typeof window !== 'undefined' && window.FillTags ? window.FillTags : null;
   const FT = FTC ? FTC.createStore({}) : null;
@@ -1497,7 +1500,7 @@ function mount(container, options) {
       DW.seed(localDrawings);                             // 1.66.0: one copy a page: this chart's own until The Desk answers
       DW.load(root).then(ok => {
         if (ok && D.root === root && !DW.list().length && Array.isArray(localDrawings) && localDrawings.length) {
-          DW.changed(localDrawings, { layer: drawLayerNow(), tf: S.tf });
+          DW.changed(localDrawings, { layer: drawLayerNow(), tf: drawTf() });
           chart.setDrawings(localDrawings);
         }
       });
@@ -2992,7 +2995,7 @@ function mount(container, options) {
   });
   chart.on('drawings', list => {
     store.set(drawingsKey(D.root), list);
-    if (DW && DW.market()) DW.changed(list, { layer: drawLayerNow(), tf: S.tf }).then(() => { if (dwPanel) dwPanel.refresh(); });
+    if (DW && DW.market()) DW.changed(list, { layer: drawLayerNow(), tf: drawTf() }).then(() => { if (dwPanel) dwPanel.refresh(); });
   });
   chart.on('drawingSelect', id => { if (dwPanel) dwPanel.select(id); });
   /* 1.62.0: Clear with The Desk's drawings turns every layer of the market off (My levels turns them on again): one
@@ -3415,6 +3418,7 @@ function mount(container, options) {
     saveRange(root, n);
     if (ranges[root] === n) return false;
     ranges[root] = n;
+    if (DW && root === S.root && S.tf === 'range') DW.retf();   // 1.66.0: another Range size is another chart's plain drawings
     return true;
   }
   $('rangeTicks').addEventListener('input', e => {
