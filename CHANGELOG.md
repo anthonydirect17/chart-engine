@@ -85,7 +85,19 @@ zones on for your execution charts)"); and My levels opens from every chart.
   read that began before an edit here is never taken, so a slow answer never puts a drawing back where it was.
 - **The engine** (`src/chart-engine.js`): `setDrawings(list, { keep: true })` keeps the selection while its drawing is
   still there, a drawing being dragged on that chart (its own until let go) and one half drawn; `drawingBusy()`. Without
-  `keep` it is as before. Nothing in the look or the motion changed.
+  `keep` it is as before. A drawing's label is always drawn left-aligned from its start (it could take the alignment
+  of the text drawn before it and run off the left edge, so "ON high" showed as "h"). Nothing else in the look or the
+  motion changed.
+- **A plain drawing stays on its own chart** (Anthony 2026-12-03, "Only on that chart (Recommended)": "A plain drawing stays
+  on the chart you drew it on (that market and timeframe, e.g. NQ 1 hour, on every PC). To share it, put it in a named set
+  (like 'HTF zones') and switch that set on for other charts. Today's existing drawings stay on the timeframe they were
+  drawn on."): the default layer is shown as "This chart only" (still "My levels" on The Desk) and its drawings show only
+  on charts of their market and recorded timeframe ("Drawn on"), on every PC. Typing a named set in a drawing's Layer box
+  shares it; typing "This chart only" ties it to its drawn timeframe again. New drawings go to "This chart only" unless the
+  chart picks a set ("New drawings go to"; the one choice every chart shared before 1.66.0 is no longer read). A plain
+  drawing with no recorded timeframe (the page always records one; only another writer to The Desk could leave it out)
+  shows on every chart of its market, flagged "none: every chart" in My levels. Switching a chart's timeframe switches its
+  plain drawings with it.
 - **Layers per chart:** which layers a chart shows is the chart's own view, kept with the workspace layout (the panel's
   `drawLayers`; another page's chart: in this browser), and so is the layer its new drawings go to. The layers and their
   drawings stay The Desk's, shared by every chart and PC. A layer seen for the first time after a chart has its view
@@ -93,9 +105,9 @@ zones on for your execution charts)"); and My levels opens from every chart.
   stays The Desk's, on every chart (it does not conflict: a drawing shows where its layer is on and it is not off itself).
   The Desk's old layer switch (`PUT /api/chart-layers`) is no longer sent.
 - **At the upgrade nothing goes away:** each chart's first read of a market takes every existing layer as The Desk shows it
-  today (a layer that was on stays on, on every chart), and the default layer "My levels" is always known. From then on
-  each chart keeps its own. A chart pane added to the workspace from 1.66.0 on starts with only "My levels" on and every
-  other layer off; he switches them on per chart (Anthony 2026-12-03).
+  today (a named set that was on stays on, on every chart; plain drawings now show on the timeframe they were drawn on, as
+  Anthony accepted). From then on each chart keeps its own. A chart pane added to the workspace from 1.66.0 on starts with
+  no named set on (its own timeframe's plain drawings only); he switches sets on per chart (Anthony 2026-12-03).
 - **My levels in reach:** every chart mounts without its toolbar, where the Levels button was, so My levels could not be
   opened on any page. Now: in every chart's Indicators menu (every host: the workspace, the Bot tab, the Agent tab, Legion),
   in each workspace pane's "..." menu, and in the middle of the drawing ring (its four tools keep their places). The panel
@@ -114,7 +126,7 @@ zones on for your execution charts)"); and My levels opens from every chart.
   group with Breakout, Retest and Fade, sent as `POST /api/chart-tags/fix {exec_id, play, level}`; No level is sent as
   before (`{exec_id, play: "none"}`). With an older Desk (no `levels_in_zone`) the menu and what it sends are as in 1.63.0.
 - `live/COMPAT.json` `minChartBridge` stays 0.6.2. ChartBridge unchanged.
-- Tests: `test/drawings.test.js` (one copy a page, the poll once a market, a stale read not taken, layers per chart at the
+- Tests: `test/drawings.test.js` (plain drawings on their own timeframe, a named set shared, one copy a page, the poll once a market, a stale read not taken, layers per chart at the
   upgrade and after, Clear on one chart only, the ways in, a chart's own copy before The Desk answers),
   `test/h1.test.js` (`setDrawings` with keep), `test/fill-tags.test.js` (the hover's reasons, the level pick against a
   made-up Desk), `test/workspace.test.js`

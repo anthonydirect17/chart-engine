@@ -265,3 +265,52 @@ test('1.66.0 (Anthony 2026-12-03): a chart pane added now starts with only "My l
   const W = require('../live/workspace.js');
   assert.deepEqual(W.cleanLayout({ panels: [{ id: 'n1', type: 'chart', root: 'MNQ', tf: 'm1', x: 0, y: 0, w: 4, h: 3, drawLayers: { on: {}, start: 'default' } }] }).panels[0].drawLayers, { on: {}, start: 'default' }, 'kept with the layout');
 });
+
+/* ---------------- 1.66.0, Anthony 2026-12-03, "Only on that chart (Recommended)": "A plain drawing stays on the chart you drew
+   it on (that market and timeframe, e.g. NQ 1 hour, on every PC). To share it, put it in a named set (like 'HTF zones') and
+   switch that set on for other charts. Today's existing drawings stay on the timeframe they were drawn on." */
+test('1.66.0: a plain drawing (This chart only) shows only on its own timeframe; a named set on every chart where it is on', async () => {
+  const PLAIN = { id: 'p1', kind: 'hline', layer: 'My levels', label: '', tf: 'h1', price: 27600, style: {} };
+  const OLD = { id: 'p0', kind: 'hline', layer: 'My levels', label: 'from 1.62', tf: 'm5', price: 27500, style: {} };
+  const NOTF = { id: 'p9', kind: 'hline', layer: 'My levels', label: '', tf: '', price: 27400, style: {} };
+  const SET = Object.assign({}, ZONE, { layer: 'HTF zones' });
+  const desk = fakeDesk([PLAIN, OLD, NOTF, SET]);
+  const hub = DW.createHub({ fetch: desk.fetch });
+  let tfA = 'h1', tfB = 'm1';
+  const a = pane(hub, { tf: () => tfA }), b = pane(hub, { tf: () => tfB, root: 'NQ' });
+  await a.st.load('MNQ'); await b.st.load('NQ');
+  assert.deepEqual(a.ids(), ['p1', 'p9', 'z1'], 'NQ 1 hour: its own plain line, the set, the one with no timeframe');
+  assert.deepEqual(b.ids(), ['p9', 'z1'], 'NQ 1 min: not the 1 hour plain line; the set (on at the upgrade); the one with no timeframe');
+  // a plain line drawn on the 1 min chart stays there, sent with its timeframe
+  await b.st.changed(b.shown.concat([{ id: 'p2', type: 'hline', price: 27700 }]), { layer: b.st.drawLayer(), tf: 'm1' });
+  assert.equal(b.st.drawLayer(), 'My levels', 'new drawings go to This chart only unless the chart picks a set');
+  assert.ok(b.at('p2') && !a.at('p2'), 'only on NQ 1 min');
+  assert.equal(desk.drawings.find(d => d.id === 'p2').tf, 'm1');
+  // moved into a named set: shared (on where the set is on); moved back: tied to its drawn timeframe again
+  await b.st.patch('p2', { layer: 'HTF zones' });
+  assert.ok(a.at('p2') && b.at('p2'), 'in a named set: on both');
+  await a.st.patch('p2', { layer: 'My levels' });
+  assert.ok(!a.at('p2') && b.at('p2'), 'back to This chart only: on its drawn timeframe (1 min) only');
+  // the chart's timeframe changes: its own plain drawings follow
+  tfA = 'm5'; a.st.retf();
+  assert.deepEqual(a.ids(), ['p0', 'p9', 'z1'], 'NQ 5 min now: the old 5 min line (today\'s drawings stay on their timeframe)');
+  // the ring's Clear: every layer off on this chart, plain drawings included
+  for (const l of a.st.layers()) await a.st.setLayer(l.name, false);
+  assert.deepEqual(a.shown, []);
+  assert.ok(b.at('p2') && b.at('z1'), 'the other chart unchanged');
+  // a new pane: no named set on, only its own timeframe's plain drawings
+  const fresh = pane(hub, { tf: () => 'm5', view: { on: {}, start: 'default' } });
+  await fresh.st.load('NQ');
+  assert.deepEqual(fresh.ids(), ['p0', 'p9'], 'a new 5 min chart: its plain drawings, no set');
+});
+
+test('1.66.0: the panel names the default layer "This chart only" and flags a plain drawing with no timeframe', () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const js = fs.readFileSync(path.join(__dirname, '..', 'live/drawings.js'), 'utf8');
+  assert.match(js, /const PLAIN_WORDS = 'This chart only';/);
+  assert.match(js, /set\(\{ layer: layerOfWords\(layer\.value\) \}\)/, 'typing This chart only moves a drawing back');
+  assert.match(js, /'none: every chart'/);
+  const live = fs.readFileSync(path.join(__dirname, '..', 'live/live.js'), 'utf8');
+  assert.match(live, /tf: \(\) => S\.tf,/); assert.match(live, /const viewChanged = \(\) => \{ if \(DW\) DW\.retf\(\);/);
+  assert.match(live, /const drawLayerNow = \(\) => \(DW \? DW\.drawLayer\(\) : 'My levels'\);/, 'the old shared choice is not read');
+});

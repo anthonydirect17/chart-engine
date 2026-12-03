@@ -1332,7 +1332,7 @@ function mount(container, options) {
   }
   const saveSetting = k => { if (!(VIEW && (k === 'root' || k === 'tf'))) prefs.setSetting(k, S[k]); };
   const saveRange = (root, n) => { if (!VIEW) prefs.setRange(root, n); };
-  const viewChanged = () => { if (onView) { try { onView({ root: S.root, tf: S.tf, range: ranges[S.root] }); } catch (e) { setTimeout(() => { throw e; }); } } };
+  const viewChanged = () => { if (DW) DW.retf(); if (onView) { try { onView({ root: S.root, tf: S.tf, range: ranges[S.root] }); } catch (e) { setTimeout(() => { throw e; }); } } };
   /* Drawings are kept per pane and instrument; the main pane keeps the key the standalone page always used. */
   const drawingsKey = root => 'live-drawings-v1-' + (PANE === LP.MAIN_PANE ? '' : PANE + '-') + root;
   const store = {                                  // single-value keys (fill account, drawings), try/catch inside
@@ -1342,7 +1342,6 @@ function mount(container, options) {
   /* 1.62.0, drawings across charts (live/drawings.js): The Desk keeps them, one set a market (NQ and MNQ one), so every
      chart, pane and PC of the market shows the same; this browser's copy stays as the fallback and the first upload */
   const DWC = typeof window !== 'undefined' && window.DeskDrawings ? window.DeskDrawings : null;
-  const drawLayerShared = store.get('live-draw-layer', DWC ? DWC.DEFAULT_LAYER : 'My levels');   // before 1.66.0: one for every chart
   let dwPanel = null;
   /* 1.66.0, layers per chart (Anthony 2026-12-03): this chart's own on and off for each layer, and the layer its new drawings
      go to, kept by a host with its layout (opt.drawLayers, opt.onDrawLayers: the workspace's panel) or else in this page's
@@ -1353,12 +1352,15 @@ function mount(container, options) {
   const DW = DWC ? DWC.createStore({
     root: null,
     hub: DWC.pageHub ? DWC.pageHub() : undefined,
+    tf: () => S.tf,                                       // 1.66.0: a plain drawing shows on its own timeframe only
     view: onDrawLayers ? opt.drawLayers : store.get(drawViewKey, null),
     onView: v => { if (onDrawLayers) { try { onDrawLayers(v); } catch (e) { setTimeout(() => { throw e; }); } } else store.set(drawViewKey, v); },
     onShown: list => { chart.setDrawings(list, { keep: true }); store.set(drawingsKey(D.root), list); if (dwPanel) dwPanel.refresh(); },
     onState: w => { if (w) setStatus(w, 'warn'); else if (/^Drawings: /.test($('statusMsg').textContent)) setStatus('', ''); },
   }) : null;
-  const drawLayerNow = () => (DW && DW.drawLayer()) || drawLayerShared;
+  /* 1.66.0: a chart's new drawings go to its own choice, else "This chart only" (the default layer: plain, this timeframe);
+     the one choice every chart shared before 1.66.0 ('live-draw-layer') is no longer read, so nothing is shared unasked */
+  const drawLayerNow = () => (DW ? DW.drawLayer() : 'My levels');
   /* 1.63.0, the setup tag on a fill (live/fill-tags.js): The Desk's tag of the fill's trade on hover, its fix on a click */
   const FTC = typeof window !== 'undefined' && window.FillTags ? window.FillTags : null;
   const FT = FTC ? FTC.createStore({}) : null;

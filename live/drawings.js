@@ -58,10 +58,23 @@
   }
 
   /** The drawings the chart draws: those of a layer that is on, not hidden one by one. layers: [{name, shown}]. */
-  function shownOf(all, layers) {
+  function shownOf(all, layers, tf) {
     const off = new Set((layers || []).filter(l => l && l.shown === false).map(l => l.name));
-    return all.filter(e => !off.has(e.layer || DEFAULT_LAYER) && e.hidden !== true);
+    return all.filter(e => !off.has(e.layer || DEFAULT_LAYER) && e.hidden !== true && (tf === undefined || ownHere(e, tf)));
   }
+  /* 1.66.0 (Anthony 2026-12-03, "Only on that chart (Recommended)": "A plain drawing stays on the chart you drew it on (that
+     market and timeframe, e.g. NQ 1 hour, on every PC). To share it, put it in a named set (like 'HTF zones') and switch
+     that set on for other charts. Today's existing drawings stay on the timeframe they were drawn on."): a drawing of the
+     default layer ("This chart only" on screen; "My levels" on The Desk, as before) shows only on charts of its timeframe
+     (its recorded tf, "Drawn on"); a named set's drawings on any chart where the set is on. A plain drawing with no
+     recorded timeframe (the page always records one; only another writer to The Desk could leave it out) shows on every
+     chart of its market and is flagged in My levels. */
+  const ownHere = (e, tf) => (e.layer || DEFAULT_LAYER) !== DEFAULT_LAYER || !e.tf || e.tf === tf;
+  const PLAIN_WORDS = 'This chart only';
+  /** A layer as the page names it: the default layer is "This chart only". */
+  const layerWords = name => (!name || name === DEFAULT_LAYER ? PLAIN_WORDS : name);
+  /** What was typed in a layer box, as kept: "This chart only" (or the old "My levels") is the default layer. */
+  const layerOfWords = v => { const n = layerName(v); return !n || n.toLowerCase() === PLAIN_WORDS.toLowerCase() ? DEFAULT_LAYER : n; };
 
   const same = (x, y) => JSON.stringify(toDesk(x)) === JSON.stringify(toDesk(y));
 
@@ -280,7 +293,7 @@
           if (r.changed) { view = r.view; saveView(); }
           mine.clear();
         }
-        shown = shownOf(e.all, here());
+        shown = shownOf(e.all, here(), env.tf ? env.tf() : undefined);
         if (env.onShown) env.onShown(shown.map(x => Object.assign({}, x)));
       },
     };
@@ -380,11 +393,14 @@
       seed(list) {
         if (!e || e.read) return;
         const ids = new Set(e.all.map(x => String(x.id)));
-        for (const x of Array.isArray(list) ? list : []) if (x && x.id != null && !ids.has(String(x.id))) e.all.push(Object.assign({ layer: DEFAULT_LAYER }, x));
-        shown = (Array.isArray(list) ? list : []).map(x => Object.assign({ layer: DEFAULT_LAYER }, x));
+        const own = x => Object.assign({ layer: DEFAULT_LAYER, tf: env.tf ? env.tf() : '' }, x);   // this chart's own copy: its timeframe
+        for (const x of Array.isArray(list) ? list : []) if (x && x.id != null && !ids.has(String(x.id))) e.all.push(own(x));
+        shown = (Array.isArray(list) ? list : []).map(own);
       },
-      setDraw(name) { const n = layerName(name); if (n) { view.draw = n; saveView(); } },
-      drawLayer: () => view.draw || '',
+      /** 1.66.0: this chart's timeframe changed: its own plain drawings are another set */
+      retf() { if (e) self.publish(); },
+      setDraw(name) { view.draw = layerOfWords(name); saveView(); },
+      drawLayer: () => view.draw || DEFAULT_LAYER,
       view: () => JSON.parse(JSON.stringify(view)),
       list: () => (e ? e.all.map(x => Object.assign({}, x)) : []),
       layers: () => here(),
@@ -431,8 +447,8 @@
       width.addEventListener('change', () => set({ width: Number(width.value) }));
       const dash = el(doc, 'select', { 'aria-label': 'Line type' }, Object.keys(DASH_WORDS).map(k => el(doc, 'option', { value: k, selected: (e.dash || 'solid') === k }, DASH_WORDS[k])));
       dash.addEventListener('change', () => set({ dash: dash.value === 'solid' ? undefined : dash.value }));
-      const layer = el(doc, 'input', { type: 'text', maxlength: '24', value: e.layer || DEFAULT_LAYER, 'aria-label': 'Layer', list: listId });
-      layer.addEventListener('change', () => { const v = layer.value.trim(); if (v) set({ layer: v }); });
+      const layer = el(doc, 'input', { type: 'text', maxlength: '24', value: layerWords(e.layer), 'aria-label': 'Layer: This chart only, or a named set to share it', list: listId });
+      layer.addEventListener('change', () => set({ layer: layerOfWords(layer.value) }));
       const zone = e.type !== 'zone' ? [] : [
         el(doc, 'label', null, 'Fill ', (() => { const r = el(doc, 'input', { type: 'range', min: '0', max: '1', step: '0.05', value: String(typeof e.fill === 'number' ? e.fill : 0.1), 'aria-label': 'Fill strength' }); r.addEventListener('change', () => set({ fill: Number(r.value) })); return r; })()),
         el(doc, 'label', null, (() => { const c = el(doc, 'input', { type: 'checkbox', checked: e.border !== false }); c.addEventListener('change', () => set({ border: c.checked ? undefined : false })); return c; })(), ' Border'),
@@ -443,20 +459,20 @@
       const all = st.list(), layers = st.layers();
       const names = [...new Set([DEFAULT_LAYER, ...layers.map(l => l.name), ...all.map(e => e.layer || DEFAULT_LAYER)])];
       const sel = selected && chart.selectedDrawing ? chart.selectedDrawing() : null;
-      const newLayer = el(doc, 'input', { type: 'text', maxlength: '24', value: env.layerNow(), list: listId, 'aria-label': 'The layer new drawings go to' });
+      const newLayer = el(doc, 'input', { type: 'text', maxlength: '24', value: layerWords(env.layerNow()), list: listId, 'aria-label': 'The layer new drawings go to' });
       newLayer.addEventListener('change', () => { const v = newLayer.value.trim(); if (v) env.setLayerNow(v); });
       const mk = st.market() || 'this market', here = env.title ? env.title() : '';
       box.replaceChildren(
         el(doc, 'div', { class: 'dw-head' }, el(doc, 'b', null, 'My levels' + (here ? ': ' + here : '')), el(doc, 'span', { class: 'dw-fine' },
-          st.reachable() === false ? 'The Desk did not answer: this browser\'s copy.' : 'The drawings are on every chart of ' + mk + '; the layers you tick show on this chart.'),
+          st.reachable() === false ? 'The Desk did not answer: this browser\'s copy.' : 'A drawing in This chart only stays on ' + mk + ' ' + (here.split(' ')[1] || 'this timeframe') + '; a named set is shared with every chart of ' + mk + ' where you tick it.'),
           el(doc, 'button', { type: 'button', class: 'btn', onclick: () => close() }, 'Close')),
-        el(doc, 'datalist', { id: listId }, names.map(n => el(doc, 'option', { value: n }))),
+        el(doc, 'datalist', { id: listId }, names.map(n => el(doc, 'option', { value: layerWords(n) }))),
         sel ? styleRow(sel) : el(doc, 'p', { class: 'dw-fine' }, 'Select a drawing on the chart to change its label, colour, width, line type or layer.'),
         el(doc, 'div', { class: 'dw-layers' }, el(doc, 'span', { class: 'dw-fine' }, 'Layers on this chart:'),
           names.map(n => { const on = (layers.find(l => l.name === n) || { shown: true }).shown !== false;
             const c = el(doc, 'input', { type: 'checkbox', checked: on, 'aria-label': n + ' on this chart' });
             c.addEventListener('change', () => { st.setLayer(n, c.checked).then(draw); });
-            return el(doc, 'label', { class: 'dw-layer', 'data-on': String(on) }, c, ' ', n); }),
+            return el(doc, 'label', { class: 'dw-layer', 'data-on': String(on) }, c, ' ', layerWords(n)); }),
           el(doc, 'label', { class: 'dw-fine' }, 'New drawings go to ', newLayer)),
         all.length ? el(doc, 'table', { class: 'dw-list' },
           el(doc, 'thead', null, el(doc, 'tr', null, ['On', 'Label', 'Kind', 'Price', 'Layer', 'Drawn on', 'Made', ''].map(t => el(doc, 'th', { scope: 'col', title: t === 'On' ? 'A drawing\'s own switch: on or off on every chart' : null }, t)))),
@@ -468,7 +484,8 @@
             const out = el(doc, 'button', { type: 'button', class: 'btn', title: 'Take it off every chart (kept on The Desk with its date)' }, 'Retire');
             out.addEventListener('click', () => { if (out.dataset.sure) st.retire(e.id).then(draw); else { out.dataset.sure = '1'; out.textContent = 'Retire it?'; } });
             return el(doc, 'tr', { 'data-id': e.id }, el(doc, 'td', null, on), el(doc, 'td', null, name), el(doc, 'td', null, KIND_WORDS[e.type] || e.type),
-              el(doc, 'td', { class: 'dw-num' }, priceWords(e, fmt)), el(doc, 'td', null, e.layer || DEFAULT_LAYER), el(doc, 'td', null, e.tf || ''),
+              el(doc, 'td', { class: 'dw-num' }, priceWords(e, fmt)), el(doc, 'td', null, layerWords(e.layer)), el(doc, 'td', null, e.tf || ((e.layer || DEFAULT_LAYER) === DEFAULT_LAYER
+                ? el(doc, 'span', { class: 'dw-flag', title: 'No timeframe recorded: shown on every chart of the market' }, 'none: every chart') : '')),
               el(doc, 'td', null, (e.made || '').slice(0, 10)), el(doc, 'td', null, out));
           })))
           : el(doc, 'p', { class: 'dw-fine' }, 'No drawing on this market yet. Draw a price line, a trend line or a zone.'));

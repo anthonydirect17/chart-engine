@@ -1,8 +1,9 @@
 // Drawings per chart (chart 1.66.0, Anthony 2026-12-03: "moving a drawing on one chart, does not move it on the others ...
 // what about the layer system we had, where we can turn on or off the drawing set per chart individually"), in Chromium,
 // against the fake bridge and a made-up Desk served here (sample data and made-up drawings only):
-//   - at the upgrade (a layout with no layers of its own) every layer The Desk shows is on, on both charts;
-//   - a price line dragged on the MNQ 1 min chart moves on the NQ 1 hour chart at once (no read of The Desk between);
+//   - at the upgrade (a layout with no layers of its own) every named set The Desk shows is on, on both charts; a plain
+//     drawing ("This chart only", Anthony 2026-12-03) only on the timeframe it was drawn on (NQ 1 min here, not NQ 1 hour);
+//   - a price line of a named set dragged on the NQ 1 min chart moves on the NQ 1 hour chart at once (no read between);
 //   - a drawing moved on "another PC" (The Desk changed here) shows within one poll (5 s);
 //   - My levels from the pane's "..." menu, from the middle of the ring and from the Indicators menu;
 //   - an HTF zone drawn on the 1 hour chart in a new layer shows there only; Daily pivots off on the 1 min chart only;
@@ -34,7 +35,7 @@ async function until(fn, what, ms) {
   for (;;) { let v = null; try { v = await fn(); } catch (e) { v = null; } if (v) return v; if (Date.now() > end) { fail('timed out: ' + what); return null; } await wait(100); }
 }
 const LAYOUT = { Main: { panels: [
-  { id: 'c1', type: 'chart', root: 'MNQ', tf: 'm1', x: 0, y: 0, w: 5, h: 6 },
+  { id: 'c1', type: 'chart', root: 'NQ', tf: 'm1', x: 0, y: 0, w: 5, h: 6 },
   { id: 'c2', type: 'chart', root: 'NQ', tf: 'h1', x: 5, y: 0, w: 5, h: 6 },
   { id: 'tk', type: 'ticket', x: 10, y: 0, w: 2, h: 6 }] } };
 
@@ -119,10 +120,11 @@ try {
   const t0 = b1[0].t, t1 = b1[b1.length - 1].t;
   await ctx.close();
   desk.drawings = [
-    { id: 'h1', kind: 'hline', layer: 'My levels', label: 'ON high', tf: '5', price: mid + Math.round(span * 0.25 / 0.25) * 0.25, style: { width: 2 }, made_utc: '2026-12-01T14:00:00Z' },
+    { id: 'h1', kind: 'hline', layer: 'Key levels', label: 'ON high', tf: 'm5', price: mid + Math.round(span * 0.25 / 0.25) * 0.25, style: { width: 2 }, made_utc: '2026-12-01T14:00:00Z' },
+    { id: 'p1', kind: 'hline', layer: 'My levels', label: 'my 1 min line', tf: 'm1', price: mid + Math.round(span * 0.1 / 0.25) * 0.25, style: { color: '#e0b84a', dash: 'dashed' }, made_utc: '2026-12-02T14:00:00Z' },
     { id: 'z1', kind: 'zone', layer: 'Daily pivots', label: 'daily pivot', tf: '1D', a: { t: t0, p: mid - span * 0.35 }, b: { t: t1, p: mid - span * 0.2 },
       style: { color: '#4b9cd3', fill: 0.18, extend: true }, made_utc: '2026-12-01T14:05:00Z' }];
-  desk.layers = [{ name: 'Daily pivots', shown: true }, { name: 'My levels', shown: true }];
+  desk.layers = [{ name: 'Daily pivots', shown: true }, { name: 'Key levels', shown: true }, { name: 'My levels', shown: true }];
 
   /* 2. the upgrade: a layout with no layers of its own */
   ctx = await browser.newContext({ viewport: { width: 1600, height: 900 }, deviceScaleFactor: 1 });
@@ -135,8 +137,9 @@ try {
   page.on('pageerror', e => fail('page error: ' + e.message));
   await load();
   const c1 = C(page, 'c1'), c2 = C(page, 'c2');
-  await until(async () => (await c1.ids()) === 'h1,z1' && (await c2.ids()) === 'h1,z1', 'The Desk\'s drawings on both charts');
-  check((await c1.ids()) === 'h1,z1' && (await c2.ids()) === 'h1,z1', 'at the upgrade every layer The Desk shows is on, on both charts (MNQ 1 min and NQ 1 hour)');
+  await until(async () => (await c1.ids()) === 'h1,p1,z1' && (await c2.ids()) === 'h1,z1', 'The Desk\'s drawings on both charts');
+  check((await c1.ids()) === 'h1,p1,z1' && (await c2.ids()) === 'h1,z1', 'at the upgrade every named set The Desk shows is on, on both charts (NQ 1 min and NQ 1 hour)');
+  check((await c1.ids()).includes('p1') && !(await c2.ids()).includes('p1'), 'a plain drawing (This chart only, drawn on 1 min) only on NQ 1 min');
   const sl = await savedLayers(page);
   check(sl.c1 && sl.c1.on.NQ['Daily pivots'] === true && sl.c2 && sl.c2.on.NQ['My levels'] === true, 'each chart\'s view saved with the layout: ' + JSON.stringify(sl));
 
@@ -147,7 +150,7 @@ try {
   await page.mouse.move(x, bx.y + y0); await page.mouse.down(); await page.mouse.move(x, bx.y + y0 + 20, { steps: 4 }); await page.mouse.move(x, bx.y + y0 + 40, { steps: 4 }); await page.mouse.up();
   const t0ms = Date.now();
   const line1 = (await c1.drawings()).find(d => d.id === 'h1').price;
-  check(line1 < line0, 'the price line dragged down on MNQ 1 min (' + line0 + ' to ' + line1 + ')');
+  check(line1 < line0, 'the Key levels line dragged down on NQ 1 min (' + line0 + ' to ' + line1 + ')');
   const followed = await until(async () => (await c2.drawings()).find(d => d.id === 'h1').price === line1, 'the 1 hour chart follows', 3000);
   const took = Date.now() - t0ms;
   check(!!followed && took < 1500, 'NQ 1 hour moved with it at once (' + took + ' ms; The Desk read ' + (desk.gets - getsBefore) + ' time(s) meanwhile, its poll is 5 s)');
@@ -215,7 +218,12 @@ try {
   check(kept.c1.on.NQ['Daily pivots'] === false && kept.c1.on.NQ['HTF zones'] === false && kept.c2.on.NQ['HTF zones'] === true && kept.c2.draw === 'HTF zones',
     'saved with the layout, each chart its own: ' + JSON.stringify(kept));
 
-  /* 8. the fill hover on MNQ 1 min (the fake bridge's Sim101 fills x1, x2; The Desk tags x1 only) */
+  /* 8. the fill hover on MNQ 1 min (the fake bridge's Sim101 fills x1, x2; The Desk tags x1 only): the 1 min chart to MNQ
+     (one market with NQ: the same drawings) */
+  await page.click('.ws-panel[data-id="c1"] .ws-view');
+  await page.click('#wsView [data-root="MNQ"]'); await page.keyboard.press('Escape');
+  await until(() => page.evaluate(() => window.workspace.panels().find(p => p.id === 'c1').root === 'MNQ' && window.workspace.chart('c1').getMarkers().length > 0), 'the 1 min chart on MNQ with its fills', 20000);
+  check((await c1.ids()) === 'h1,p1', 'MNQ 1 min: the same market\'s drawings (its plain one, Key levels)');
   const fillPt = id => page.evaluate(i => {
       const ch = window.workspace.chart('c1'), m = ch.getMarkers().find(x => x.id === i);
       if (!m) return null;
@@ -259,7 +267,7 @@ try {
   await page.mouse.move(rx, ry); await page.mouse.down({ button: 'middle' }); await page.mouse.up({ button: 'middle' }); await wait(200);
   await page.click('#wsRing [data-ring="clear"]'); await wait(300);
   check((await c2.ids()) === '', 'Clear: nothing shown on NQ 1 hour');
-  check((await c1.ids()) === 'h1', 'MNQ 1 min unchanged');
+  check((await c1.ids()) === 'h1,p1', 'MNQ 1 min unchanged');
   check(desk.retires.length === retires0 && desk.drawings.length === n0 && desk.layerPuts === 0, 'no drawing retired, nothing sent');
   const note = await page.textContent('#wsNote');
   check(/only; the drawings stay\. My levels \(the middle of the ring, or this chart's \.\.\. menu\) turns them on again\./.test(note), 'the note says where to turn them on: ' + JSON.stringify(note));

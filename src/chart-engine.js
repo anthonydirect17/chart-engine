@@ -1571,7 +1571,7 @@ function create(container, options) {
   const DASHES = { dashed: [6, 4], dotted: [2, 3] };
   const dashOf = k => DASHES[k] || [];
   function drawLabel(text, x, y, col, base) {
-    ctx.save(); ctx.font = '500 11px ' + T.fontMono; ctx.textBaseline = base; ctx.fillStyle = col;
+    ctx.save(); ctx.font = '500 11px ' + T.fontMono; ctx.textBaseline = base; ctx.fillStyle = col; ctx.textAlign = 'left';   // 1.66.0: never the last label's alignment
     ctx.fillText(String(text).slice(0, 40), x, y); ctx.restore();
   }
   let selectedSent = null;                                      // 1.62.0: the selection told to the page once a change
