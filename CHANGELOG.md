@@ -132,15 +132,20 @@ Hidden and ticks it to trade again if it was ticked before the mark.
   other choices (`live-acc-open-v1`, now `{ sim, all, hidden }`); a PC that never opened it sees it closed. The Sim section is
   a different part of the panel and is unchanged.
 - **Undo Blown, Undo Promoted:** beside the BLOWN or PROMOTED mark, in the account's settings (⋯), in its Hidden row and in
-  Not in NinjaTrader now. It asks first, in the page (never a browser dialog), and says what it will do. Then, in order:
+  Not in NinjaTrader now. A Hidden row carries only the mark and its Undo (Blown and Promoted are marked from the account's
+  settings or Not in NinjaTrader now). It asks first, in the page (never a browser dialog), and says what it will do. Then, in order:
   The Desk's mark is taken away (`PUT /api/accounts/{account}/outcome` with `{"outcome": null}`, the same call as The Desk's
   own Undo, so the Prop card comes back there); ChartBridge is asked to Show the account (`accountUnarchive`, once); and, only
   if the account was ticked to trade before the mark, to tick it (`accountTrade` on, once, when it is listed and connected).
-  A refusal is shown on the Accounts tab and in the Log and never sent again. The Accounts tab keeps one line per Undo (what
-  was done, what waits, what was left) until it is closed.
+  A refusal is shown on the Accounts tab and in the Log and never sent again. An Undo acts only in its own run, after its own
+  confirm: once it is done (shown, and ticked if it was ticked before) or the account is marked again, it is finished and
+  never sends anything again, so a later untick, Hide or new mark by hand is never undone by the page. The Accounts tab
+  keeps one line per Undo (what was done, what waits, what was left) until it is closed.
 - **The record of the tick:** when this page marks an account Blown or Promoted it first notes, in this browser, how the
   account stood: ticked or not, its group, its copier follower (`live-acc-outcome-prior-v1`). Undo reads it and then forgets
-  it. **A mark made before this release, on another PC or on The Desk has no record: Undo Shows the account and leaves it
+  it; a mark taken away on The Desk forgets it too, so a later mark never reuses it. Only the record of the mark The Desk
+  shows now is read, in the question and by Undo. Each window reads the records again before it uses or writes them, so
+  two windows never lose each other's. **A mark made before this release, on another PC or on The Desk has no record: Undo Shows the account and leaves it
   unticked (the careful side), and says so.** The account in Anthony's report is such a mark: after Undo, tick it once by hand.
 - **What Undo never does:** it places, changes or cancels no order, arms nothing, and sends no group and no copier message.
   Marking takes an account out of its group (and its bench place and own rules with it) and out of the copier; Undo does
@@ -151,7 +156,8 @@ Hidden and ticks it to trade again if it was ticked before the mark.
   mark, unless it was taken out by hand (`lane-hand.txt`, 0.6.23); the line then says where it is. The self-copy gate's
   ticked set is the trade ticks, so the tick restores it.
 - **A Show after the mark stays shown in that window:** once a window has seen a marked account hidden, the lifecycle never
-  hides it again in that page load (before, a window opened after the hide would hide it again at once when it was Shown by
+  hides it again in that page load (only Hide: while it is marked, a group or a copier follower given it by hand is still
+  left) (before, a window opened after the hide would hide it again at once when it was Shown by
   hand). With the mark still on The Desk, a reload hides it again, as before: Undo is the way to bring it back for good.
 - **Tests:** `test/accounts-undo.test.js` (new: the record, its reading, the question's words, each next step, the feed end to
   end with Show and the tick each sent once and never a group, copier or order message, no record, a refused Show, the window
