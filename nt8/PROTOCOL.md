@@ -5357,6 +5357,15 @@ accounts in `notListed` (folded), each with Hide and, with a prop account, Blown
 a member says "not in NinjaTrader now" (not "set its type on The Desk first"), offers no bench move and has Remove (out of the group);
 it sits out every entry, so the trading lane's count and dollars at risk leave it out.
 
+**Undo from the page (chart 1.65.0, Anthony 2026-12-03; ChartBridge unchanged).** Beside a Blown or Promoted mark the Account page
+has Undo (asked first, in the page). It sends The Desk's `PUT /api/accounts/{account}/outcome` with `{"outcome": null}`, then the
+existing messages only: `accountUnarchive` once while the account is hidden, and `accountTrade` with `on` `true` once, only when
+the account was ticked before the mark (the page keeps that record in its own browser when it marks; a mark with no record, from
+another PC, from The Desk or from before 1.65.0, is shown and left unticked). It sends no group, copier or order message: the
+Undo line names the group it was in and offers the Group list's own join (which asks the highest close), and names a copier
+follower to add on the Copier tab. Once a window has seen a marked account hidden, its lifecycle never hides it again in that
+page load (a Show by hand stays).
+
 **ChartBridge 0.6.10: remove-only for an account NinjaTrader no longer lists** (never a join):
 
 - `accountGroup` with `group` `null` is accepted for a member that is not listed (by the name `groups.txt` keeps, in any case); the

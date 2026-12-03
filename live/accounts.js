@@ -427,6 +427,71 @@ function outcomeBody(outcome) {
   if (outcome !== null && !OUTCOMES.includes(outcome)) return { error: 'The outcome is Blown, Promoted or none.' };
   return { body: { outcome } };
 }
+/* ---------------- 1.65.0: Undo a Blown or Promoted mark from the page (Anthony 2026-12-03: "there should be a way to undo a blown
+   mark ... now it starts in that hidden tab and I have to pull it out and re-tick its box"). When the page marks an account, it
+   first notes, in this browser, how the account stood: ticked to trade or not, its group, its copier follower. Undo then takes The
+   Desk's mark away (PUT outcome null), Shows the account if it is hidden, and ticks it to trade only if it was ticked before the
+   mark. No record (a mark from before this release, from another PC or from The Desk): it stays unticked, the careful side. Undo
+   never places, changes or cancels an order, never joins a group by itself (a join asks its highest close, as the Group list does:
+   the page offers Put back) and never turns a copier follower on. */
+const PRIOR_KEY = 'live-acc-outcome-prior-v1';
+const PRIOR_MAX = 200;
+/** how the account stands now, from the feed's state S, for the record kept at a mark: { at, ticked (true, false or null: not
+ *  known), group ({ id, name }) or null, follower ({ on, qty, size, lossLimit }) or null } */
+function outcomePrior(name, S, at) {
+  const st = S || {};
+  const a = (st.accounts || []).find(x => x && x.name === name) || null, nl = (st.notListed || []).find(x => x && x.name === name) || null;
+  const ticked = a && typeof a.trade === 'boolean' ? a.trade : nl && typeof nl.trade === 'boolean' ? nl.trade : null;
+  let g = groupHolding(st.groups, name);
+  if (!g && a && typeof a.group === 'string' && a.group) g = (Array.isArray(st.groups) ? st.groups.find(x => x && x.id === a.group) : null) || { id: a.group, name: a.group };
+  const f = followerOf(st.copier, name);
+  return { at: isNum(at) ? at : 0, ticked, group: g ? { id: String(g.id), name: String(g.name || g.id) } : null,
+    follower: f ? { on: !!f.on, qty: Number.isInteger(f.qty) ? f.qty : 1, size: f.size === 'mini' ? 'mini' : 'micro', lossLimit: Number.isInteger(f.lossLimit) ? f.lossLimit : null } : null };
+}
+/** the kept records as this browser has them (a JSON text or an object), each checked; anything else is left out */
+function cleanPriors(raw) {
+  let j = raw;
+  if (typeof raw === 'string') { try { j = JSON.parse(raw); } catch (e) { return {}; } }
+  if (!j || typeof j !== 'object' || Array.isArray(j)) return {};
+  const out = {};
+  for (const [name, p] of Object.entries(j).slice(0, PRIOR_MAX)) {
+    if (!name || name.length > 64 || !p || typeof p !== 'object') continue;
+    const g = p.group && typeof p.group === 'object' && typeof p.group.id === 'string' && p.group.id ? { id: p.group.id, name: typeof p.group.name === 'string' && p.group.name ? p.group.name : p.group.id } : null;
+    const f = p.follower && typeof p.follower === 'object' ? { on: p.follower.on === true, qty: Number.isInteger(p.follower.qty) ? p.follower.qty : 1, size: p.follower.size === 'mini' ? 'mini' : 'micro', lossLimit: Number.isInteger(p.follower.lossLimit) ? p.follower.lossLimit : null } : null;
+    out[name] = { at: isNum(p.at) ? p.at : 0, outcome: OUTCOMES.includes(p.outcome) ? p.outcome : null, ticked: typeof p.ticked === 'boolean' ? p.ticked : null, group: g, follower: f };
+  }
+  return out;
+}
+/** Undo's question, in words: what it does and what it leaves (prior: the kept record or null) */
+function undoWords(name, outcome, prior) {
+  const W = OUTCOME_WORD[outcome] || 'the', p = prior || null;
+  const tick = p && p.ticked === true ? 'it is ticked to trade again, as it was before the mark'
+    : p && p.ticked === false ? 'it stays unticked, as it was before the mark'
+    : 'it stays unticked: this PC kept no record of its tick from before the mark (marked before chart 1.65.0, on another PC or on The Desk); tick it yourself if it should trade';
+  const parts = [`Undo ${W} on ${name}? The Desk's ${W} mark is taken away, ${name} comes out of Hidden, and ${tick}.`];
+  if (p && p.group) parts.push(`It was in ${p.group.name}: it does not rejoin by itself; Put back in ${p.group.name} follows (it asks the highest close, as the Group list does).`);
+  if (p && p.follower) parts.push(`It was a copier follower (${p.follower.on ? 'on' : 'off'}): the copier is not changed; add it again on the Copier tab if you want it.`);
+  parts.push('No order is placed, changed or cancelled.');
+  return parts.join(' ');
+}
+/**
+ * What an Undo still has to do on ChartBridge, the next step only, after The Desk took the mark away. u: { prior }. S: the feed's
+ * state. Returns { step, why }: 'show' (accountUnarchive), 'tick' (accountTrade on): send it; 'wait' (why); 'blocked' (why: nothing
+ * is sent); 'done'.
+ */
+function undoStep(name, u, S) {
+  const st = S || {}, sw = st.switches || {}, p = (u && u.prior) || null;
+  const hidden = (st.archived || []).some(a => a && a.name === name);
+  const wantTick = !!(p && p.ticked === true);
+  if (!hidden && !wantTick) return { step: 'done', why: '' };
+  if (!sw.accountChecks) return { step: 'blocked', why: (hidden ? 'Show' : 'The tick') + ' needs accountChecks = on in config.txt' };
+  if (hidden) return { step: 'show', why: '' };
+  const a = (st.accounts || []).find(x => x && x.name === name) || null;
+  if (!a) return { step: 'wait', why: 'waits until NinjaTrader has ' + name + ' connected this session, then ticks it' };
+  if (a.trade === true) return { step: 'done', why: '' };
+  if (a.state !== 'active' || a.connection !== 'connected') return { step: 'wait', why: 'waits until ' + name + ' is connected, then ticks it' };
+  return { step: 'tick', why: '' };
+}
 /** The Desk's Review of one session (its trade day), on The Desk at `deskUrl` (#/futures/review/<date>). */
 function reviewUrl(deskUrl, day) {
   const base = typeof deskUrl === 'string' && /^https?:\/\/[^\s"'<>]+$/.test(deskUrl) ? deskUrl.replace(/\/+$/, '') : 'http://localhost:8800';
@@ -670,7 +735,8 @@ function sizeStartWarn(a, rules, startText) {
 return { QUOTE_ONLY, quoteRoots, decimalsOf, fmtNum, fmt32, priceText, changeText, fmtUsd, fmtUsdPlain, AMBER, RED, limitState, limitText,
   tradeDayOf, dayText, roundTrips, netOf, tradesToday, cleanDesk, reviewUrl, FOLLOWER_DEFAULT, leaderSet, accountMark, followerRows, followerMessage,
   accountMark, accountChange, logText, keptChange, orderName, attachedLegs, isWorking, heroOf, floorPlan, FIRM_MIN_KEY, cleanFirmMins, ntFloorFlag, FLOOR_GAP, sizeStartWarn,
-  roomParts, labelRefusal, deskSendLines, OUTCOMES, OUTCOME_WORD, propRow, listedNames, listedPlan, LISTED_MAX, lifecycleStep, lifecycleBusy, flatRetry, FLAT_RETRIES, STEP_WORDS, notListedRows, notListedWords, outcomeBody };
+  roomParts, labelRefusal, deskSendLines, OUTCOMES, OUTCOME_WORD, propRow, listedNames, listedPlan, LISTED_MAX, lifecycleStep, lifecycleBusy, flatRetry, FLAT_RETRIES, STEP_WORDS, notListedRows, notListedWords, outcomeBody,
+  PRIOR_KEY, PRIOR_MAX, outcomePrior, cleanPriors, undoWords, undoStep };
 });
 
 /* ======================================================================== AccountsPage (browser only) */
@@ -741,6 +807,9 @@ function createFeed(env) {
        lifecycle: name -> { outcome, step, why, tried: Map(step key -> { cid, at, state 'sent' | 'refused' | 'done', why }) } for each
        account The Desk marks Blown or Promoted (the steps ChartBridge is asked once each, their answers) */
     notListed: [], lifecycle: new Map(),
+    /* 1.65.0: each Undo of a Blown or Promoted mark from this page: name -> { outcome, prior (the record kept at the mark, or null),
+       at, step, why, tried: Map(step -> { cid, state 'sent' | 'refused', why }) }; until closed on the Accounts tab */
+    undo: new Map(),
     diag: null,   // 1.40.0 (C-B, C-C): ChartBridge's /diag, read with The Desk's rows
   };
   let ws = null, tries = 0, timer = 0, seq = 0, started = false, deskTimer = 0, changeQueued = false, stopped = false;
@@ -934,6 +1003,7 @@ function createFeed(env) {
           if (S.firmMins && S.firmMins[d.name] && S.firmMins[d.name].at === d.at) { firmForget(d.name); S.firmSent[d.name] = 'refused: ' + String(m.reason || '').slice(0, 200); }
         }
         if (m.cid && lcCids.has(m.cid)) lifecycleAnswer(m.cid, String(m.reason || ''));   // 1.40.0: a lifecycle step's refusal: shown, never retried
+        if (m.cid && undoCids.has(m.cid)) undoAnswer(m.cid, String(m.reason || ''));     // 1.65.0: an Undo step's refusal: shown, never retried
         if (m.cid && mine.has(m.cid)) { mine.delete(m.cid); env.note(AC.logText(m), true); }
         /* 1.37.0: the last refusals by cid, for a panel that shows its own reason (the Multi-Account panel's chips) */
         if (typeof m.cid === 'string' && m.cid) { S.rejects.set(m.cid, String(m.reason || '').slice(0, 400)); if (S.rejects.size > 50) S.rejects.delete(S.rejects.keys().next().value); }
@@ -975,6 +1045,10 @@ function createFeed(env) {
         let rec = S.lifecycle.get(name);
         if (!rec || rec.outcome !== row.outcome) { rec = { outcome: row.outcome, step: '', why: '', tried: new Map() }; S.lifecycle.set(name, rec); }
         const st = AC.lifecycleStep(name, S);
+        /* 1.65.0: once this window has seen the account hidden for this outcome, a Show after that is Anthony's (by hand): the
+           lifecycle never hides it again in this page load */
+        if ((S.archived || []).some(x => x && x.name === name)) rec.hiddenSeen = true;
+        else if (rec.hiddenSeen && AC.STEP_WORDS[st.step]) { rec.step = 'shown'; rec.why = ''; rec.until = ''; continue; }
         rec.step = st.step; rec.why = st.why || ''; rec.until = st.until || '';
         if (!AC.STEP_WORDS[st.step]) continue;   // done, waiting or blocked: nothing to send
         const key = st.step + (st.group ? '|' + st.group.id : '');
@@ -1001,7 +1075,55 @@ function createFeed(env) {
         rec.tried.set(key, { cid: c, at: Date.now(), state: 'sent', why: '' });
         log(name + ' (' + AC.OUTCOME_WORD[row.outcome] + ' on The Desk): asked ChartBridge for ' + AC.STEP_WORDS[st.step] + (st.group ? ' (' + st.group.name + ')' : ''));
       }
+      undoTick();
     } finally { lcBusy = false; }
+  }
+  /* 1.65.0: Undo from the page. The kept records (how each account stood when this page marked it), in this browser and in this
+     window's memory (so a mark and its Undo in one page load work with no storage) */
+  let priors = AC.cleanPriors((() => { try { return store ? store.getItem(AC.PRIOR_KEY) : null; } catch (e) { return null; } })());
+  const priorsWrite = () => { try { if (store) store.setItem(AC.PRIOR_KEY, JSON.stringify(priors)); } catch (e) { /* blocked: this window's memory */ } };
+  const undoCids = new Map();   // cid -> { name, step }
+  function undoAnswer(c, why) {
+    const x = undoCids.get(c); undoCids.delete(c);
+    const u = x && S.undo.get(x.name), t = u && u.tried.get(x.step);
+    if (!t) return;
+    t.state = 'refused'; t.why = why.slice(0, 400);
+    log(x.name + ' (Undo ' + (AC.OUTCOME_WORD[u.outcome] || u.outcome) + '): ' + (x.step === 'show' ? 'Show' : 'the tick') + ' refused by ChartBridge: ' + t.why, 'warn');
+  }
+  /* each Undo's next step (AC.undoStep): Show once, then the tick once if it was ticked before the mark; a refusal is shown and never
+     sent again. Never an order, never a group, never the copier. Called from lifecycleTick, on every change. */
+  function undoTick() {
+    if (!S.undo.size) return;
+    for (const [name, u] of S.undo) {
+      const row = S.desk.get(name);
+      if (row && row.outcome) { u.step = 'marked'; u.why = ''; continue; }   // marked again since: Undo stops here
+      if (!S.got || S.lostAt !== null || !S.signedIn || !S.enabled || !ws || ws.readyState !== 1) continue;
+      const st = AC.undoStep(name, u, S);
+      u.step = st.step; u.why = st.why || '';
+      if (st.step !== 'show' && st.step !== 'tick') continue;
+      if (u.tried.has(st.step)) continue;   // asked once already: its answer stands
+      const c = cid();
+      const msg = st.step === 'show' ? { type: 'accountUnarchive', cid: c, account: name } : { type: 'accountTrade', cid: c, account: name, on: true };
+      ws.send(JSON.stringify(msg));
+      undoCids.set(c, { name, step: st.step }); if (undoCids.size > 200) undoCids.delete(undoCids.keys().next().value);
+      u.tried.set(st.step, { cid: c, state: 'sent', why: '' });
+      log(name + ' (Undo ' + (AC.OUTCOME_WORD[u.outcome] || u.outcome) + '): asked ChartBridge to ' + (st.step === 'show' ? 'Show it' : 'tick it to trade, as it was before the mark'));
+    }
+  }
+  /** 1.65.0: Undo a mark made on The Desk (from this page or not): The Desk first (PUT outcome null), then Show and the tick as
+   *  undoTick sends them. Resolves { ok } or { ok: false, error }; never rejects. */
+  function undoOutcome(name) {
+    const row = S.desk.get(name), outcome = row && row.outcome;
+    if (!outcome) return Promise.resolve({ ok: false, error: name + ' has no Blown or Promoted mark on The Desk now' });
+    const prior = priors[name] && (!priors[name].outcome || priors[name].outcome === outcome) ? priors[name] : null;
+    return setOutcome(name, null).then(r => {
+      if (!r.ok) return r;
+      S.undo.set(name, { outcome, prior, at: Date.now(), step: '', why: '', tried: new Map() });
+      if (priors[name]) { const all = Object.assign({}, priors); delete all[name]; priors = all; priorsWrite(); }
+      log(name + ': Undo ' + AC.OUTCOME_WORD[outcome] + ' from this page; ' + (prior && prior.ticked === true ? 'it was ticked before the mark: ticked again once it is listed' : prior && prior.ticked === false ? 'it was not ticked before the mark: it stays unticked' : 'no record of its tick from before the mark on this PC: it stays unticked'));
+      changed();
+      return { ok: true, prior };
+    });
   }
   /* 1.40.0 (D4): Blown or Promoted from the account's drawer: PUT /api/accounts/{account}/outcome on The Desk (as the account type's
      PUT: mode cors, credentials omit), then the rows again; the steps follow from the outcome The Desk then gives (the row is marked
@@ -1010,10 +1132,15 @@ function createFeed(env) {
     if (env.desk === false) return Promise.resolve({ ok: false, error: 'this window does not read The Desk' });
     const b = AC.outcomeBody(outcome);
     if (b.error) return Promise.resolve({ ok: false, error: b.error });
+    /* 1.65.0: how the account stands now, kept once The Desk takes a first mark (an account already marked keeps its first record) */
+    const before = S.desk.get(name), prior = outcome !== null && !(before && before.outcome) ? Object.assign(AC.outcomePrior(name, S, Date.now()), { outcome }) : null;
     return deskBase(env.fetch).then(url => env.fetch(url + '/api/accounts/' + encodeURIComponent(name) + '/outcome', { method: 'PUT', mode: 'cors', credentials: 'omit', cache: 'no-store',
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b.body) }))
       .then(r => {
-        if (r.ok) { const row = S.desk.get(name); if (row) row.outcome = outcome; log(name + ': marked ' + (AC.OUTCOME_WORD[outcome] || 'with no outcome') + ' on The Desk (from this page)'); changed(); readDesk(); return { ok: true }; }
+        if (r.ok) {
+          if (prior) { priors = Object.assign({}, priors, { [name]: prior }); const k = Object.keys(priors); if (k.length > AC.PRIOR_MAX) delete priors[k[0]]; priorsWrite(); }
+          if (outcome !== null) S.undo.delete(name);   // marked again: an earlier Undo's line goes
+          const row = S.desk.get(name); if (row) row.outcome = outcome; log(name + ': marked ' + (AC.OUTCOME_WORD[outcome] || 'with no outcome') + ' on The Desk (from this page)'); changed(); readDesk(); return { ok: true }; }
         return r.json().then(j => j && typeof j.detail === 'string' ? j.detail : '', () => '').then(d => ({ ok: false, error: r.status === 404 ? 'The Desk has no prop account for ' + name + (d ? ' (' + d + ')' : '') : 'The Desk answered ' + r.status + (d ? ': ' + d : '') }));
       }, e => ({ ok: false, error: 'The Desk is not reachable (' + (e && e.message ? e.message : 'no answer') + ')' }));
   }
@@ -1115,7 +1242,9 @@ function createFeed(env) {
   const limit = name => { const a = account(name); return a ? AC.limitState(a, S.desk.get(name), rulesOf(a)) : null; };
   return {
     S, start, startAny, stop, account, limit, post, groupOf, rulesOf, store, setAccountType, readTypes, joinRefusal, joinPlan, joinWords,   // 1.37.0: the join, shared
-    setOutcome, lifecycleTick, reportListed,   // 1.40.0: the account lifecycle; Sunday item A: the listed accounts to The Desk
+    setOutcome, lifecycleTick, reportListed, undoOutcome,   // 1.65.0: Undo from the page
+    priorOf: name => priors[name] || null,
+    undoClose: name => { S.undo.delete(name); changed(); },   // 1.40.0: the account lifecycle; Sunday item A: the listed accounts to The Desk
     /** 1.30.0: an account's type on The Desk ({ id, firm, name, version, status }) or null */
     typeOf: name => { const d = S.desk.get(name); return d && d.accountType ? d.accountType : null; },
     listen,   // 1.53.0: a part that listens late is handed the latest state first (E)
@@ -1241,7 +1370,8 @@ function mount(v, host) {
   const listEl = q('[data-list]'), footEl = q('[data-foot]');
   const P = { tab: only ? 'cop' : 'acc', key: '', cells: [], props: [], confirm: '', trd: 'trips', offs: new Map(), llPending: new Set(), join: null, rulesEdit: null, apply: '', typePending: new Map(), typeEdit: '', typePick: null, typeFocus: '',
     drawer: '', simOpen: false, allOpen: false, colDrag: null, colClick: null,
-    outcomeAsk: null, outcomePending: new Set(), nlOpen: false };   // 1.40.0: the Blown or Promoted confirm ({ name, v }), the PUTs on their way, the plain not-listed rows open   // 1.34.0: the account whose settings drawer is open; the Sim section open; every drawer open
+    outcomeAsk: null, outcomePending: new Set(), nlOpen: false,
+    undoAsk: '', undoPending: new Set(), hiddenOpen: false };   // 1.65.0: the Undo confirm (an account's name), the Undos on their way to The Desk, the Hidden section open   // 1.40.0: the Blown or Promoted confirm ({ name, v }), the PUTs on their way, the plain not-listed rows open   // 1.34.0: the account whose settings drawer is open; the Sim section open; every drawer open
   /* 1.34.0 (Anthony 2026-10-20: "make the rows or columns adjustable, so I can click and drag them and make them larger or
      smaller"): the Accounts tab's column widths (px, or null for the default share), kept in this browser; and each account's
      short label, kept in this browser too (the full name on hover) */
@@ -1254,9 +1384,9 @@ function mount(v, host) {
   const colWidths = () => { const w = sread(COLS_KEY); return Array.isArray(w) && w.length === ACC_COLS.length ? w.map(x => (Number.isFinite(x) && x >= 36 && x <= 2000 ? Math.round(x) : null)) : ACC_COLS.map(() => null); };
   const colsCss = w => ACC_COLS.map((c, i) => (w[i] ? w[i] + 'px' : c[1])).join(' ');
   const labels = () => { const l = sread(LABELS_KEY); return l && typeof l === 'object' && !Array.isArray(l) ? l : {}; };
-  const OPEN_KEY = 'live-acc-open-v1';   // 1.34.0: { sim, all } as last chosen here
-  { const o = sread(OPEN_KEY); if (o && typeof o === 'object') { P.simOpen = o.sim === true; P.allOpen = o.all === true; } }
-  const saveOpen = () => swrite(OPEN_KEY, { sim: P.simOpen, all: P.allOpen });
+  const OPEN_KEY = 'live-acc-open-v1';   // 1.34.0: { sim, all } as last chosen here; 1.65.0: and hidden (the Hidden section, closed unless opened here)
+  { const o = sread(OPEN_KEY); if (o && typeof o === 'object') { P.simOpen = o.sim === true; P.allOpen = o.all === true; P.hiddenOpen = o.hidden === true; } }
+  const saveOpen = () => swrite(OPEN_KEY, { sim: P.simOpen, all: P.allOpen, hidden: P.hiddenOpen });
   const labelOf = name => { const l = labels()[name]; return typeof l === 'string' && l.trim() ? l.trim().slice(0, 24) : ''; };
   q('.apg-tabs').addEventListener('click', e => {
     const b = e.target.closest('button[data-tab]'); if (!b) return;
@@ -1303,6 +1433,28 @@ function mount(v, host) {
         render();
       });
     }
+    /* 1.65.0 (Anthony 2026-12-03): Undo a Blown or Promoted mark, asked first in the page (never a browser dialog); then The Desk's
+       mark goes (PUT outcome null) and the feed Shows it and ticks it as it was before the mark (F.undoOutcome) */
+    else if (a === 'outcome-undo') { P.undoAsk = P.undoAsk === id ? '' : id; P.outcomeAsk = null; render(); }
+    else if (a === 'undo-no') { P.undoAsk = ''; render(); }
+    else if (a === 'undo-yes') {
+      if (P.undoAsk !== id || P.undoPending.has(id)) { P.undoAsk = ''; render(); return; }
+      P.undoAsk = ''; P.undoPending.add(id); render();
+      F.undoOutcome(id).then(r => {
+        P.undoPending.delete(id);
+        host.note(r.ok ? id + ': the mark is taken away on The Desk. ' + (r.prior && r.prior.ticked === true ? 'It comes out of Hidden and is ticked to trade, as before the mark.' : 'It comes out of Hidden, unticked' + (r.prior && r.prior.ticked === false ? ', as before the mark.' : ' (no record of its tick from before the mark on this PC).')) : id + ': not undone: ' + r.error, !r.ok);
+        render();
+      });
+    }
+    else if (a === 'undo-close') F.undoClose(id);
+    else if (a === 'undo-join') {   // 1.65.0: Put back in the group it was in before the mark: the Group list's own join step (it asks the highest close)
+      const u = S.undo.get(id), acc = S.accounts.find(x => x.name === id), g = u && u.prior && u.prior.group ? (S.groups || []).find(x => x.id === u.prior.group.id) : null;
+      if (!g || !acc) { host.note(!g ? 'Not sent: that group is not there now.' : 'Not sent: ' + id + ' is not listed now.', true); return; }
+      const no = joinRefusal(id, g);
+      if (no) { P.join = null; host.note(no, true); render(); return; }
+      P.join = joinPlan(id, g, acc); P.rulesEdit = null; render(); const box = listEl.querySelector('[data-act="join-high"]'); if (box) { box.focus(); box.select(); }
+    }
+    else if (a === 'hidden-toggle') { P.hiddenOpen = !P.hiddenOpen; saveOpen(); render(); }
     /* 1.40.0 (audit 8): an account NinjaTrader does not list now: out of its group, its copier follower off, then removed */
     else if (a === 'nl-leave') F.accountGroup(id, null);
     else if (a === 'nl-foff') { const fr = AC.followerRows(S.accounts, S.copier).find(r => r.account === id); if (fr) F.copierFollower(Object.assign({}, fr, { on: false })); }
@@ -1689,7 +1841,10 @@ function mount(v, host) {
       const outcomeCell = name => {
         const d = S.desk.get(name);
         if (!S.deskAt || !AC.propRow(d)) return '';
-        if (d.outcome) return `<span class="apg-outc apg-outc-${esc(d.outcome)}" title="Marked on The Desk. Undo is on The Desk's Prop screen (Finished): the Prop card comes back; the account does not rejoin its group.">${esc(d.outcome.toUpperCase())}</span>`;
+        /* 1.65.0: the mark, and Undo beside it (asks first; while The Desk answers) */
+        if (d.outcome) return `<span class="apg-outc apg-outc-${esc(d.outcome)}" title="Marked on The Desk. Undo takes the mark away: the Prop card comes back on The Desk, the account comes out of Hidden, ticked to trade only if it was before the mark.">${esc(d.outcome.toUpperCase())}</span>` +
+          (P.undoPending.has(name) ? '<span class="mut">taking the mark away...</span>'
+            : `<button type="button" class="ac-btn apg-undobtn" data-act="outcome-undo" data-id="${esc(name)}" aria-expanded="${P.undoAsk === name}"${S.deskState === 'ok' ? '' : ' disabled'} title="${esc(S.deskState === 'ok' ? 'Undo the ' + AC.OUTCOME_WORD[d.outcome] + ' mark (asks first): out of Hidden, ticked only if it was before the mark' : 'The Desk is not reachable now')}">Undo ${esc(AC.OUTCOME_WORD[d.outcome])}</button>`);
         if (P.outcomePending.has(name)) return '<span class="mut">sending to The Desk...</span>';
         const can = S.deskState === 'ok';
         return AC.OUTCOMES.map(v => `<button type="button" class="ac-btn apg-outbtn" data-act="outcome" data-v="${v}" data-id="${esc(name)}" aria-expanded="${!!(P.outcomeAsk && P.outcomeAsk.name === name && P.outcomeAsk.v === v)}"${can ? '' : ' disabled'} title="${esc(can ? (v === 'blown' ? 'The eval is blown: mark it on The Desk (asks first)' : 'The eval passed to funded: mark it on The Desk (asks first); the funded account is a new NinjaTrader account') : 'The Desk is not reachable now')}">${AC.OUTCOME_WORD[v]}</button>`).join('');
@@ -1698,8 +1853,42 @@ function mount(v, host) {
         const ask = P.outcomeAsk;
         if (!ask || ask.name !== name) return '';
         const W = AC.OUTCOME_WORD[ask.v];
-        return row('out|' + name + '|' + ask.v, `<span role="cell" class="apg-confirm apg-outask">Mark ${esc(name)} ${esc(W)} on The Desk? It leaves its group and the copier and is hidden on this page; its trades, fees and history stay on The Desk. Undo is on The Desk's Prop screen. ` +
+        return row('out|' + name + '|' + ask.v, `<span role="cell" class="apg-confirm apg-outask">Mark ${esc(name)} ${esc(W)} on The Desk? It leaves its group and the copier and is hidden on this page; its trades, fees and history stay on The Desk. Undo is beside its mark here. ` +
           `<button type="button" class="ac-btn apg-yes" data-act="outcome-yes" data-id="${esc(name)}">Mark ${esc(W)}</button><button type="button" class="ac-btn" data-act="outcome-no" data-id="${esc(name)}">Cancel</button></span>`, 'apg-ask');
+      };
+      /* 1.65.0: Undo's question, a row of its own under the account's (never a browser dialog) */
+      const askUndo = name => {
+        const d = S.desk.get(name);
+        if (P.undoAsk !== name || !d || !d.outcome) return '';
+        const W = AC.OUTCOME_WORD[d.outcome];
+        return row('undo|' + name, `<span role="cell" class="apg-confirm apg-undoask">${esc(AC.undoWords(name, d.outcome, F.priorOf(name)))} ` +
+          `<button type="button" class="ac-btn apg-yes" data-act="undo-yes" data-id="${esc(name)}">Undo ${esc(W)}</button><button type="button" class="ac-btn" data-act="undo-no" data-id="${esc(name)}">Cancel</button></span>`, 'apg-ask');
+      };
+      /* 1.65.0: what each Undo did and still does (Show, the tick), what it left (the group, the copier), each line closed by hand */
+      const undoBox = () => {
+        const lines = [];
+        for (const [name, u] of S.undo) {
+          const who = `<b>${esc(labelOf(name) || name)}</b> <span class="mut">(Undo ${esc(AC.OUTCOME_WORD[u.outcome] || u.outcome)})</span>`;
+          const p = u.prior, acc = S.accounts.find(x => x.name === name) || null, bits = [];
+          for (const [k, t] of u.tried) if (t.state === 'refused') bits.push(`<span class="warn">${k === 'show' ? 'Show' : 'the tick'} refused by ChartBridge: ${esc(t.why)}</span>`);
+          if (u.step === 'marked') bits.push('marked again on The Desk since: nothing more is done');
+          else if (u.step === 'blocked') bits.push(`<span class="warn">${esc(u.why)}</span>`);
+          else if (u.step === 'wait') bits.push(esc(u.why));
+          else if ((u.step === 'show' || u.step === 'tick') && !(u.tried.get(u.step) && u.tried.get(u.step).state === 'refused')) bits.push(u.step === 'show' ? 'Show asked, waiting for ChartBridge' : 'the tick asked, waiting for ChartBridge');
+          else if (!u.step) bits.push('the mark is gone on The Desk; waits for ChartBridge');
+          else if (u.step === 'done') bits.push('the mark is gone on The Desk; out of Hidden' + (p && p.ticked === true ? (acc && acc.trade ? '; ticked to trade, as before the mark' : '') : p && p.ticked === false ? '; unticked, as before the mark' : '; unticked: no record of its tick from before the mark on this PC'));
+          let put = '';
+          if (p && p.group) {
+            const g = (S.groups || []).find(x => x.id === p.group.id), now = acc && acc.group ? (S.groups || []).find(x => x.id === acc.group) : null;
+            if (acc && acc.group === p.group.id) bits.push('back in ' + esc(p.group.name));
+            else if (now) bits.push('it was in ' + esc(p.group.name) + ' before the mark; it is in ' + esc(now.name) + ' now');
+            else if (!g) bits.push('it was in ' + esc(p.group.name) + ' before the mark; that group is not there now');
+            else { bits.push('it was in ' + esc(p.group.name) + ' before the mark'); if (acc && canGroup) put = `<button type="button" class="ac-btn" data-act="undo-join" data-id="${esc(name)}" title="${esc('Put ' + name + ' back in ' + g.name + ': the Group list\'s own step, it asks the highest close')}">Put back in ${esc(g.name)}</button>`; }
+          }
+          if (p && p.follower) bits.push('it was a copier follower (' + (p.follower.on ? 'on' : 'off') + ') before the mark: the copier is not changed (the Copier tab)');
+          lines.push(`<li class="apg-undoline">${who}: ${bits.join('; ')} ${put}<button type="button" class="ac-btn" data-act="undo-close" data-id="${esc(name)}" title="Close this line">Close</button></li>`);
+        }
+        return lines.length ? `<div class="apg-life apg-undo" role="status" aria-label="Undone marks"><p class="apg-fl-head">Undo: The Desk's mark taken away; ChartBridge shows each account and ticks it only if it was ticked before the mark. No order is placed, changed or cancelled.</p><ul class="apg-fl-list">${lines.join('')}</ul></div>` : '';
       };
       /* 1.40.0 (C-B, C-C): fills not sent to The Desk at all, and what The Desk did not store, from ChartBridge's /diag */
       const sendBox = () => {
@@ -1738,7 +1927,7 @@ function mount(v, host) {
           const nk = AC.notListedWords(r) + (r.unseen ? '' : '; not in NinjaTrader now');
           return row('nl|' + r.name, c(labelOf(r.name) || r.name, 'b', r.name) + c(nk, 'mut', nk) + `<span role="cell" class="apg-nlbtns">${btns.filter(Boolean).join('')}</span>`, 'apg-nl') +
             (P.confirm === r.name ? row('nlask|' + r.name, `<span role="cell" class="apg-confirm">Hide ${esc(r.name)}? It leaves every list until you Show it; its history stays. <button type="button" class="ac-btn apg-yes" data-act="archive-yes" data-id="${esc(r.name)}">Hide</button><button type="button" class="ac-btn" data-act="archive-no" data-id="${esc(r.name)}">Keep</button></span>`, 'apg-ask') : '') +
-            askOutcome(r.name);
+            askOutcome(r.name) + askUndo(r.name);
         };
         return `<h3 class="apg-h" title="Accounts ChartBridge knows that NinjaTrader does not list now (not connected this session, or taken away by the firm)">Not in NinjaTrader now</h3><div class="gr apg-g apg-nl-g" role="table" aria-label="Accounts not in NinjaTrader now">` +
           held.map(nlRow).join('') +
@@ -1863,7 +2052,7 @@ function mount(v, host) {
         const hideBtn = canAct && a.canHide === true ? `<button type="button" class="ac-btn apg-hide" data-act="archive" data-id="${esc(a.name)}" title="Hide ${esc(a.name)}: it leaves every list until you Show it; its fills and history stay">Hide</button>` : '';
         const drawer = row('dr|' + a.name, `<span role="cell" class="apg-drawer">` + fld('Group', unrole(grp)) + fld('Account type', unrole(typeCell(a))) + fld('Limits', unrole(lims)) +
           fld('Firm minimum', firm) + fld('Label', labBox) + fld('', hideBtn) + fld('Prop', outcomeCell(a.name)) + fld('Personal', personalCell) + (flags.length ? ci(flags.join(' · '), 'apg-dflags') : '') + '</span>', 'apg-ask apg-drawerrow');
-        return main + drawer + askPersonal + ask(a) + askOutcome(a.name) + askJoin(a) + askRules(a) + typeRow(a) + askApply(a);
+        return main + drawer + askPersonal + ask(a) + askOutcome(a.name) + askUndo(a.name) + askJoin(a) + askRules(a) + typeRow(a) + askApply(a);
       };
       /* the sections: each group (its members), then the accounts in no group, then the Sim accounts (folded until opened) */
       const secRow = (k, title, tot, extra) => row('sec|' + k, `<span role="cell" class="apg-sec">` + ci(title, 'apg-stitle') + ci(tot, 'apg-stot') + (extra || '') + '</span>', 'apg-secrow');
@@ -1890,7 +2079,7 @@ function mount(v, host) {
         (stale ? `<p class="apg-stalenote" role="status">${esc(staleWords)}</p>` : '') +
         `<div class="apg-acc-top"><button type="button" class="ac-btn apg-alltg" data-act="drawers-all" aria-pressed="${P.allOpen}" title="${P.allOpen ? 'Fold every account\'s settings' : 'Show every account\'s settings (group, type, limits, the firm\'s minimum, a label, Hide) at once'}">${P.allOpen ? 'Fold settings' : 'Settings for every account'}</button>` +
           (firmOn() && canGroup ? `<button type="button" class="ac-btn apg-floorsbtn" data-act="floors-desk" aria-expanded="${!!P.floors}" title="Show every prop account's floor as The Desk has it (its seed from the firm dashboard plus the tracked fills); you confirm once, then each goes to ChartBridge as the firm's minimum">Update floors from The Desk</button>` : '') + '</div>' +
-          floorsPanel() + lifeBox() + sendBox() +
+          floorsPanel() + lifeBox() + undoBox() + sendBox() +
         `<div class="gr apg-g apg-acc-g apg-acc2${stale ? ' apg-stale' : ''}" style="--apg-cols: ${colsCss(widths)}" role="table" aria-label="Accounts${stale ? ' as of ' + esc(hms(S.lostAt)) + ' ET (not connected)' : ''}">` +
         headRow + sections.join('') + '</div>' + notListedSection() +
         (gone.length ? '<h3 class="apg-h">Gone</h3><div class="gr apg-g apg-gone-g" role="table" aria-label="Gone accounts">' + gone.map(a => {
@@ -1901,9 +2090,13 @@ function mount(v, host) {
             : `<span role="cell" class="r"><button type="button" class="ac-btn apg-hide" data-act="archive" data-id="${esc(a.name)}" title="Hide ${esc(a.name)}: it leaves every list (the copier, Working orders) until you Show it; its fills and history stay">Hide</button></span>`;
           return row('g|' + a.name + (asking ? '|ask' : ''), c(a.name, 'b') + c(GONE_WHY[a.goneWhy] || a.goneWhy || 'gone', 'warn') + c(a.goneSince ? 'since ' + hms(a.goneSince) + ' ET' : '', 'mut') + c(AC.fmtUsd(a.pnlToday), 'r') + btn, 'apg-gone');
         }).join('') + '</div>' : '') +
-        /* hidden (archived) accounts: Show brings one back, unchecked (ChartBridge 0.5.1) */
-        (S.archived.length ? '<h3 class="apg-h">Hidden</h3><div class="gr apg-g apg-arch-g" role="table" aria-label="Hidden accounts">' + S.archived.map(a =>
-          row('a|' + a.name, c(a.name, 'b mut') + (canShow ? `<span role="cell" class="r"><button type="button" class="ac-btn apg-show" data-act="unarchive" data-id="${esc(a.name)}" title="Show ${esc(a.name)}: back in the lists, unchecked, once NinjaTrader has it connected this session (until then under Not in NinjaTrader now)">Show</button></span>` : ''), 'apg-arch')).join('') + '</div>' : '');
+        /* hidden (archived) accounts: Show brings one back, unchecked (ChartBridge 0.5.1). 1.65.0 (Anthony 2026-12-03: "I dont want to
+           see them unless I open a collapsible tab in this panel"): one line, Hidden (N), closed unless opened on this PC; open, the
+           list as before, with a marked account's mark and its Undo */
+        (S.archived.length ? '<div class="gr apg-g apg-arch-g" role="table" aria-label="Hidden accounts">' +
+          row('hid-head', `<span role="cell" class="apg-sec apg-hidsec">${ci('Hidden (' + S.archived.length + ')', 'apg-stitle', S.archived.length + (S.archived.length === 1 ? ' hidden account' : ' hidden accounts') + ': out of every list until you Show one')}<button type="button" class="ac-btn apg-simtg apg-hidtg" data-act="hidden-toggle" aria-expanded="${P.hiddenOpen}" title="${P.hiddenOpen ? 'Close the hidden accounts' : 'Open the hidden accounts'}">${P.hiddenOpen ? 'Close' : 'Open'}</button></span>`, 'apg-secrow') +
+          (P.hiddenOpen ? S.archived.map(a => row('a|' + a.name, c(labelOf(a.name) || a.name, 'b mut', a.name) + `<span role="cell" class="apg-nlbtns">${outcomeCell(a.name)}` +
+            (canShow ? `<button type="button" class="ac-btn apg-show" data-act="unarchive" data-id="${esc(a.name)}" title="Show ${esc(a.name)}: back in the lists, unchecked, once NinjaTrader has it connected this session (until then under Not in NinjaTrader now)">Show</button>` : '') + '</span>', 'apg-arch') + askUndo(a.name)).join('') : '') + '</div>' : '');
       foot = (grpOn ? (S.groupsError ? S.groupsError + ' ' : 'Room: ChartBridge from each group\'s rules or your own limits, NinjaTrader\'s balance and P&L. Groups are made on the Multi-Account panel. ') : '') +
         (S.deskState === 'ok' ? 'Limits: NinjaTrader where it reports them, else The Desk.' : S.deskState === 'not asked' ? 'Limits: NinjaTrader where it reports them.' : S.deskState) +
         (!grpOn ? '' : S.typesState === 'cache' ? ' Account types: The Desk is not reachable; the list as of ' + GroupsCore.asOfText(S.typesAsOf) + '.' : S.typesState === 'none' ? ' Account types: The Desk is not reachable and this browser has no copy.' : '') +
