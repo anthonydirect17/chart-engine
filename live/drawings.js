@@ -114,7 +114,8 @@
     }
     const draw = layerName(v.draw);
     if (draw) out.draw = draw;
-    return Object.keys(out.on).length || out.draw ? out : null;
+    if (v.start === 'default') out.start = 'default';   // a chart added after 1.66.0: only the default layer on at its first read
+    return Object.keys(out.on).length || out.draw || out.start ? out : null;
   }
 
   /** The market's layers as The Desk tells them: [{name, shown}], the default layer and every drawing's layer included. */
@@ -133,7 +134,9 @@
     let changed = false;
     if (!v.on[market]) {
       v.on[market] = {};
-      for (const l of layers) v.on[market][l.name] = l.shown !== false;
+      /* a chart's first read of the market: as The Desk shows each layer (every chart at the upgrade), or, for a chart added
+         after 1.66.0 (start: 'default', Anthony 2026-12-03), only "My levels" on */
+      for (const l of layers) v.on[market][l.name] = v.start === 'default' ? l.name === DEFAULT_LAYER : l.shown !== false;
       changed = true;
     }
     const on = v.on[market];
@@ -151,7 +154,8 @@
   /** The layers as this chart shows them: [{name, shown}]. Without a view of the market yet, as The Desk shows them. */
   function paneLayers(view, market, layers) {
     const on = view && view.on && view.on[market];
-    return layers.map(l => ({ name: l.name, shown: on && typeof on[l.name] === 'boolean' ? on[l.name] : l.shown !== false }));
+    const fresh = !!view && view.start === 'default';
+    return layers.map(l => ({ name: l.name, shown: on && typeof on[l.name] === 'boolean' ? on[l.name] : fresh ? l.name === DEFAULT_LAYER : l.shown !== false }));
   }
 
   /** One page's drawings (1.66.0): every chart of a market on the page shares one copy, so a change made on one chart shows

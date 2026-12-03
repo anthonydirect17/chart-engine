@@ -246,3 +246,22 @@ test('1.66.0: before The Desk answers, each chart\'s own copy stays on it when a
   assert.ok(b.ids().includes('loc2'), 'b keeps its own copy');
   assert.ok(b.ids().includes('new'), 'and shows a\'s new line');
 });
+
+test('1.66.0 (Anthony 2026-12-03): a chart pane added now starts with only "My levels" on; the charts at the upgrade keep every layer', async () => {
+  const desk = fakeDesk([ZONE, LINE]);
+  desk.layers = [{ name: 'Daily pivots', shown: true }];
+  const hub = DW.createHub({ fetch: desk.fetch });
+  const old = pane(hub), added = pane(hub, { view: { on: {}, start: 'default' } });
+  await old.st.load('MNQ'); await added.st.load('MNQ');
+  assert.deepEqual(old.ids(), ['h1', 'z1'], 'an existing chart: as The Desk shows each layer');
+  assert.deepEqual(added.ids(), ['h1'], 'a new chart: only My levels');
+  assert.deepEqual(added.views[added.views.length - 1], { on: { NQ: { 'My levels': true, 'Daily pivots': false } }, start: 'default' });
+  await added.st.setLayer('Daily pivots', true);
+  assert.deepEqual(added.ids(), ['h1', 'z1'], 'switched on there by hand');
+  assert.deepEqual(DW.cleanView({ on: {}, start: 'default' }), { on: {}, start: 'default' });
+  assert.deepEqual(DW.paneLayers({ on: {}, start: 'default' }, 'NQ', DW.deskLayers([], [{ name: 'X', shown: true }])).map(l => l.shown), [true, false], 'before its first read too');
+  const fs = require('node:fs'), path = require('node:path');
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'live/workspace.js'), 'utf8'), /\{ type: 'chart', root: 'MNQ', tf: 'm1', drawLayers: \{ on: \{\}, start: 'default' \} \}/, 'Add panel: a chart starts so');
+  const W = require('../live/workspace.js');
+  assert.deepEqual(W.cleanLayout({ panels: [{ id: 'n1', type: 'chart', root: 'MNQ', tf: 'm1', x: 0, y: 0, w: 4, h: 3, drawLayers: { on: {}, start: 'default' } }] }).panels[0].drawLayers, { on: {}, start: 'default' }, 'kept with the layout');
+});

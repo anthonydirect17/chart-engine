@@ -94,7 +94,8 @@ zones on for your execution charts)"); and My levels opens from every chart.
   The Desk's old layer switch (`PUT /api/chart-layers`) is no longer sent.
 - **At the upgrade nothing goes away:** each chart's first read of a market takes every existing layer as The Desk shows it
   today (a layer that was on stays on, on every chart), and the default layer "My levels" is always known. From then on
-  each chart keeps its own. A chart added later starts the same way.
+  each chart keeps its own. A chart pane added to the workspace from 1.66.0 on starts with only "My levels" on and every
+  other layer off; he switches them on per chart (Anthony 2026-12-03).
 - **My levels in reach:** every chart mounts without its toolbar, where the Levels button was, so My levels could not be
   opened on any page. Now: in every chart's Indicators menu (every host: the workspace, the Bot tab, the Agent tab, Legion),
   in each workspace pane's "..." menu, and in the middle of the drawing ring (its four tools keep their places). The panel

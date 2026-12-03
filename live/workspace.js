@@ -2400,7 +2400,9 @@ function addPanel(type) {
   if (type === 'multi' && panels.some(q => q.type === type)) { note('This layout has its Multi-Account panel already', true); return; }
   const r = W.largestFree(panels);
   if (!r) { note('No free space: close or shrink a panel', true); return; }
-  const base = type === 'tape' ? { type: 'tape', root: 'MNQ' } : ['ticket', 'quotes', 'databox', 'accounts', 'tags', 'agents', 'multi'].includes(type) ? { type } : { type: 'chart', root: 'MNQ', tf: 'm1' };
+  /* 1.66.0 (Anthony 2026-12-03): a chart added now starts with only "My levels" on; he turns the other layers on per chart */
+  const base = type === 'tape' ? { type: 'tape', root: 'MNQ' } : ['ticket', 'quotes', 'databox', 'accounts', 'tags', 'agents', 'multi'].includes(type) ? { type }
+    : { type: 'chart', root: 'MNQ', tf: 'm1', drawLayers: { on: {}, start: 'default' } };
   const p = Object.assign({ id: W.newId() }, base, r);
   panels.push(p);
   addView(p);
