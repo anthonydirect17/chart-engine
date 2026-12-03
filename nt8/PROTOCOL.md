@@ -1138,21 +1138,25 @@ NinjaTrader's and rebuilt from trades; null when not compared); and `accounts`: 
 `positionEvents` (events seen). Account names are in this local page; never copy them into reports.
 `copyGate` (0.6.27, plan step 5: what the PC updater, `nt8/update-pc.ps1`, asks before it copies a new ChartBridge into
 AddOns by itself; counts only, never a name; read only): `listed` (the accounts NinjaTrader lists, Backtest and Playback
-never counted), `notKnown` (listed accounts not Connected now, plus every account ChartBridge knows that NinjaTrader
-does not list now: seen Connected this run, ticked to trade in `accounts.txt`, a seat in `groups.txt` (a member, its own
-rules or a personal line), the personal pick; plus one for each of those files that exists and could not be read: their
-positions and orders cannot be seen, as when a connection never came up this run. Anthony 2026-12-03, "Ignore unticked
-accounts": an account unticked on the Accounts tab (off), or known only from `accounts-detail.txt`, never counts; an
-archived one never does), `positions` (Connected accounts with a position in any
+never counted), `notKnown` (every account ChartBridge knows as trading that is not listed and Connected now, listed or
+not: seen Connected this run, ticked to trade in `accounts.txt` (with `accountChecks` off: named in `tradeAccounts`), a
+seat in `groups.txt` (a member, its own rules or a personal line), the personal pick; plus one for each of those files
+that exists and could not be read: their positions and orders cannot be seen, as when a connection never came up this
+run, or is lost or still connecting. Anthony 2026-12-03, "Ignore unticked accounts": an account unticked on the Accounts
+tab (off), known only from `accounts-detail.txt`, or in no file at all, never counts, listed or not (0.6.28: until then a
+listed account that was not Connected always counted; WORK lists 100 old accounts that are not connected); an archived
+one never does), `positions` (Connected accounts, ticked or not, with a position in any
 contract, long, short or a quantity), `working` (Connected accounts with an order that may still fill: any state that is
 not done), `botArmed` (the personal bot in any mode but shadow), `agentsArmed` (agents in any mode but shadow, or about to
 get a saved Auto back), `editor` (`"open"`, `"closed"` or `"unknown"`: a NinjaScript Editor window of this NinjaTrader,
 read from inside it, its own window list on its UI thread for at most 1 s, by the window's type or title; `"unknown"` when
 the list cannot be read). The editor is read only when asked: `GET /diag?copyGate=1` (the PC updater's ask, and only the
 updater's); a plain `/diag`, such as the page's once a minute, never touches NinjaTrader's UI thread and says `"editor":
-"not asked"`. A failure reads `{"error": "..."}`. The updater copies only with `listed` 1 or more, every count 0, `botArmed`
+"not asked"`. 0.6.28: when asked, the editor is read first and said whatever the accounts answer, so a failure reads
+`{"error": "...", "editor": "..."}`. The updater copies only with `listed` 1 or more, every count 0, `botArmed`
 false and `editor` exactly `"closed"` (and no window of NinjaTrader titled NinjaScript Editor, which it reads itself from
-outside as a second check); anything missing or not read makes it wait.
+outside as a second check); anything missing or not read makes it wait. Its `status` and `check` (chart 1.65.0) name the
+editor's state, open, closed or unknown, beside the accounts' answer, whatever that answer is.
 `sides` (0.3.4, see Trade side): one entry per instrument with `live` (null before its first quote or trade:
 `trades`, `aggressor`, `bidAsk`, `tickRule`, `none` counts since the start, `liveTieChanged` (trades the other tie rule,
 a quote at the trade's own time counts, would call differently), `quoteAfterTrade` (trades whose latest-arrived
@@ -5356,6 +5360,17 @@ group member or copier follower ChartBridge does not list, with Remove from grou
 accounts in `notListed` (folded), each with Hide and, with a prop account, Blown and Promoted. The Multi-Account panel's chip of such
 a member says "not in NinjaTrader now" (not "set its type on The Desk first"), offers no bench move and has Remove (out of the group);
 it sits out every entry, so the trading lane's count and dollars at risk leave it out.
+
+**Undo from the page (chart 1.65.0, Anthony 2026-12-03; ChartBridge unchanged).** Beside a Blown or Promoted mark the Account page
+has Undo (asked first, in the page). It sends The Desk's `PUT /api/accounts/{account}/outcome` with `{"outcome": null}`, then the
+existing messages only: `accountUnarchive` once while the account is hidden, and `accountTrade` with `on` `true` once, only when
+the account was ticked before the mark (the page keeps that record in its own browser when it marks; a mark with no record, from
+another PC, from The Desk or from before 1.65.0, is shown and left unticked; a mark taken away on The Desk drops the record, and
+only the record of the mark The Desk shows now is read). An Undo acts only in its own run, after its own confirm: once done, or
+once the account is marked again, it sends nothing more. It sends no group, copier or order message: the
+Undo line names the group it was in and offers the Group list's own join (which asks the highest close), and names a copier
+follower to add on the Copier tab. Once a window has seen a marked account hidden, its lifecycle never hides it again in that
+page load (a Show by hand stays; out of its group and the copier still follow while it is marked).
 
 **ChartBridge 0.6.10: remove-only for an account NinjaTrader no longer lists** (never a join):
 

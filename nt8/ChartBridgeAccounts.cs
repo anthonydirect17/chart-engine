@@ -352,16 +352,19 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
         }
 
-        // 0.6.27 (plan step 5; review 2 item 1): how many accounts ChartBridge knows of are not among `listed` (the names NinjaTrader
-        // lists now): seen Connected this run; ticked to trade in accounts.txt; a group seat in groups.txt (a member, its own rules
-        // or a personal line); the personal pick. A connection that never came up this run lists none of its accounts, so their
-        // positions and orders cannot be seen: the PC updater's copy gate (/diag copyGate) counts them as not known. Anthony
-        // 2026-12-03 ("Ignore unticked accounts": "An account unticked on ChartBridge's Accounts tab (off, not trading) never holds
-        // the copy; only ticked ones it can't see do. Less upkeep; a little less strict."): an account only off in accounts.txt,
-        // or only in accounts-detail.txt, never counts; archived never does. accounts.txt, groups.txt or personal-account.txt
-        // existing and not readable counts as one more each (what it names is not known). Backtest and Playback never count.
-        // Never a name out.
-        public static int KnownNotListed(ICollection<string> listed)
+        // 0.6.27 (plan step 5; review 2 item 1), 0.6.28: how many accounts ChartBridge knows as trading are not among `connected`
+        // (the names NinjaTrader lists and has Connected now), listed or not: seen Connected this run; ticked to trade in
+        // accounts.txt (with accountChecks off: named in tradeAccounts, gate 2 then); a group seat in groups.txt (a member, its own
+        // rules or a personal line); the personal pick. Their positions and orders cannot be seen now (a connection that never
+        // came up this run lists none of its accounts; one lost or still connecting lists them with nothing to read): the PC
+        // updater's copy gate (/diag copyGate) counts them as not known. Anthony 2026-12-03 ("Ignore unticked accounts": "An
+        // account unticked on ChartBridge's Accounts tab (off, not trading) never holds the copy; only ticked ones it can't see
+        // do. Less upkeep; a little less strict."), applied in 0.6.28 to an account NinjaTrader lists but has not Connected as
+        // well (WORK 2026-12-03: 112 listed, 100 old ones not connected): an account only off in accounts.txt, only in
+        // accounts-detail.txt, or in no file at all, never counts; archived never does. accounts.txt, groups.txt or
+        // personal-account.txt existing and not readable counts as one more each (what it names is not known). Backtest and
+        // Playback never count. Never a name out.
+        public static int KnownNotConnected(ICollection<string> connected)
         {
             HashSet<string> known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             int unread = 0;
@@ -371,13 +374,14 @@ namespace NinjaTrader.NinjaScript.AddOns
                 foreach (Rec r in Recs.Values) if (r.State == "trade") known.Add(r.Name);   // ticked only (Anthony 2026-12-03)
                 if (readError != null) unread++;
             }
+            if (!On) known.UnionWith(ChartBridgeOrders.TradeAccounts.ToArray());   // 0.6.28: accountChecks off: gate 2 is tradeAccounts (config.txt)
             bool seatsUnread;
             known.UnionWith(ChartBridgeGroups.SeatAccounts(out seatsUnread));
             if (seatsUnread) unread++;
             string pick = ChartBridgeBranches.PersonalPick;
             if (pick != null) known.Add(pick);
             if (ChartBridgeBranches.PersonalUnread) unread++;
-            return known.Count(n => !string.IsNullOrEmpty(n) && !ChartBridgeBranches.IsNone(n) && !ChartBridgeOrders.IsNeverTradable(n) && !listed.Contains(n)) + unread;
+            return known.Count(n => !string.IsNullOrEmpty(n) && !ChartBridgeBranches.IsNone(n) && !ChartBridgeOrders.IsNeverTradable(n) && !connected.Contains(n)) + unread;
         }
 
         // 0.6.27 (plan step 5): for /diag copyGate, one account: a position in any contract (long, short or a quantity; a row

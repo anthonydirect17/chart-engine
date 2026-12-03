@@ -161,6 +161,34 @@ test('ChartBridge copies itself (plan step 5): only through the copy gate, asked
     "if (-not $e.known) { return (New-GateAnswer 'unknown'", "return (New-GateAnswer ''"].map(t => gate.indexOf(t));
   assert.ok(edOrder.every((v, i) => v > 0 && (i === 0 || v > edOrder[i - 1])), 'the editor: inside, outside, then yes only at the end: ' + edOrder.join(','));
   assert.strictEqual([...gate.matchAll(/New-GateAnswer ''/g)].length, 1, 'one way to yes');
+  // chart 1.65.0 (WORK 2026-12-03): both editor reads happen at every ask, before any answer, whatever the accounts say; the answer
+  // carries the editor in one word, and status and check (Get-GateLine) name it beside the accounts' answer
+  const top = body('function Get-CopyGate {', 'function Get-CopyGateAnswer(');
+  const topOrder = ['$d = Read-Diag -CopyGate', "$ed = Get-Field $g 'editor' $null", '$e = Get-EditorState', '$a = Get-CopyGateAnswer $d $g $ed $e', '$w = Get-EditorWord $ed $e', "$a['editor'] = $w.word", 'return $a'].map(t => top.indexOf(t));
+  assert.ok(topOrder.every((v, i) => v > 0 && (i === 0 || v > topOrder[i - 1])), 'read the editor both ways first, then the answer, then the editor word: ' + topOrder.join(','));
+  assert.ok(!/New-GateAnswer|return \(/.test(top), 'no early answer before the editor is read');
+  assert.strictEqual([...src.matchAll(/= Get-EditorState\b/g)].length, 1, 'the outside read once, in Get-CopyGate');
+  const ew = body('function Get-EditorWord(', 'function Get-GateLine');
+  assert.match(ew, /return @\{ word = 'open'/); assert.match(ew, /\$Ed -ceq 'closed'\) -and \$E\.known -and -not \$E\.open\) \{ return @\{ word = 'closed'/, 'closed only when both say closed');
+  assert.match(ew, /return @\{ word = 'unknown'; why = \$why \}\n\}/, 'else unknown');
+  const gl = body('function Get-GateLine', '$script:EditorTitle = ');
+  assert.match(gl, /\$ed = "; the NinjaScript Editor: \$\(\$g\.editor\) \(\$\(\$g\.editorWhy\)\)"/);
+  assert.match(gl, /if \(\$g\.ok\) \{ return "yes: \$\(\$g\.why\)\$ed" \}\s*return "waits \(\$\(\$g\.code\)\): \$\(\$g\.why\)\$ed"/, 'yes or waits, the editor beside it');
+  // ChartBridge 0.6.28: the editor read first and said in every answer, an error too; a listed account not Connected is not known
+  // only when ChartBridge knows it as trading (KnownNotConnected, Anthony 2026-12-03 "Ignore unticked accounts")
+  const cg = cb.slice(cb.indexOf('internal static string CopyGateJson('), cb.indexOf('internal static string EditorState()'));
+  assert.ok(cg.indexOf('string editor = ",\\"editor\\":" + CbJson.Str(askEditor ? EditorState() : "not asked");') > 0 && cg.indexOf('string editor') < cg.indexOf('try'), 'the editor read before the accounts');
+  assert.match(cg, /catch \(Exception ex\) \{ return "\{\\"error\\":" \+ CbJson\.Str\(ex\.Message\) \+ editor \+ "\}"; \}/, 'an error says the editor too');
+  assert.match(cg, /if \(ChartBridgeAccounts\.ConnectionText\(a\) != "connected"\) continue;/, 'a listed account not connected is not counted by itself');
+  assert.match(cg, /int notKnown = ChartBridgeAccounts\.KnownNotConnected\(connected\);/);
+  assert.ok(!/notKnown\+\+/.test(cg), 'no other way into notKnown');
+  const acc = read('nt8/ChartBridgeAccounts.cs');
+  const knc = acc.slice(acc.indexOf('public static int KnownNotConnected('), acc.indexOf('public static void ExposureForCopy('));
+  assert.match(knc, /foreach \(Rec r in Recs\.Values\) if \(r\.State == "trade"\) known\.Add\(r\.Name\);/, 'ticked only');
+  assert.match(knc, /known\.UnionWith\(EverConnected\);/); assert.match(knc, /ChartBridgeGroups\.SeatAccounts\(out seatsUnread\)/); assert.match(knc, /ChartBridgeBranches\.PersonalPick/);
+  assert.match(knc, /if \(!On\) known\.UnionWith\(ChartBridgeOrders\.TradeAccounts\.ToArray\(\)\);/, 'accountChecks off: tradeAccounts is gate 2');
+  assert.match(knc, /&& !connected\.Contains\(n\)\) \+ unread;/, 'known and not Connected now, listed or not');
+  assert.ok(!/KnownNotListed/.test(acc + cb), 'the 0.6.27 name is gone');
   const ed = body('function Get-EditorState', '$script:WindowListSource = ');
   assert.ok(!/Write-|Save-State|Set-Content|Out-File|Copy-Item|Move-|Remove-|Stop-Process|SendMessage|PostMessage/.test(ed), 'the editor check only reads');
   assert.match(ed, /if \(-not \$script:IsWin\) \{ return @\{ known = \$false/);

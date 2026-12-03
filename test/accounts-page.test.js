@@ -431,7 +431,7 @@ test('1.31.0 (audit C6): after a drop the Accounts tab dims the last snapshot as
 test('ChartBridge 0.5.1: Show only when ChartBridge has it (its accounts carry canHide); Hide only where canHide is true', () => {
   const js = read('live/accounts.js');
   assert.match(js, /const canShow = canAct && accounts\.some\(a => a && 'canHide' in a\);/);
-  assert.match(js, /\(canShow \? `<span role="cell" class="r"><button type="button" class="ac-btn apg-show" data-act="unarchive"/);
+  assert.match(js, /\(canShow \? `<button type="button" class="ac-btn apg-show" data-act="unarchive"/);   // 1.65.0: in the Hidden row's buttons cell, beside a mark's Undo
   assert.ok(!/\(canAct \? `<span role="cell" class="r"><button type="button" class="ac-btn apg-show"/.test(js), 'Show is never offered on canAct alone');
   assert.match(js, /const hide = !canAct \? '' : a\.canHide === true/);
 });
