@@ -1186,7 +1186,7 @@ function markup(p, o) {
           <div class="visually-hidden" id="${p}indLive" role="status" aria-live="polite"></div>
           <div class="ind-body" id="${p}indBody"></div>
           <div class="ind-sep"></div>
-          <div class="ind-foot"><button type="button" class="btn" id="${p}indHideAll" data-f="hideall"></button></div>
+          <div class="ind-foot"><button type="button" class="btn" id="${p}indHideAll" data-f="hideall"></button><button type="button" class="btn ind-levels" id="${p}indLevels" title="My levels: the market's drawings, their style, and the layers this chart shows" hidden>My levels</button></div>
         </div>
       </div>
       <div class="ind-chips" id="${p}indChips" role="group" aria-label="Pinned indicators: click one for its settings and switch"></div>
@@ -1342,13 +1342,23 @@ function mount(container, options) {
   /* 1.62.0, drawings across charts (live/drawings.js): The Desk keeps them, one set a market (NQ and MNQ one), so every
      chart, pane and PC of the market shows the same; this browser's copy stays as the fallback and the first upload */
   const DWC = typeof window !== 'undefined' && window.DeskDrawings ? window.DeskDrawings : null;
-  let drawLayer = store.get('live-draw-layer', DWC ? DWC.DEFAULT_LAYER : 'My levels');
+  const drawLayerShared = store.get('live-draw-layer', DWC ? DWC.DEFAULT_LAYER : 'My levels');   // before 1.66.0: one for every chart
   let dwPanel = null;
+  /* 1.66.0, layers per chart (Anthony 2026-12-03): this chart's own on and off for each layer, and the layer its new drawings
+     go to, kept by a host with its layout (opt.drawLayers, opt.onDrawLayers: the workspace's panel) or else in this page's
+     storage; every chart of the page shares one copy of the market's drawings (DeskDrawings.pageHub), so a move on one
+     chart is on the others at once */
+  const onDrawLayers = typeof opt.onDrawLayers === 'function' ? opt.onDrawLayers : null;
+  const drawViewKey = 'live-draw-layers-v1' + (PANE === LP.MAIN_PANE ? '' : '-' + PANE);
   const DW = DWC ? DWC.createStore({
     root: null,
-    onShown: list => { chart.setDrawings(list); store.set(drawingsKey(D.root), list); if (dwPanel) dwPanel.refresh(); },
-    onState: w => { if (w) setStatus(w, 'warn'); },
+    hub: DWC.pageHub ? DWC.pageHub() : undefined,
+    view: onDrawLayers ? opt.drawLayers : store.get(drawViewKey, null),
+    onView: v => { if (onDrawLayers) { try { onDrawLayers(v); } catch (e) { setTimeout(() => { throw e; }); } } else store.set(drawViewKey, v); },
+    onShown: list => { chart.setDrawings(list, { keep: true }); store.set(drawingsKey(D.root), list); if (dwPanel) dwPanel.refresh(); },
+    onState: w => { if (w) setStatus(w, 'warn'); else if (/^Drawings: /.test($('statusMsg').textContent)) setStatus('', ''); },
   }) : null;
+  const drawLayerNow = () => (DW && DW.drawLayer()) || drawLayerShared;
   /* 1.63.0, the setup tag on a fill (live/fill-tags.js): The Desk's tag of the fill's trade on hover, its fix on a click */
   const FTC = typeof window !== 'undefined' && window.FillTags ? window.FillTags : null;
   const FT = FTC ? FTC.createStore({}) : null;
@@ -1482,9 +1492,10 @@ function mount(container, options) {
     chart.setDrawings(localDrawings);
     if (DW) {                                             // 1.62.0: The Desk's set; the first time, this browser's goes up
       DW.setRoot(root);
+      DW.seed(localDrawings);                             // 1.66.0: one copy a page: this chart's own until The Desk answers
       DW.load(root).then(ok => {
         if (ok && D.root === root && !DW.list().length && Array.isArray(localDrawings) && localDrawings.length) {
-          DW.changed(localDrawings, { layer: drawLayer, tf: S.tf });
+          DW.changed(localDrawings, { layer: drawLayerNow(), tf: S.tf });
           chart.setDrawings(localDrawings);
         }
       });
@@ -2277,6 +2288,7 @@ function mount(container, options) {
     rebuild();
     vpBuild();
     setConn('live');
+    if (FT) loadTags();                                   // 1.66.0: the fills' tags as soon as the bars are in (not a minute later)
     if (!(TF[S.tf].mode === 'htf' && H.state === 'old')) $('notice').hidden = true;   // 1.15.0: "4h bars need ChartBridge 0.3.7" stays
   }
 
@@ -2750,8 +2762,9 @@ function mount(container, options) {
   function setupFillTags() {
     const host = $('chart'), cv = host.querySelector('canvas');
     if (!cv || !FT) return;
-    /* 1.63.0: the fill drawn under the mouse (within 8 px of its tip) that The Desk knows, or null */
-    function fillAt(pt) {
+    /* 1.63.0: the fill drawn under the mouse (within 8 px of its tip) that The Desk knows, or null. 1.66.0 (any: true): any
+       fill under the mouse, its trade null when The Desk gave none, so the hover can say why */
+    function fillAt(pt, any) {
       if (!FT || !drawnMarks.length) return null;
       const bs = chart.bars();
       if (!bs.length) return null;
@@ -2761,12 +2774,12 @@ function mount(container, options) {
         const x = chart.barToX(idx(m.t)), y = chart.priceToY(m.price);
         if (Math.abs(x - pt.x) <= 8 && Math.abs(y - pt.y) <= 10) {
           const trade = FT.tradeOf(m.id);
-          if (trade) return { mark: m, trade, x, y };
+          if (trade || any) return { mark: m, trade, x, y };
         }
       }
       return null;
     }
-    function fillTagTip(pt) { const hit = fillAt(pt); return hit ? FTC.tagText(hit.trade) : ''; }
+    function fillTagTip(pt) { const hit = fillAt(pt, true); return !hit ? '' : hit.trade ? FTC.tagText(hit.trade) : FTC.missText(FT.state()); }
     /* 1.63.0: a plain click on a fill The Desk knows (no key held, no tool, no drag): the tag's one-click fix */
     let tagDown = null;
     host.addEventListener('pointerdown', e => {
@@ -2783,7 +2796,7 @@ function mount(container, options) {
       const hr = rootEl.getBoundingClientRect();
       ftMenu.open(e.clientX - hr.left + 8, e.clientY - hr.top + 8, hit.trade, play => {
         FT.fix(hit.mark.id, play).then(j => {
-          setStatus('Tag set: ' + ((j && j.setup && j.setup.name) || play) + '.');
+          setStatus('Tag set: ' + ((j && j.setup && j.setup.name) || (typeof play === 'string' ? play : play.play + ' ' + play.level)) + '.');
           loadTags();
         }, err => setStatus('The tag was not changed: ' + err.message, 'warn'));
       });
@@ -2977,16 +2990,17 @@ function mount(container, options) {
   });
   chart.on('drawings', list => {
     store.set(drawingsKey(D.root), list);
-    if (DW && DW.market()) DW.changed(list, { layer: drawLayer, tf: S.tf }).then(() => { if (dwPanel) dwPanel.refresh(); });
+    if (DW && DW.market()) DW.changed(list, { layer: drawLayerNow(), tf: S.tf }).then(() => { if (dwPanel) dwPanel.refresh(); });
   });
   chart.on('drawingSelect', id => { if (dwPanel) dwPanel.select(id); });
   /* 1.62.0: Clear with The Desk's drawings turns every layer of the market off (My levels turns them on again): one
-     click never wipes the market's levels on every chart */
+     click never wipes the market's levels on every chart. 1.66.0: on this chart only (its own layers) */
   function clearDrawings() {
-    if (!DW || !DW.market()) { chart.clearDrawings(); return; }
+    if (!DW || !DW.market()) { chart.clearDrawings(); return 'deleted'; }
     const names = new Set(DW.layers().map(l => l.name).concat(DW.list().map(e => e.layer || DWC.DEFAULT_LAYER)));
     for (const n of names) DW.setLayer(n, false);
-    setStatus('Every layer is off on ' + DW.market() + '. Levels turns them on again.');
+    setStatus('Every layer is off on this chart only (' + DW.market() + '); no drawing was deleted. My levels (Indicators menu) turns them on again.');
+    return 'layers';
   }
 
   /* ---------------- the Data Box (1.16.0, Anthony: the workspace's panel): what a host shows of the bar under the crosshair,
@@ -4022,9 +4036,16 @@ function mount(container, options) {
   $('clearDraw').addEventListener('click', clearDrawings);
   if (DWC && DW) {
     dwPanel = DWC.mountPanel({ doc: document, host: rootEl, chart, store: DW, fmt: p => Number(p).toFixed(precisionOf()),
-      layerNow: () => drawLayer, setLayerNow: n => { drawLayer = n; store.set('live-draw-layer', n); } });
+      layerNow: drawLayerNow, setLayerNow: n => DW.setDraw(n), title: () => D.root + ' ' + (S.tf === 'range' ? 'Range ' + ranges[S.root] : TF[S.tf] ? TF[S.tf].label : '') });
     $('levelsBtn').addEventListener('click', () => dwPanel.toggle());
-    cleanups.push(DW.poll(() => !chart.getTool() && !chart.selectedDrawing()));
+    /* 1.66.0: every chart mounts without its toolbar (the Levels button's home), so My levels is also in the chart's own
+       Indicators menu, which every host shows; a host that must not show it (the Markup Studio's blind charts) passes
+       levels: false */
+    if (opt.levels !== false) {
+      $('indLevels').hidden = false;
+      $('indLevels').addEventListener('click', () => { if (openMenu) openMenu(false); dwPanel.open(); });
+    }
+    cleanups.push(DW.poll());
     if (FT) {                                            // 1.63.0: the fills' tags, read again every minute
       ftMenu = FTC.mountMenu({ doc: document, host: rootEl });
       setupFillTags();
@@ -4169,7 +4190,10 @@ function mount(container, options) {
     } finally { colorsQuiet = false; }
   }
   colorsLive = true;
-  return { destroy, chart, element: rootEl, paneId: PANE, clearDrawings, setIndicatorOption, indicatorOptions: id => Object.assign({}, Object.prototype.hasOwnProperty.call(S.options, id) ? S.options[id] : {}),
+  /* 1.66.0: My levels from a host's own menu (the workspace's pane "..." menu): this chart's panel, its layer switches */
+  const openLevels = () => { if (dwPanel && opt.levels !== false) { dwPanel.open(); return true; } return false; };
+  return { destroy, chart, element: rootEl, paneId: PANE, clearDrawings, openLevels, levelsOffered: () => !!dwPanel && opt.levels !== false,
+    drawLayers: () => (DW ? DW.view() : null), setIndicatorOption, indicatorOptions: id => Object.assign({}, Object.prototype.hasOwnProperty.call(S.options, id) ? S.options[id] : {}),
     setView, view: () => ({ root: S.root, tf: S.tf, range: ranges[S.root] }), refreshSettings, refreshColors, setTrade,
     indicators: $('indWrap'), chips: $('indChips'), colors: themePanel.element,
     /** For a host that shows one status line for all its charts: this chart's delays (medians, ms) and frame rate. */

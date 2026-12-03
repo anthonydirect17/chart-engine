@@ -67,3 +67,182 @@ test('the store reads The Desk, sends a change, a retire and a layer, and says w
   assert.match(said, /The Desk did not answer/);
   assert.equal(st.reachable(), false);
 });
+
+/* ---------------- 1.66.0 (Anthony 2026-12-03): "moving a drawing on one chart, does not move it on the others"; "the layer
+   system we had, where we can turn on or off the drawing set per chart individually"; a new layer "Only where drawn". */
+function fakeDesk(start) {
+  const desk = { drawings: (start || []).map(d => JSON.parse(JSON.stringify(d))), layers: [], calls: [], down: false };
+  desk.fetch = (url, o = {}) => {
+    const body = o.body ? JSON.parse(o.body) : null;
+    desk.calls.push([o.method || 'GET', url.replace('http://desk.example.com:8800', ''), body]);
+    if (url === '/diag') return Promise.resolve({ ok: true, json: () => Promise.resolve({ desk: { deskUrl: 'http://desk.example.com:8800' } }) });
+    if (desk.down) return Promise.reject(new Error('made up: no answer'));
+    let out = {};
+    if (url.includes('/api/chart-drawings?')) out = { market: 'NQ', drawings: JSON.parse(JSON.stringify(desk.drawings)), layers: desk.layers.slice() };
+    else if (url.endsWith('/api/chart-drawings') && o.method === 'PUT') {
+      const i = desk.drawings.findIndex(d => d.id === body.drawing.id);
+      if (i >= 0) desk.drawings[i] = body.drawing; else desk.drawings.push(body.drawing);
+    } else if (url.endsWith('/api/chart-drawings/retire')) desk.drawings = desk.drawings.filter(d => d.id !== body.id);
+    return Promise.resolve({ ok: true, json: () => Promise.resolve(out) });
+  };
+  desk.gets = () => desk.calls.filter(c => c[0] === 'GET' && c[1].startsWith('/api/chart-drawings?')).length;
+  return desk;
+}
+const pane = (hub, extra) => {
+  const p = { shown: null, views: [], said: [] };
+  p.st = DW.createStore(Object.assign({ hub, root: 'MNQ', onShown: l => { p.shown = l; }, onView: v => p.views.push(v), onState: w => p.said.push(w) }, extra || {}));
+  p.ids = () => p.shown.map(e => e.id).sort();
+  p.at = id => p.shown.find(e => e.id === id);
+  return p;
+};
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+test('1.66.0: a move on one chart shows on every chart of the page at once, with no read of The Desk in between', async () => {
+  const desk = fakeDesk([ZONE, LINE]);
+  const hub = DW.createHub({ fetch: desk.fetch });
+  const a = pane(hub), b = pane(hub), c = pane(hub, { root: 'NQ' });
+  await Promise.all([a.st.load('MNQ'), b.st.load('MNQ'), c.st.load('NQ')]);
+  assert.equal(desk.gets(), 1, 'one read for the three charts of the market');
+  const reads = desk.gets();
+  const moved = a.shown.map(e => (e.id === 'h1' ? Object.assign({}, e, { price: 27650.5 }) : e));
+  const sending = a.st.changed(moved, { layer: 'My levels', tf: '1' });
+  assert.equal(b.at('h1').price, 27650.5, 'the other chart at once');
+  assert.equal(c.at('h1').price, 27650.5, 'NQ and MNQ are one market');
+  assert.equal(desk.gets(), reads, 'no read needed');
+  await sending;
+  assert.equal(desk.drawings.find(d => d.id === 'h1').price, 27650.5, 'sent to The Desk');
+  await b.st.patch('z1', { label: 'weekly pivot', width: 3 });
+  assert.equal(a.at('z1').label, 'weekly pivot'); assert.equal(c.at('z1').width, 3);
+  await c.st.retire('z1');
+  assert.deepEqual(a.ids(), ['h1']); assert.deepEqual(b.ids(), ['h1']);
+});
+
+test('1.66.0: another PC\'s move shows within one poll (5 s), once a market a page; a read begun before an edit here is not taken', async () => {
+  assert.equal(DW.POLL_MS, 5000);
+  const desk = fakeDesk([LINE]);
+  const hub = DW.createHub({ fetch: desk.fetch, pollMs: 15 });
+  const a = pane(hub), b = pane(hub);
+  await a.st.load('MNQ'); await b.st.load('MNQ');
+  const stopA = a.st.poll(), stopB = b.st.poll();
+  const before = desk.gets();
+  desk.drawings[0] = Object.assign({}, desk.drawings[0], { price: 27700 });   // moved on another PC
+  await sleep(60);
+  assert.equal(a.at('h1').price, 27700); assert.equal(b.at('h1').price, 27700);
+  const polls = desk.gets() - before;
+  assert.ok(polls >= 1 && polls <= 6, 'one read a tick for the market, not one a chart: ' + polls);
+  stopA(); stopB();
+  const n = desk.gets(); await sleep(40);
+  assert.equal(desk.gets(), n, 'no chart listening: no poll');
+  // a read that began before an edit here never puts the old drawing back
+  let release;
+  const slow = Object.assign({}, desk, { fetch: (u, o = {}) => (u.includes('/api/chart-drawings?') && release === null
+    ? new Promise(r => { release = () => r(desk.fetch(u, o)); }) : desk.fetch(u, o)) });
+  const hub2 = DW.createHub({ fetch: slow.fetch });
+  const p = pane(hub2);
+  await p.st.load('MNQ');
+  release = null;
+  const reading = hub2.read('NQ');
+  await p.st.changed([Object.assign({}, p.at('h1'), { price: 27800 })], { layer: 'My levels', tf: '1' });
+  desk.drawings[0].price = 27700;                         // as if The Desk answered from before the edit
+  release();
+  const r = await reading;
+  assert.equal(r.applied, false);
+  assert.equal(p.at('h1').price, 27800);
+});
+
+test('1.66.0: layers per chart: at the upgrade every layer as The Desk shows it; a new layer only on the chart it was drawn on', async () => {
+  const desk = fakeDesk([ZONE, LINE]);
+  desk.layers = [{ name: 'Daily pivots', shown: true }, { name: 'Old', shown: false }];
+  const hub = DW.createHub({ fetch: desk.fetch });
+  const h1 = pane(hub), m5 = pane(hub);
+  await h1.st.load('MNQ'); await m5.st.load('MNQ');
+  assert.deepEqual(h1.ids(), ['h1', 'z1'], 'nothing seen before 1.66.0 goes away');
+  assert.deepEqual(m5.views[m5.views.length - 1], { on: { NQ: { 'My levels': true, 'Daily pivots': true, Old: false } } }, 'the view saved');
+  // the 1 hour chart draws an HTF zone in a new layer
+  const htf = { id: 'z2', type: 'zone', a: { t: 1764000000, p: 27300 }, b: { t: 1764600000, p: 27350 } };
+  await h1.st.changed(h1.shown.concat([htf]), { layer: 'HTF zones', tf: 'h1' });
+  assert.ok(h1.at('z2'), 'shown where it was drawn');
+  assert.equal(m5.at('z2'), undefined, 'off on the execution chart');
+  assert.equal(m5.st.layers().find(l => l.name === 'HTF zones').shown, false);
+  assert.equal(desk.calls.filter(c => c[1] === '/api/chart-layers').length, 0, 'a chart\'s switch is never The Desk\'s');
+  await m5.st.setLayer('HTF zones', true);                 // "if I turn them on, I want to see them on my execution charts"
+  assert.ok(m5.at('z2'));
+  await h1.st.setLayer('Daily pivots', false);
+  assert.equal(h1.at('z1'), undefined, 'off on the 1 hour chart');
+  assert.ok(m5.at('z1'), 'still on the 5 minute chart');
+  // another PC (another page): the new layer turns up off; a reload keeps each chart's own
+  const pc2 = pane(DW.createHub({ fetch: desk.fetch }), { view: { on: { NQ: { 'My levels': true, 'Daily pivots': true, Old: false } } } });
+  await pc2.st.load('NQ');
+  assert.equal(pc2.at('z2'), undefined, 'a layer made after this chart had its view starts off');
+  const again = pane(DW.createHub({ fetch: desk.fetch }), { view: h1.st.view() });
+  await again.st.load('NQ');
+  assert.deepEqual(again.ids(), h1.ids(), 'the saved view, as left');
+  // a drawing's own on and off stays every chart's
+  await m5.st.patch('h1', { hidden: true });
+  assert.equal(h1.at('h1'), undefined); assert.equal(m5.at('h1'), undefined);
+});
+
+test('1.66.0: a chart that has not read The Desk keeps what it draws on; the views kept are cleaned', () => {
+  const layers = DW.deskLayers([DW.toEngine(ZONE)], [{ name: 'Old', shown: false }]);
+  assert.deepEqual(layers.map(l => l.name + ':' + l.shown), ['My levels:true', 'Old:false', 'Daily pivots:true']);
+  const first = DW.adopt(null, 'NQ', layers, new Set(['Mine']));
+  assert.deepEqual(first.view.on.NQ, { 'My levels': true, Old: false, 'Daily pivots': true, Mine: true });
+  const later = DW.adopt(first.view, 'NQ', layers.concat([{ name: 'New', shown: true }]));
+  assert.equal(later.view.on.NQ.New, false); assert.equal(later.changed, true);
+  assert.equal(DW.adopt(later.view, 'NQ', layers).changed, false);
+  assert.deepEqual(DW.paneLayers(null, 'NQ', layers).map(l => l.shown), [true, false, true], 'no view yet: as The Desk shows');
+  assert.equal(DW.cleanView(null), null);
+  assert.equal(DW.cleanView({ on: { CL: { a: true } } }), null, 'NQ and ES only');
+  assert.deepEqual(DW.cleanView({ on: { NQ: { ok: true, ' padded': true, bad: 'yes', ['x'.repeat(25)]: true } }, draw: '  HTF   zones ' }),
+    { on: { NQ: { ok: true } }, draw: 'HTF zones' });
+  const many = {}; for (let i = 0; i < 80; i++) many['L' + i] = true;
+  assert.equal(Object.keys(DW.cleanView({ on: { ES: many } }).on.ES).length, 60);
+});
+
+test('1.66.0: the ring\'s Clear switches every layer off on THAT chart only: no drawing deleted, nothing sent, the other charts unchanged', async () => {
+  const desk = fakeDesk([ZONE, LINE]);
+  const hub = DW.createHub({ fetch: desk.fetch });
+  const a = pane(hub), b = pane(hub);
+  await a.st.load('MNQ'); await b.st.load('MNQ');
+  const sent = desk.calls.length;
+  // what live.js clearDrawings does with The Desk's drawings
+  for (const n of new Set(a.st.layers().map(l => l.name).concat(a.st.list().map(e => e.layer)))) await a.st.setLayer(n, false);
+  assert.deepEqual(a.shown, [], 'nothing shown on the chart cleared');
+  assert.deepEqual(b.ids(), ['h1', 'z1'], 'the other chart unchanged');
+  assert.equal(desk.calls.length, sent, 'nothing sent to The Desk: no retire, no layer');
+  assert.equal(desk.drawings.length, 2, 'every drawing kept');
+  assert.deepEqual(a.views[a.views.length - 1].on.NQ, { 'My levels': false, 'Daily pivots': false }, 'remembered as this chart\'s view');
+  const fs = require('node:fs'), path = require('node:path');
+  const live = fs.readFileSync(path.join(__dirname, '..', 'live/live.js'), 'utf8');
+  const fn = live.slice(live.indexOf('  function clearDrawings() {'), live.indexOf('/* ---------------- the Data Box'));
+  assert.match(fn, /if \(!DW \|\| !DW\.market\(\)\) \{ chart\.clearDrawings\(\); return 'deleted'; \}/, 'only without The Desk\'s drawings is anything deleted');
+  assert.match(fn, /for \(const n of names\) DW\.setLayer\(n, false\);/);
+  assert.match(fn, /My levels \(Indicators menu\) turns them on again/, 'says where to turn them on, a place every host shows');
+  const ws = fs.readFileSync(path.join(__dirname, '..', 'live/workspace.js'), 'utf8');
+  assert.match(ws, /only; the drawings stay\. My levels \(the middle of the ring, or this chart\\'s \.\.\. menu\) turns them on again\./);
+});
+
+test('1.66.0: My levels is reachable from every chart: the Indicators menu (every host), the workspace\'s ring and ... menu; not on the blind Markup charts', () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+  const live = read('live/live.js');
+  assert.match(live, /<button type="button" class="btn ind-levels" id="\$\{p\}indLevels"[^>]*hidden>My levels<\/button>/);
+  assert.match(live, /if \(opt\.levels !== false\) \{\n      \$\('indLevels'\)\.hidden = false;/);
+  for (const f of ['live/bot.js', 'live/agent.js', 'live/legion-tabs.js', 'live/workspace.js']) {
+    assert.match(read(f), /ChartLive\.mount\(/, f);
+    assert.doesNotMatch(read(f), /levels: false/, f + ' keeps My levels');
+  }
+  assert.match(read('live/markup.js'), /compact: true, toolbar: false, levels: false \}\);/, 'the Markup Studio: no dates on screen in blind mode');
+});
+
+test('1.66.0: before The Desk answers, each chart\'s own copy stays on it when another chart of the page draws', async () => {
+  const desk = fakeDesk([]); desk.down = true;
+  const hub = DW.createHub({ fetch: desk.fetch });
+  const a = pane(hub), b = pane(hub);
+  a.st.setRoot('MNQ'); a.st.seed([{ id: 'loc1', type: 'hline', price: 1 }]);
+  b.st.setRoot('MNQ'); b.st.seed([{ id: 'loc2', type: 'hline', price: 2 }]);
+  await a.st.load('MNQ'); await b.st.load('MNQ');
+  await a.st.changed([{ id: 'loc1', type: 'hline', price: 1 }, { id: 'new', type: 'hline', price: 3 }], { layer: 'My levels', tf: '1' });
+  assert.ok(b.ids().includes('loc2'), 'b keeps its own copy');
+  assert.ok(b.ids().includes('new'), 'and shows a\'s new line');
+});

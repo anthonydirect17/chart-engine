@@ -186,6 +186,7 @@
 .chart-live .ind-coming { display: flex; align-items: center; min-height: 30px; padding: 0 8px; font-size: 12px; color: var(--text3); }
 .chart-live .ind-foot { display: flex; align-items: center; gap: 8px; padding: 2px 6px 4px; }
 .chart-live .ind-foot .btn:disabled { opacity: .5; cursor: default; }
+.chart-live .ind-foot .ind-levels { margin-left: auto; }        /* 1.66.0: My levels, the way in on every host */
 /* chip strip: pinned indicators only; lit = shown (solid, its color line), dashed grey = hidden */
 .chart-live .ind-chips { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; min-width: var(--chip-room, 0px); min-height: 30px; overflow-x: auto; scrollbar-width: none; }
 .chart-live .ind-chips::-webkit-scrollbar { display: none; }
@@ -529,6 +530,10 @@
 .dw-panel .dw-list { width: 100%; border-collapse: collapse; margin-top: 6px; }
 .dw-panel .dw-list th, .dw-panel .dw-list td { text-align: left; padding: 3px 6px; border-top: 1px solid var(--line, #1b1b20); }
 .dw-panel .dw-num { font-family: var(--font-mono, monospace); white-space: nowrap; }
+/* 1.66.0: in a workspace pane (no toolbar, opened from the pane's "..." menu): at the pane's top, inside it */
+.chart-live.slim .dw-panel { top: 6px; left: 8px; right: 84px; width: auto; max-width: 640px; margin-left: auto; max-height: calc(100% - 12px);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, .5); }
+.dw-panel .dw-layer[data-on="false"] { color: var(--text-2, #a6a196); }
 
 /* 1.63.0, the setup tag on a fill: the one-click fix's menu (live/fill-tags.js mountMenu) */
 .ft-menu { position: absolute; z-index: 32; min-width: 180px; max-width: 280px; max-height: 60%; overflow: auto; padding: 6px;
