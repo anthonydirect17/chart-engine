@@ -142,7 +142,12 @@ test('ChartBridge copies itself (plan step 5): only through the copy gate, asked
   for (const t of ["if (-not $d.ok) { return (New-GateAnswer 'unknown'", "if (-not ($g -is [System.Collections.IDictionary])) {\n    return (New-GateAnswer 'unknown'", "if ($null -eq $c) { return (New-GateAnswer 'unknown'",
     "if (-not ($bot -is [bool])) { return (New-GateAnswer 'unknown'", "if ($n['listed'] -lt 1) { return (New-GateAnswer 'unknown'", "if ($n['notKnown'] -gt 0) { return (New-GateAnswer 'unknown'",
     "if (-not $e.known) { return (New-GateAnswer 'unknown'"]) assert.ok(gate.includes(t), 'could not tell waits: ' + t);
-  assert.ok(gate.lastIndexOf("return (New-GateAnswer ''") > gate.indexOf("if ($e.open) { return (New-GateAnswer 'editor_open'"), 'yes only at the end, after every check');
+  // review 2 item 3: the editor read twice, both must say closed: ChartBridge's own window list (copyGate editor) and the titles
+  // from outside; either open waits as editor_open, the field missing or not "closed" (or the titles not read) waits as unknown
+  const edOrder = ["$ed = Get-Field $g 'editor' $null", "if (($ed -is [string]) -and $ed -eq 'open') { return (New-GateAnswer 'editor_open'",
+    "if ($e.known -and $e.open) { return (New-GateAnswer 'editor_open'", "if (-not (($ed -is [string]) -and $ed -ceq 'closed')) { return (New-GateAnswer 'unknown'",
+    "if (-not $e.known) { return (New-GateAnswer 'unknown'", "return (New-GateAnswer ''"].map(t => gate.indexOf(t));
+  assert.ok(edOrder.every((v, i) => v > 0 && (i === 0 || v > edOrder[i - 1])), 'the editor: inside, outside, then yes only at the end: ' + edOrder.join(','));
   assert.strictEqual([...gate.matchAll(/New-GateAnswer ''/g)].length, 1, 'one way to yes');
   const ed = body('function Get-EditorState', '$script:WindowListSource = ');
   assert.ok(!/Write-|Save-State|Set-Content|Out-File|Copy-Item|Move-|Remove-|Stop-Process|SendMessage|PostMessage/.test(ed), 'the editor check only reads');
@@ -154,7 +159,13 @@ test('ChartBridge copies itself (plan step 5): only through the copy gate, asked
   // the page gets the wait's code only (www is served); a rollback holds that version back until Anthony's own install
   assert.match(src, /mixed = \$Notice\.mixed; wait = \$Notice\.wait \}/, 'update.json: the code');
   assert.ok(!/waitWhy/.test(body('function Write-UpdateDoc', 'function Write-Status')), 'no words of the reason in update.json');
-  assert.match(body('function Invoke-RollbackChartBridge', 'function Invoke-Pause'), /\$state\['chartBridge'\]\['selfCopyHold'\] = \[string\]\$set\.from/);
+  assert.match(body('function Invoke-RollbackChartBridge', 'function Invoke-Pause'), /Join-SelfCopyHold \$state\['chartBridge'\] \(\[string\]\$set\.from\)/);
+  // review 2 item 4: a hold set but not readable as a version holds every version, until a hand -InstallChartBridge
+  const held = body('function Get-SelfCopyHeld', 'function Join-SelfCopyHold');
+  assert.match(held, /if \(-not \(\(\$Cbs -is \[System\.Collections\.IDictionary\]\) -and \$Cbs\.Contains\('selfCopyHold'\)\)\) \{ return '' \}/, 'no hold only when none is recorded');
+  assert.match(held, /if \(-not \$hv\) \{ return "a rollback-chartbridge hold is recorded but cannot be read/, 'a hold not read holds');
+  assert.match(sc, /\$held = Get-SelfCopyHeld \$cbs \$sv/);
+  assert.match(body('function Join-SelfCopyHold', 'function Invoke-SelfCopy'), /if \(-not \$Cbs\.Contains\('selfCopyHold'\) -or \(\$hv -and \(-not \$fv -or \$fv -gt \$hv\)\)\)/, 'a hold not read stays; a from not read holds everything');
   assert.match(body('function Invoke-InstallChartBridge', 'function Complete-AddOnFailure'), /foreach \(\$k in @\('selfCopyHold', 'selfCopy'\)\)/);
 });
 

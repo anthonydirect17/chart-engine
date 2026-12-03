@@ -352,11 +352,32 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
         }
 
-        // 0.6.27 (plan step 5): how many accounts seen Connected this run are not among `listed` (the names NinjaTrader lists now): their
-        // positions and orders cannot be seen, so the PC updater's copy gate (/diag copyGate) counts them as not known. Never a name out.
-        public static int SeenNotListed(ICollection<string> listed)
+        // 0.6.27 (plan step 5; review 2 item 1): how many accounts ChartBridge knows of are not among `listed` (the names NinjaTrader
+        // lists now): seen Connected this run; in accounts.txt (a checkmark or off; archived is Anthony's "this one is done", so it
+        // never holds the copy); seen Connected by accounts-detail.txt (archived ones aside); a group seat in groups.txt (a member,
+        // its own rules or a personal line); the personal pick. A connection that never came up this run lists none of its
+        // accounts, so their positions and orders cannot be seen: the PC updater's copy gate (/diag copyGate) counts them as not
+        // known. A saved file that exists and could not be read counts as one more (what it names is not known). Backtest and
+        // Playback never count. Never a name out.
+        public static int KnownNotListed(ICollection<string> listed)
         {
-            lock (Mem) return EverConnected.Count(n => !listed.Contains(n));
+            HashSet<string> known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int unread = 0;
+            lock (Mem)
+            {
+                known.UnionWith(EverConnected);
+                foreach (Rec r in Recs.Values) if (r.State != "archived") known.Add(r.Name);
+                foreach (string n in ConnectedAt.Keys) { Rec r; if (!(Recs.TryGetValue(n, out r) && r.State == "archived")) known.Add(n); }
+                if (readError != null) unread++;
+                if (detailReadError) unread++;
+            }
+            bool seatsUnread;
+            known.UnionWith(ChartBridgeGroups.SeatAccounts(out seatsUnread));
+            if (seatsUnread) unread++;
+            string pick = ChartBridgeBranches.PersonalPick;
+            if (pick != null) known.Add(pick);
+            if (ChartBridgeBranches.PersonalUnread) unread++;
+            return known.Count(n => !string.IsNullOrEmpty(n) && !ChartBridgeBranches.IsNone(n) && !ChartBridgeOrders.IsNeverTradable(n) && !listed.Contains(n)) + unread;
         }
 
         // 0.6.27 (plan step 5): for /diag copyGate, one account: a position in any contract (long, short or a quantity; a row
@@ -1564,12 +1585,20 @@ namespace NinjaTrader.NinjaScript.AddOns
         // personal = in no group) keeps its own meaning. The name is never written to the Output window or a log; the page that
         // made the pick sees it marked on its own row (the accounts message's personal).
         private static volatile string personal;
+        private static volatile bool personalUnread;
+        // 0.6.27 (review 2 item 1): for /diag copyGate only (counted, never said): the pick, and whether personal-account.txt exists
+        // but names nothing readable (set at LoadPersonal).
+        internal static string PersonalPick { get { return personal; } }
+        internal static bool PersonalUnread { get { return personalUnread; } }
         private static string PersonalFile { get { return Path.Combine(ChartBridgeConfig.Folder, "personal-account.txt"); } }
         // At start (ChartBridgeAccounts.StartNow, before the agents start) and in the harness.
         public static void LoadPersonal()
         {
             string p = ChartBridgeFiles.PersonalAccount(PersonalFile);
             personal = p != null && !IsNone(p) ? p : null;
+            bool there = false;
+            try { there = File.Exists(PersonalFile); } catch (Exception) { there = true; }
+            personalUnread = p == null && there;   // 0.6.27 (review 2 item 1): a file that names nothing readable: the pick is not known
             ChartBridgeServer.Log(personal != null ? "the personal account is picked (personal-account.txt): every other account that is not Sim, Backtest or Playback is prop"
                                                    : "no personal account is picked (the chart page's Accounts tab): no account is prop");
         }

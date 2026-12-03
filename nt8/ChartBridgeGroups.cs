@@ -3129,6 +3129,19 @@ namespace NinjaTrader.NinjaScript.AddOns
             return null;
         }
 
+        // 0.6.27 (review 2 item 1): every account groups.txt names (a member, benched or not; its own rules; a personal line), for
+        // /diag copyGate, which counts the ones NinjaTrader does not list now. unread: groups.txt exists and could not be read (the
+        // last good copy's names, if any, are still given). Never a name out of /diag.
+        internal static List<string> SeatAccounts(out bool unread)
+        {
+            EnsureLoaded();
+            lock (Mem)
+            {
+                unread = readError != null;
+                return state.Members.Keys.Concat(state.Own.Keys).Concat(state.Personal.Keys).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            }
+        }
+
         // 0.6.0 (group trading): a group's members in seat order (by name, ignoring case, as the groups message lists them), or null
         // when there is no such group (or groups.txt could not be read: no group is known then, so an agent on one trades nothing).
         public static List<string> MembersOf(string id)

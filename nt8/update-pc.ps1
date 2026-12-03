@@ -849,10 +849,14 @@ function Get-CompiledChartBridge($State) {
 # waits, never copies:
 #   - every account flat with no working order, and no bot armed: ChartBridge's own /diag copyGate (ChartBridge 0.6.27 and
 #     later; an older one does not say, so it waits until one hand -InstallChartBridge brings 0.6.27). Counts only, never a
-#     name. NinjaTrader listing no account, or an account not connected now (or seen connected this run and no longer
-#     listed), is could not tell. Armed: the personal bot in any mode but Shadow; an agent (a lane's trader, the runner) in
-#     any mode but Shadow or about to get a saved Auto back.
-#   - the NinjaScript Editor closed (an open editor compiles as soon as a file in AddOns changes): Get-EditorState.
+#     name. NinjaTrader listing no account, or an account not connected now (or known to ChartBridge and not listed), is
+#     could not tell. Armed: the personal bot in any mode but Shadow; an agent (a lane's trader, the runner) in
+#     any mode but Shadow or about to get a saved Auto back. Not connected now counts every account ChartBridge knows from its
+#     saved files that NinjaTrader does not list (a connection that never came up), and a saved file it could not read.
+#   - the NinjaScript Editor closed (an open editor compiles as soon as a file in AddOns changes), read twice and both must say
+#     closed: from inside NinjaTrader, ChartBridge's own window list (copyGate's editor: "closed"; "open", "unknown", missing
+#     or anything else waits), and from outside, the titles of NinjaTrader's windows (Get-EditorState). Either says open:
+#     editor_open; either cannot tell: unknown.
 # Read only. Returns @{ ok; code; why }: code '' (go), 'not_flat', 'bot_armed', 'editor_open' or 'unknown'. The code alone
 # goes into www\update.json (the page words it); the why, with counts only, into update.log and status.json.
 $script:GateSince = '0.6.27'
@@ -887,9 +891,12 @@ function Get-CopyGate {
   if ($n['positions'] -gt 0 -or $n['working'] -gt 0) { return (New-GateAnswer 'not_flat' "not flat: $($n['positions']) account(s) with a position, $($n['working']) with an order that may still fill") }
   if ($bot) { return (New-GateAnswer 'bot_armed' 'a bot is armed: the personal bot is not in Shadow') }
   if ($n['agentsArmed'] -gt 0) { return (New-GateAnswer 'bot_armed' "a bot is armed: $($n['agentsArmed']) agent(s) (a lane's trader or the runner) not in Shadow") }
+  $ed = Get-Field $g 'editor' $null
   $e = Get-EditorState
+  if (($ed -is [string]) -and $ed -eq 'open') { return (New-GateAnswer 'editor_open' "the NinjaScript Editor is open (it compiles as soon as a file in AddOns changes): close it (ChartBridge sees its window in NinjaTrader)") }
+  if ($e.known -and $e.open) { return (New-GateAnswer 'editor_open' "the NinjaScript Editor is open (it compiles as soon as a file in AddOns changes): close it ($($e.detail))") }
+  if (-not (($ed -is [string]) -and $ed -ceq 'closed')) { return (New-GateAnswer 'unknown' "could not tell whether the NinjaScript Editor is open: ChartBridge could not read its own windows (/diag copyGate editor: $(if ($null -eq $ed) { 'missing' } else { [string]$ed }))") }
   if (-not $e.known) { return (New-GateAnswer 'unknown' "could not tell whether the NinjaScript Editor is open: $($e.detail)") }
-  if ($e.open) { return (New-GateAnswer 'editor_open' "the NinjaScript Editor is open (it compiles as soon as a file in AddOns changes): close it ($($e.detail))") }
   return (New-GateAnswer '' "every account flat with no working order ($($n['listed']) listed), no bot armed, the NinjaScript Editor closed")
 }
 
@@ -1687,8 +1694,11 @@ function Invoke-Status {
     if ($n.wait) { Write-Host "              the last check waited: $($n.waitWhy)" }
   }
   if ($n.copied) { Write-Host "              ChartBridge $($n.copied) was copied: press F5 in NinjaTrader (the NinjaScript Editor) when flat" }
-  $hold = [string](Get-Field $state['chartBridge'] 'selfCopyHold' '')
-  if ($hold) { Write-Host "              held: rollback-chartbridge went back from ChartBridge $hold, so $hold and older never copy themselves (by hand: update-pc.ps1 -InstallChartBridge)" }
+  if (($state['chartBridge'] -is [System.Collections.IDictionary]) -and $state['chartBridge'].Contains('selfCopyHold')) {
+    $hold = [string]$state['chartBridge']['selfCopyHold']
+    if (ConvertTo-VersionOrNull $hold) { Write-Host "              held: rollback-chartbridge went back from ChartBridge $hold, so $hold and older never copy themselves (by hand: update-pc.ps1 -InstallChartBridge)" }
+    else { Write-Host "              held: a rollback-chartbridge hold is recorded but cannot be read ('$hold'), so no ChartBridge copies itself (by hand: update-pc.ps1 -InstallChartBridge)" }
+  }
   Write-Host "copy gate:    $(Get-GateLine) (read now; asked before ChartBridge copies itself)"
   $ri = Get-Field $state['chartBridge'] 'installed'
   if ((Get-Field $ri 'rolledBackFrom') -and -not (Get-Field $ri 'confirmed' $false)) { Write-Host "              ChartBridge $(Get-Field $ri 'version') was put back by rollback-chartbridge (from $(Get-Field $ri 'rolledBackFrom')): press F5 in the NinjaScript Editor while flat" }
@@ -2182,7 +2192,8 @@ function Complete-AddOnFailure($State, $Stage, $Copy, $Pass, $Compiled, [string]
 #     compiled here, read from /diag now (the "ready" notice: never an older or the same version);
 #   - nothing copied earlier still waits for F5 (one version at a time, so rollback-chartbridge always has the compiled set
 #     to go back to), AddOns is not mixed, updates are not paused, and no rollback-chartbridge holds that version back
-#     (selfCopyHold: a version at or below the one Anthony went back from waits for his -InstallChartBridge);
+#     (selfCopyHold: a version at or below the one Anthony went back from waits for his -InstallChartBridge; a hold that
+#     cannot be read holds every version: Get-SelfCopyHeld);
 #   - Get-CopyGate says yes: every account flat with no working order, no bot armed, the NinjaScript Editor closed. It is
 #     asked again inside the copy, the last thing before the first file is replaced.
 # Could not tell is always a wait, never a copy. It compiles nothing: F5 stays Anthony's one hand step, and the page then
@@ -2193,6 +2204,28 @@ function Complete-AddOnFailure($State, $Stage, $Copy, $Pass, $Compiled, [string]
 # Returns @{ r = the result for Complete-Run; done = $false } or, after a copy that failed (said and recorded by
 # Complete-AddOnFailure, which completes the run), @{ done = $true; code }.
 $script:SelfCopyWho = 'the scheduled check (ChartBridge copies itself)'
+
+# The rollback hold (selfCopyHold, set by rollback-chartbridge, ended only by a hand -InstallChartBridge): why version $V
+# does not copy itself, or '' when the hold lets it. A hold that is set but cannot be read as a version (review 2 item 4)
+# holds every version: what it held back is not known.
+function Get-SelfCopyHeld($Cbs, [string]$V) {
+  if (-not (($Cbs -is [System.Collections.IDictionary]) -and $Cbs.Contains('selfCopyHold'))) { return '' }
+  $hold = [string]$Cbs['selfCopyHold']
+  $hv = ConvertTo-VersionOrNull $hold
+  if (-not $hv) { return "a rollback-chartbridge hold is recorded but cannot be read ('$hold'), so no ChartBridge copies itself until one is installed by hand (when flat: update-pc.ps1 -InstallChartBridge)" }
+  $vv = ConvertTo-VersionOrNull $V
+  if (-not $vv -or $vv -le $hv) { return "rollback-chartbridge went back from ChartBridge $hold, and $V is not newer: it is not copied by itself (by hand, when flat: update-pc.ps1 -InstallChartBridge)" }
+  return ''
+}
+
+# rollback-chartbridge -Flat: the hold after going back from version $From. The one that holds more wins: a hold that cannot be
+# read (it holds every version) stays; else the higher version; a $From that cannot be read holds every version.
+function Join-SelfCopyHold($Cbs, [string]$From) {
+  if (-not ($Cbs -is [System.Collections.IDictionary])) { return }
+  $hv = ConvertTo-VersionOrNull ([string]$Cbs['selfCopyHold'])
+  $fv = ConvertTo-VersionOrNull $From
+  if (-not $Cbs.Contains('selfCopyHold') -or ($hv -and (-not $fv -or $fv -gt $hv))) { $Cbs['selfCopyHold'] = [string]$From }
+}
 function Invoke-SelfCopy($State, $Pass) {
   $out = @{ r = $Pass; done = $false; code = 0 }
   $cbs = $State['chartBridge']
@@ -2202,12 +2235,12 @@ function Invoke-SelfCopy($State, $Pass) {
   if (-not $notice.ready) { if ($cbs.Contains('selfCopy')) { $cbs.Remove('selfCopy') }; return $out }
   $sv = [string]$notice.ready
   $stage = Read-JsonFile (Join-Path $script:P.Staged 'stage.json')
-  $hold = [string](Get-Field $cbs 'selfCopyHold' '')
+  $held = Get-SelfCopyHeld $cbs $sv
   $gate = $null
   if (-not $stage -or [string](Get-Field $stage 'commit') -ne [string]$Pass.target -or [string](Get-Field $stage 'chartBridgeVersion') -ne $sv -or -not (Test-StagedIntact $stage)) {
     $gate = New-GateAnswer 'unknown' "could not tell: the staged files are not whole, or not this check's green commit"
-  } elseif ((ConvertTo-VersionOrNull $hold) -and (ConvertTo-VersionOrNull $sv) -le (ConvertTo-VersionOrNull $hold)) {
-    $gate = New-GateAnswer 'held' "rollback-chartbridge went back from ChartBridge $hold, and $sv is not newer: it is not copied by itself (by hand, when flat: update-pc.ps1 -InstallChartBridge)"
+  } elseif ($held) {
+    $gate = New-GateAnswer 'held' $held
   } elseif ($notice.copied) {
     $gate = New-GateAnswer 'f5_pending' "ChartBridge $($notice.copied) was copied and waits for F5 in NinjaTrader; $sv copies itself after that"
   } elseif ($Pass.compiled.source -ne 'diag') {
@@ -2407,8 +2440,7 @@ function Invoke-RollbackChartBridge {
       backup = $copy.backup; backupHashes = $copy.before; afterHashes = $copy.after; rolledBackFrom = $set.from }
     # plan step 5: the version gone back from (the highest such) never copies itself again; a newer one on main does, and
     # -InstallChartBridge by hand clears this
-    $hold = [string](Get-Field $state['chartBridge'] 'selfCopyHold' '')
-    if (-not (ConvertTo-VersionOrNull $hold) -or ((ConvertTo-VersionOrNull $set.from) -and (ConvertTo-VersionOrNull $set.from) -gt (ConvertTo-VersionOrNull $hold))) { $state['chartBridge']['selfCopyHold'] = [string]$set.from }
+    Join-SelfCopyHold $state['chartBridge'] ([string]$set.from)
     Save-State $state
     Write-Log "rollback-chartbridge: ChartBridge $($set.version) put back into $($script:P.AddOns) from $($set.backup) by hand (-Flat); the files it replaced ($($set.from)) are in $($copy.backup)"
     $r = New-Result

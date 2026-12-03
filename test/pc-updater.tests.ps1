@@ -153,7 +153,7 @@ $rMajor = [int]$realCb.Groups[1].Value; $rMinor = [int]$realCb.Groups[2].Value; 
 if ($rMajor -eq $cbMajor -and $rMinor -eq $cbMinor) { $vNeeds = "$cbMajor.$cbMinor.$([Math]::Max($cbPatch + 7, $rPatch + 1))"; $nMajor = $cbMajor; $nMinor = $cbMinor + 1 }
 else { $vNeeds = "$rMajor.$rMinor.$($rPatch + 1)"; $nMajor = $rMajor; $nMinor = $rMinor + 1 }   # the real one is past the minimum's minor
 $vNext0 = "$nMajor.$nMinor.0"; $vNext1 = "$nMajor.$nMinor.1"; $vNext2 = "$nMajor.$nMinor.2"; $vNext3 = "$nMajor.$nMinor.3"
-$vNext4 = "$nMajor.$nMinor.4"; $vNext5 = "$nMajor.$nMinor.5"     # plan step 5: ChartBridge copies itself
+$vNext4 = "$nMajor.$nMinor.4"; $vNext5 = "$nMajor.$nMinor.5"; $vNext6 = "$nMajor.$nMinor.6"     # plan step 5: ChartBridge copies itself
 
 [void](Invoke-Native (Get-GitExe) @('init', '-q', '--bare', '-b', 'main', $origin) 60)
 [void](Invoke-Native (Get-GitExe) @('clone', '-q', $origin, $src) 60)
@@ -1551,9 +1551,10 @@ Test 'the write order: the engine first, the libraries and styles, live.js, inde
 
 # The world here: AddOns holds the ChartBridge of the tests above, compiled (/diag says so from here on). /diag's copyGate
 # and the NinjaScript Editor are stubbed (Read-Diag, Get-EditorState). Run-SelfCopy is the update run's own path
-# (Invoke-Update without the task's migration): Invoke-Pass, Invoke-SelfCopy, Complete-Run.
+# (Invoke-Update without the task's migration): Invoke-Pass, Invoke-SelfCopy, Complete-Run. copyGate's editor is ChartBridge's
+# own read of its windows (review 2 item 3); an override of $null leaves it out.
 function New-Gate($Over) {
-  $g = @{ listed = 3; notKnown = 0; positions = 0; working = 0; botArmed = $false; agentsArmed = 0 }
+  $g = @{ listed = 3; notKnown = 0; positions = 0; working = 0; botArmed = $false; agentsArmed = 0; editor = 'closed' }
   if ($Over) { foreach ($k in @($Over.Keys)) { $g[$k] = $Over[$k] } }
   return @{ version = $script:FakeDiag; copyGate = $g }
 }
@@ -1578,7 +1579,7 @@ function Assert-Waited([string]$Code, [string]$Why, [string]$Version, [string]$W
   Assert ($st['chartBridge']['wait'] -eq $Code -and $st['chartBridge']['waitWhy'] -match $Why -and $st['reason'] -match "waits to copy itself") "$What, status.json: $($st['reason'])"
 }
 $script:SelfV = $null
-Test 'ChartBridge copies itself: could not tell always waits (no /diag, a ChartBridge without copyGate, a count or a flag not read, no account listed, an account not known); AddOns unchanged' {
+Test 'ChartBridge copies itself: could not tell always waits (no /diag, a ChartBridge without copyGate, a count or a flag not read, no account listed, an account not known, the editor not read inside or outside NinjaTrader); AddOns unchanged' {
   $script:FakeDiag = Get-AddOnVersion
   $script:FakeGateDoc = $null; $script:FakeGateLater = $null
   $script:FakeEditor = @{ known = $true; open = $false; detail = 'stub: no NinjaScript Editor window' }
@@ -1595,7 +1596,11 @@ Test 'ChartBridge copies itself: could not tell always waits (no /diag, a ChartB
     @{ doc = (New-Gate @{ positions = -1 }); why = 'has no count positions'; what = 'a negative count' },
     @{ doc = (New-Gate @{ botArmed = 'false' }); why = 'does not say whether the personal bot is armed'; what = 'a flag that is not true or false' },
     @{ doc = (New-Gate @{ listed = 0 }); why = 'lists no account yet'; what = 'no account listed' },
-    @{ doc = (New-Gate @{ notKnown = 1 }); why = '1 account\(s\) not connected now'; what = 'an account not connected' })
+    @{ doc = (New-Gate @{ notKnown = 1 }); why = '1 account\(s\) not connected now'; what = 'an account not connected' },
+    @{ doc = (New-Gate @{ editor = $null }); why = 'NinjaScript Editor is open: ChartBridge could not read its own windows \(/diag copyGate editor: missing\)'; what = 'copyGate without editor' },
+    @{ doc = (New-Gate @{ editor = 'unknown' }); why = 'ChartBridge could not read its own windows \(/diag copyGate editor: unknown\)'; what = 'ChartBridge could not read its windows' },
+    @{ doc = (New-Gate @{ editor = 'Closed' }); why = 'copyGate editor: Closed\)'; what = 'an editor word not exactly closed' },
+    @{ doc = (New-Gate @{ editor = $false }); why = 'copyGate editor: False\)'; what = 'an editor that is not a word' })
   foreach ($c in $cases) {
     $script:FakeGateDoc = $c.doc
     [void](Run-SelfCopy)
@@ -1625,8 +1630,17 @@ Test 'ChartBridge copies itself: not flat, a working order, the personal bot or 
   $script:FakeGateDoc = New-Gate $null
   $script:FakeEditor = @{ known = $true; open = $true; detail = 'stub: 1 of NinjaTrader''s 4 titled windows is the NinjaScript Editor' }
   [void](Run-SelfCopy)
-  Assert-Waited 'editor_open' 'the NinjaScript Editor is open' $vNext4 'the editor open'
+  Assert-Waited 'editor_open' 'the NinjaScript Editor is open.*1 of NinjaTrader''s 4 titled windows' $vNext4 'the editor open (its title, read from outside)'
   $script:FakeEditor = @{ known = $true; open = $false; detail = 'stub: no NinjaScript Editor window' }
+  # review 2 item 3: ChartBridge's own window list says open while the titles read from outside do not (or cannot be read): it waits
+  $script:FakeGateDoc = New-Gate @{ editor = 'open' }
+  [void](Run-SelfCopy)
+  Assert-Waited 'editor_open' 'the NinjaScript Editor is open.*ChartBridge sees its window in NinjaTrader' $vNext4 'the editor open (ChartBridge, inside NinjaTrader)'
+  $script:FakeEditor = @{ known = $false; open = $false; detail = 'stub: NinjaTrader''s windows could not be read' }
+  [void](Run-SelfCopy)
+  Assert-Waited 'editor_open' 'ChartBridge sees its window in NinjaTrader' $vNext4 'open inside, not read outside: open wins'
+  $script:FakeEditor = @{ known = $true; open = $false; detail = 'stub: no NinjaScript Editor window' }
+  $script:FakeGateDoc = New-Gate $null
   [void](Get-Said)
   [void](Invoke-Status)
   Assert ((Get-Said) -match 'copy gate:\s+yes: every account flat') 'status reads the gate now'
@@ -1728,6 +1742,38 @@ Test 'the copy gate: check says what it says now and copies nothing; an older or
   [void](Commit "ChartBridge $vNext5 again" { Set-CbVersion $vNext5 })
   $r = Run-SelfCopy
   Assert ((Get-AddOnsPrint) -eq $before -and $script:FakeGateReads -eq 0) "the same version: $($r.outcome)"
+  $script:FakeGateDoc = $null
+}
+Test 'the rollback hold (review 2 item 4): a hold recorded but not readable as a version holds every version, newer ones too; the status says so; only -InstallChartBridge ends it' {
+  # the rule alone
+  Assert ((Get-SelfCopyHeld @{} $vNext6) -eq '') 'no hold: copies'
+  Assert ((Get-SelfCopyHeld @{ selfCopyHold = $vNext4 } $vNext6) -eq '') 'a newer version than the hold: copies'
+  Assert ((Get-SelfCopyHeld @{ selfCopyHold = $vNext5 } $vNext5) -match "went back from ChartBridge $(Rx $vNext5)") 'the version gone back from: held'
+  foreach ($bad in @('not-a-version', '', 'v1.2', $null, 7)) {
+    Assert ((Get-SelfCopyHeld @{ selfCopyHold = $bad } $vNext6) -match 'recorded but cannot be read') "a hold of '$bad' holds $vNext6"
+    Assert ((Get-SelfCopyHeld @{ selfCopyHold = $bad } '99.0.0') -match 'recorded but cannot be read') "a hold of '$bad' holds any version"
+  }
+  $h = @{}; Join-SelfCopyHold $h $vNext5; Assert ($h['selfCopyHold'] -eq $vNext5) 'the first rollback sets the hold'
+  Join-SelfCopyHold $h $vNext4; Assert ($h['selfCopyHold'] -eq $vNext5) 'an older one keeps the higher hold'
+  Join-SelfCopyHold $h $vNext6; Assert ($h['selfCopyHold'] -eq $vNext6) 'a newer one raises it'
+  $h = @{ selfCopyHold = 'garbled' }; Join-SelfCopyHold $h $vNext5; Assert ($h['selfCopyHold'] -eq 'garbled') 'a hold not read stays (it holds every version)'
+  $h = @{ selfCopyHold = $vNext5 }; Join-SelfCopyHold $h 'garbled'; Assert ($h['selfCopyHold'] -eq 'garbled') 'a version gone back from that is not read holds every version'
+  # the update run: main has a newer ChartBridge, the hold is not readable: it waits, held, and AddOns is unchanged
+  [void](Commit "ChartBridge $vNext6" { Set-CbVersion $vNext6 })
+  $script:FakeGateDoc = New-Gate $null
+  $s = Read-State; $s['chartBridge']['selfCopyHold'] = 'not-a-version'; Save-State $s
+  $before = Get-AddOnsPrint
+  [void](Run-SelfCopy)
+  Assert ((Get-AddOnsPrint) -eq $before -and $script:FakeGateReads -eq 0) "$vNext6 is not copied, and the gate is not asked"
+  Assert-Waited 'held' 'a rollback-chartbridge hold is recorded but cannot be read' $vNext6 'an unreadable hold'
+  [void](Get-Said); [void](Invoke-Status)
+  Assert ((Get-Said) -match "held: a rollback-chartbridge hold is recorded but cannot be read \('not-a-version'\)") 'status says it is held'
+  $script:Yes = $true
+  try { Assert-Code (Invoke-InstallChartBridge) 0 'Anthony''s own install' } finally { $script:Yes = $false }
+  $s = Read-State
+  Assert (-not $s['chartBridge'].Contains('selfCopyHold') -and -not $s['chartBridge'].Contains('selfCopy') -and (Get-AddOnVersion) -eq $vNext6) 'the hold ends with his install'
+  $script:FakeDiag = $vNext6
+  [void](Run-SelfCopy)
   $script:FakeGateDoc = $null
 }
 Test 'Test-EditorTitles: the NinjaScript Editor by its window title (any case, with a file name); the Output window is not it; no titled window is not known' {

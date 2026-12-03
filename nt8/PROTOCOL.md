@@ -1138,13 +1138,18 @@ NinjaTrader's and rebuilt from trades; null when not compared); and `accounts`: 
 `positionEvents` (events seen). Account names are in this local page; never copy them into reports.
 `copyGate` (0.6.27, plan step 5: what the PC updater, `nt8/update-pc.ps1`, asks before it copies a new ChartBridge into
 AddOns by itself; counts only, never a name; read only): `listed` (the accounts NinjaTrader lists, Backtest and Playback
-never counted), `notKnown` (listed accounts not Connected now, plus accounts seen Connected this run that NinjaTrader no
-longer lists: their positions and orders cannot be seen), `positions` (Connected accounts with a position in any
+never counted), `notKnown` (listed accounts not Connected now, plus every account ChartBridge knows that NinjaTrader
+does not list now: seen Connected this run, in `accounts.txt` unless archived, seen Connected by `accounts-detail.txt`
+unless archived, a seat in `groups.txt` (a member, its own rules or a personal line), the personal pick; plus one for each
+of those files that exists and could not be read: their positions and orders cannot be seen, as when a connection never
+came up this run), `positions` (Connected accounts with a position in any
 contract, long, short or a quantity), `working` (Connected accounts with an order that may still fill: any state that is
 not done), `botArmed` (the personal bot in any mode but shadow), `agentsArmed` (agents in any mode but shadow, or about to
-get a saved Auto back). A failure reads `{"error": "..."}`. The updater copies only with `listed` 1 or more, every count
-0 and `botArmed` false (and no NinjaScript Editor window open, which it reads itself); anything missing or not read
-makes it wait.
+get a saved Auto back), `editor` (`"open"`, `"closed"` or `"unknown"`: a NinjaScript Editor window of this NinjaTrader,
+read from inside it, its own window list on its UI thread, by the window's type or title; `"unknown"` when the list cannot
+be read). A failure reads `{"error": "..."}`. The updater copies only with `listed` 1 or more, every count 0, `botArmed`
+false and `editor` exactly `"closed"` (and no window of NinjaTrader titled NinjaScript Editor, which it reads itself from
+outside as a second check); anything missing or not read makes it wait.
 `sides` (0.3.4, see Trade side): one entry per instrument with `live` (null before its first quote or trade:
 `trades`, `aggressor`, `bidAsk`, `tickRule`, `none` counts since the start, `liveTieChanged` (trades the other tie rule,
 a quote at the trade's own time counts, would call differently), `quoteAfterTrade` (trades whose latest-arrived

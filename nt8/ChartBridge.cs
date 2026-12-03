@@ -6713,15 +6713,19 @@ namespace NinjaTrader.NinjaScript.AddOns
         // ---------------------------------------------------------- 0.6.27: /diag "copyGate"
         // Plan step 5 (Anthony 2026-11-29: "Usually chartbridge downloads itself and I just f5"): the PC updater (nt8/update-pc.ps1)
         // copies a new ChartBridge into AddOns by itself only when every account is flat with no working order and no bot is
-        // armed (and the NinjaScript Editor is closed, which it reads itself). This says what ChartBridge sees, counts only, never
-        // a name; the updater decides, and anything it cannot read makes it wait.
+        // armed and the NinjaScript Editor is closed. This says what ChartBridge sees, counts only, never a name; the updater
+        // decides, and anything it cannot read makes it wait.
         //   listed: the accounts NinjaTrader lists now (Backtest and Playback never count).
-        //   notKnown: listed accounts not Connected now, and accounts seen Connected this run that NinjaTrader no longer lists:
+        //   notKnown (review 2 item 1): listed accounts not Connected now, and every account ChartBridge knows of that NinjaTrader
+        //     does not list now (seen Connected this run, accounts.txt but archived, accounts-detail.txt, a group seat, the personal
+        //     pick: ChartBridgeAccounts.KnownNotListed), plus one for each of those files that exists and could not be read:
         //     their positions and orders cannot be seen.
         //   positions: Connected accounts with a position in any contract (long, short or a quantity).
         //   working: Connected accounts with an order that may still fill (any state that is not done).
         //   botArmed: the personal bot in any mode but shadow. agentsArmed: agents in any mode but shadow, or about to get a
         //     saved Auto back.
+        //   editor (review 2 item 3): "open", "closed" or "unknown": a NinjaScript Editor window of this NinjaTrader, read from
+        //     inside it (EditorState). The updater copies only on "closed", and reads the windows' titles from outside as well.
         // Read only: it places, changes and cancels nothing. A failure is said as {"error":...} (the updater then waits).
         internal static string CopyGateJson()
         {
@@ -6742,14 +6746,105 @@ namespace NinjaTrader.NinjaScript.AddOns
                     if (held) positions++;
                     if (open) working++;
                 }
-                notKnown += ChartBridgeAccounts.SeenNotListed(names);
+                notKnown += ChartBridgeAccounts.KnownNotListed(names);
                 bool bot = ChartBridgeBot.ArmedForCopy();
                 int agents = ChartBridgeAgents.ArmedCount();
                 return "{\"listed\":" + listed.ToString(CultureInfo.InvariantCulture) + ",\"notKnown\":" + notKnown.ToString(CultureInfo.InvariantCulture) +
                        ",\"positions\":" + positions.ToString(CultureInfo.InvariantCulture) + ",\"working\":" + working.ToString(CultureInfo.InvariantCulture) +
-                       ",\"botArmed\":" + (bot ? "true" : "false") + ",\"agentsArmed\":" + agents.ToString(CultureInfo.InvariantCulture) + "}";
+                       ",\"botArmed\":" + (bot ? "true" : "false") + ",\"agentsArmed\":" + agents.ToString(CultureInfo.InvariantCulture) +
+                       ",\"editor\":" + CbJson.Str(EditorState()) + "}";
             }
             catch (Exception ex) { return "{\"error\":" + CbJson.Str(ex.Message) + "}"; }
+        }
+
+        // 0.6.27 (review 2 item 3): is a NinjaScript Editor window of this NinjaTrader open? An open editor compiles as soon as a file
+        // in AddOns changes, so the PC updater never copies while one is. Read from inside NinjaTrader: its own window list (WPF's
+        // Application.Windows, and NinjaTrader's Globals.AllWindows when it has one), on its UI thread, waiting at most EditorWaitMs.
+        // A window is the editor by its type (a NinjaScript class whose name says Editor) or by its title (NinjaScript Editor; a
+        // title is read only for a window of that UI thread, the type of every window). "open", "closed", or "unknown" when the list
+        // cannot be read (no WPF application, the UI thread busy, an error, a window not read, or no window at all): the updater
+        // waits on anything but "closed", and reads every window's title from outside as its second check. Read only: nothing is
+        // opened, closed or sent to a window. Reached by reflection, so this file needs no WPF reference (the Mono harness has
+        // none and reads "unknown").
+        public static int EditorWaitMs = 1000;
+        internal static Func<List<string[]>> EditorWindowsHook;   // the harness: each window as {type full name, title or null}; null: not readable
+        internal static string EditorState()
+        {
+            List<string[]> ws;
+            try { Func<List<string[]>> h = EditorWindowsHook; ws = h != null ? h() : OwnWindows(); }
+            catch (Exception) { return "unknown"; }
+            return EditorOf(ws);
+        }
+
+        internal static string EditorOf(List<string[]> ws)
+        {
+            if (ws == null || ws.Count == 0) return "unknown";   // NinjaTrader always has its Control Center: none read is not readable
+            bool unread = false;
+            foreach (string[] w in ws)
+            {
+                if (w == null || w.Length < 2 || string.IsNullOrEmpty(w[0])) { unread = true; continue; }
+                if (IsEditorWindow(w[0], w[1])) return "open";
+            }
+            return unread ? "unknown" : "closed";
+        }
+
+        internal static bool IsEditorWindow(string type, string title)
+        {
+            if (title != null && title.IndexOf("NinjaScript Editor", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            if (type == null) return false;
+            string shortName = type.Substring(type.LastIndexOf('.') + 1);
+            return type.IndexOf("NinjaScriptEditor", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   (type.IndexOf("NinjaScript", StringComparison.OrdinalIgnoreCase) >= 0 && shortName.IndexOf("Editor", StringComparison.OrdinalIgnoreCase) >= 0);
+        }
+
+        // This NinjaTrader's windows, read on its UI thread; null when they cannot be read.
+        private static List<string[]> OwnWindows()
+        {
+            Type appType = AppDomain.CurrentDomain.GetAssemblies().Select(x => { try { return x.GetType("System.Windows.Application", false); } catch (Exception) { return null; } }).FirstOrDefault(t => t != null);
+            if (appType == null) return null;
+            object app = appType.GetProperty("Current", BindingFlags.Public | BindingFlags.Static).GetValue(null, null);
+            if (app == null) return null;
+            object disp = appType.GetProperty("Dispatcher", BindingFlags.Public | BindingFlags.Instance).GetValue(app, null);
+            if (disp == null) return null;
+            List<string[]> got = null;
+            if ((bool)disp.GetType().GetMethod("CheckAccess", Type.EmptyTypes).Invoke(disp, null)) return ReadWindows(app);
+            ManualResetEvent done = new ManualResetEvent(false);   // not disposed: a late read still sets it
+            Action read = delegate { try { got = ReadWindows(app); } catch (Exception) { got = null; } finally { done.Set(); } };
+            MethodInfo begin = disp.GetType().GetMethod("BeginInvoke", new[] { typeof(Delegate), typeof(object[]) });
+            if (begin == null) return null;
+            begin.Invoke(disp, new object[] { read, new object[0] });
+            if (!done.WaitOne(EditorWaitMs)) return null;   // the UI thread busy: not read now (the updater waits and asks again)
+            return got;
+        }
+
+        // On the UI thread: each window's type and, for a window of this thread, its title. Never throws (null: not read).
+        private static List<string[]> ReadWindows(object app)
+        {
+            try
+            {
+                List<object> wins = new List<object>();
+                foreach (object w in (System.Collections.IEnumerable)app.GetType().GetProperty("Windows").GetValue(app, null)) if (w != null && !wins.Contains(w)) wins.Add(w);
+                object all = null;
+                PropertyInfo ap = typeof(NinjaTrader.Core.Globals).GetProperty("AllWindows", BindingFlags.Public | BindingFlags.Static);
+                FieldInfo af = ap == null ? typeof(NinjaTrader.Core.Globals).GetField("AllWindows", BindingFlags.Public | BindingFlags.Static) : null;
+                if (ap != null) all = ap.GetValue(null, null); else if (af != null) all = af.GetValue(null);
+                if (all is System.Collections.IEnumerable) foreach (object w in new List<object>(((System.Collections.IEnumerable)all).Cast<object>())) if (w != null && !wins.Contains(w)) wins.Add(w);
+                List<string[]> ws = new List<string[]>();
+                foreach (object w in wins)
+                {
+                    string title = null;
+                    try
+                    {
+                        MethodInfo mine = w.GetType().GetMethod("CheckAccess", Type.EmptyTypes);
+                        PropertyInfo tp = w.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance).FirstOrDefault(x => x.Name == "Title" && x.PropertyType == typeof(string) && x.GetIndexParameters().Length == 0);
+                        if (mine != null && tp != null && (bool)mine.Invoke(w, null)) title = tp.GetValue(w, null) as string;
+                    }
+                    catch (Exception) { title = null; }   // its type still says whether it is the editor; the updater reads every title too
+                    ws.Add(new[] { w.GetType().FullName, title });
+                }
+                return ws;
+            }
+            catch (Exception) { return null; }
         }
 
         // ---------------------------------------------------------- 0.4.0: /diag "health"
