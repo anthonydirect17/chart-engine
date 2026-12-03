@@ -2011,7 +2011,9 @@ function Install-AddOnFiles($Stage, $State, [string]$Source = '', [string]$Who =
     try { $now = Get-AddOnHashes $all } catch { }
     $mixed = @()
     foreach ($n in $all) { if ($null -eq $now -or [string]$now[$n] -ne [string]$before[$n]) { $mixed += $n } }
-    return @{ ok = $false; backup = $backup; error = $err; mixed = $mixed; before = $before; after = $after; notBack = $notBack; files = $all; who = $Who }
+    # waited: $null here (not a wait: a failure). Read by Invoke-SelfCopy on every failed copy; under Set-StrictMode a key that is not
+    # there at all cannot be read (pwsh: "The property 'waited' cannot be found"), so it is always present (CI of #127)
+    return @{ ok = $false; waited = $null; backup = $backup; error = $err; mixed = $mixed; before = $before; after = $after; notBack = $notBack; files = $all; who = $Who }
   }
 }
 

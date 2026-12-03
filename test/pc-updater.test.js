@@ -135,6 +135,8 @@ test('ChartBridge copies itself (plan step 5): only through the copy gate, asked
   const ask = cp.indexOf('$g = & $Recheck'), tmp = cp.indexOf("(Get-FileSha256 $tmpFile) -ne $after[$n]) { throw"), rec = cp.indexOf("$State['chartBridge']['copying'] = "), mv = cp.indexOf('Move-FileAtomic (Join-Path $script:P.AddOns "$n.upd-tmp")');
   assert.ok(tmp > 0 && ask > tmp && rec > ask && mv > rec, 'checked files, the second ask, the record, the replaces: ' + [tmp, ask, rec, mv].join(','));
   assert.match(cp, /if \(\$waited -and \$replaced\.Count -eq 0\) \{[\s\S]*?return @\{ ok = \$false; waited = \$waited/, 'a wait replaces nothing');
+  // every result of a failed copy carries waited (Invoke-SelfCopy reads it; strict mode refuses a key that is not there): CI of #127
+  for (const m of cp.matchAll(/return @\{ ok = \$false;[^\n]*/g)) assert.match(m[0], /\bwaited = /, 'a failed copy says waited: ' + m[0]);
   // the gate: read only; every field read or could not tell; the editor read from outside NinjaTrader
   const gate = body('function Get-CopyGate', 'function Get-GateLine');
   assert.ok(!/Write-|Save-State|Set-Content|Out-File|Copy-Item|Move-|Remove-|Install-|\$script:\w+ =/.test(gate), 'Get-CopyGate only reads');
