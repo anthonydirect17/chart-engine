@@ -103,7 +103,7 @@
      drawings go to> }. A chart's first read of a market (every chart at the upgrade, and a new chart) takes each layer as
      The Desk shows it, so nothing seen before 1.66.0 goes away; a layer that turns up after that starts off on every chart
      but the one it was drawn on. A drawing's own on and off ("hidden") stays The Desk's, on every chart. */
-  const MAX_VIEW_LAYERS = 60;
+  const MAX_VIEW_LAYERS = 1000;   // 1.66.1: any number of sets (The Desk keeps at most 500 drawings a market, so far fewer can exist)
   const VIEW_MARKETS = ['NQ', 'ES'];
   const layerName = v => {
     if (typeof v !== 'string') return '';
@@ -506,6 +506,99 @@
     };
   }
 
-  return { MARKETS, DEFAULT_LAYER, STYLE, POLL_MS, marketOf, toEngine, toDesk, shownOf, diff, cleanView, deskLayers, adopt, paneLayers,
-    createHub, pageHub, createStore, mountPanel };
+  /* ---------------- 1.66.1 (Anthony 2026-12-03: "each drawing on a chart lives on its own chart. If I make a drawing to a chart
+     and want to add it to a layer group, we have a simple and easy way to do that, not a million menu's or options. Then we
+     have the option to turn that layer on whatever chart we want"): the two everyday actions without My levels.
+     mountChip: a selected drawing gets one small chip beside it naming its set; a click lists the sets, "This chart only"
+     and a "New set" box; a pick moves the drawing at once.
+     mountSets: one checklist of every set for THIS chart, ticked where it is on. */
+  function popClose(doc, box, close, opener) {
+    doc.addEventListener('keydown', e => { if (e.key === 'Escape' && !box.hidden) { e.stopPropagation(); close(); } }, true);
+    doc.addEventListener('pointerdown', e => { if (!box.hidden && !box.contains(e.target) && !(opener && opener.contains(e.target))) close(); }, true);
+  }
+  /** The sets of the market, named ones only, in The Desk's order. */
+  const namedSets = st => [...new Set(st.layers().map(l => l.name).concat(st.list().map(e => e.layer || DEFAULT_LAYER)))].filter(n => n !== DEFAULT_LAYER);
+
+  /** env: { doc, host (the chart's element), canvas, chart, store, tf() (this chart's timeframe) } */
+  function mountChip(env) {
+    const doc = env.doc, chart = env.chart, st = env.store;
+    const chip = el(doc, 'button', { type: 'button', class: 'dw-chip', hidden: true, title: 'This drawing\'s set: click to move it' });
+    const list = el(doc, 'div', { class: 'dw-chip-list', role: 'menu', 'aria-label': 'Move the drawing to', hidden: true });
+    env.host.append(chip, list);
+    let id = null, at = null;
+    const where = e => { const h = env.host.getBoundingClientRect(); return { x: e.clientX - h.left, y: e.clientY - h.top }; };
+    const note = e => { if (e.target === env.canvas && e.button === 0) at = where(e); };
+    env.canvas.addEventListener('pointerdown', note, true);
+    env.canvas.addEventListener('pointerup', note, true);
+    const closeList = () => { list.hidden = true; list.replaceChildren(); };
+    function place() {
+      const d = id && chart.selectedDrawing ? chart.selectedDrawing() : null;
+      if (!d || !at) { chip.hidden = true; closeList(); return; }
+      chip.textContent = layerWords(d.layer);
+      chip.style.left = Math.round(at.x + 14) + 'px';
+      chip.style.top = Math.max(4, Math.round(at.y - 30)) + 'px';
+      chip.hidden = false;
+    }
+    function move(layer) {
+      const d = chart.selectedDrawing && chart.selectedDrawing();
+      closeList();
+      if (!d) return;
+      /* "This chart only" from the chip means THIS chart: the drawing takes this chart's timeframe */
+      chart.updateDrawing(d.id, layer === DEFAULT_LAYER ? { layer, tf: env.tf() } : { layer });
+      place();
+    }
+    function openList() {
+      const d = chart.selectedDrawing && chart.selectedDrawing();
+      if (!d) return;
+      const cur = d.layer || DEFAULT_LAYER;
+      const pick = (name, words) => el(doc, 'button', { type: 'button', role: 'menuitemradio', class: 'dw-chip-opt', 'aria-checked': String(name === cur), onclick: () => move(name) }, words);
+      const box = el(doc, 'input', { type: 'text', maxlength: '24', placeholder: 'New set: type a name, Enter', 'aria-label': 'New set' });
+      box.addEventListener('keydown', e => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        const n = layerOfWords(box.value);
+        if (layerName(box.value)) move(n);
+      });
+      list.replaceChildren(pick(DEFAULT_LAYER, PLAIN_WORDS), ...namedSets(st).map(n => pick(n, n)), box);
+      list.style.left = chip.style.left;
+      list.style.top = (parseInt(chip.style.top, 10) + 26) + 'px';
+      list.hidden = false;
+      box.focus();
+    }
+    chip.addEventListener('click', () => { if (list.hidden) openList(); else closeList(); });
+    popClose(doc, list, closeList, chip);
+    const offs = [chart.on('drawingSelect', x => { id = x; place(); }), chart.on('drawings', () => { if (id) place(); })];
+    env.canvas.addEventListener('wheel', () => { chip.hidden = true; closeList(); }, { passive: true });
+    return {
+      isOpen: () => !list.hidden, shown: () => !chip.hidden, text: () => chip.textContent,
+      destroy() { for (const off of offs) off(); env.canvas.removeEventListener('pointerdown', note, true); env.canvas.removeEventListener('pointerup', note, true); chip.remove(); list.remove(); },
+    };
+  }
+
+  /** env: { doc, host, store }: open() shows the checklist of every set for THIS chart. */
+  function mountSets(env) {
+    const doc = env.doc, st = env.store;
+    const box = el(doc, 'div', { class: 'dw-sets', role: 'dialog', 'aria-label': 'Sets on this chart', hidden: true });
+    env.host.append(box);
+    const close = () => { box.hidden = true; };
+    function draw() {
+      const on = new Map(st.layers().map(l => [l.name, l.shown !== false]));
+      const row = (name, words) => {
+        const c = el(doc, 'input', { type: 'checkbox', checked: on.has(name) ? on.get(name) : name === DEFAULT_LAYER, 'aria-label': words + ' on this chart' });
+        c.addEventListener('change', () => { st.setLayer(name, c.checked); });
+        return el(doc, 'label', { class: 'dw-sets-row' }, c, ' ', words);
+      };
+      const named = namedSets(st);
+      box.replaceChildren(el(doc, 'div', { class: 'dw-sets-head' }, el(doc, 'b', null, 'Sets on this chart'),
+        el(doc, 'button', { type: 'button', class: 'btn', onclick: close }, 'Close')),
+      row(DEFAULT_LAYER, PLAIN_WORDS), ...named.map(n => row(n, n)),
+      ...(named.length ? [] : [el(doc, 'p', { class: 'dw-fine' }, 'No set yet: select a drawing and click its chip to put it in one.')]));
+    }
+    popClose(doc, box, close);
+    return { open() { draw(); box.hidden = false; }, close, isOpen: () => !box.hidden, refresh() { if (!box.hidden) draw(); }, destroy() { box.remove(); } };
+  }
+
+
+  return { MARKETS, DEFAULT_LAYER, STYLE, POLL_MS, MAX_VIEW_LAYERS, marketOf, toEngine, toDesk, shownOf, diff, cleanView, deskLayers, adopt, paneLayers,
+    createHub, pageHub, createStore, mountPanel, mountChip, mountSets };
 });

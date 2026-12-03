@@ -297,10 +297,10 @@ test('1.66.0: a chart panel keeps its own drawing layers in the layout (cleaned)
   assert.ok(!('drawLayers' in l.panels[1]), 'a bad one is dropped');
   assert.ok(!('drawLayers' in l.panels[2]), 'absent: the chart takes The Desk\'s layers at its first read');
   const html = fs.readFileSync(path.join(__dirname, '..', 'live/index.html'), 'utf8');
-  assert.match(html, /<div class="ws-pop ws-menu" id="wsMore"[^>]*>\n  <button type="button" role="menuitem" data-do="reset">Reset view<\/button>\n[^\n]*\n  <button type="button" role="menuitem" data-do="levels"[^>]*hidden>My levels<\/button>/);
+  assert.match(html, /<div class="ws-pop ws-menu" id="wsMore"[^>]*>\n  <button type="button" role="menuitem" data-do="reset">Reset view<\/button>\n(?:[^\n]*\n)*?  <button type="button" role="menuitem" data-do="sets"[^>]*hidden>Sets<\/button>\n  <button type="button" role="menuitem" data-do="levels"[^>]*hidden>My levels<\/button>/);
   const js = fs.readFileSync(path.join(__dirname, '..', 'live/workspace.js'), 'utf8');
   assert.match(js, /else if \(b\.dataset\.do === 'levels' && v\.pane\.openLevels\) v\.pane\.openLevels\(\);/);
   assert.match(js, /drawLayers: p\.drawLayers, onDrawLayers: dl => \{ if \(dl\) p\.drawLayers = dl; else delete p\.drawLayers; save\(\); \}/);
-  assert.deepStrictEqual(html.match(/data-ring="[a-z]+"/g), ['data-ring="trend"', 'data-ring="hline"', 'data-ring="clear"', 'data-ring="zone"', 'data-ring="levels"'], 'the ring keeps its four tools; My levels in its middle');
-  assert.match(js, /if \(what === 'levels'\) \{ if \(r\.v\.pane\.openLevels\) r\.v\.pane\.openLevels\(\); return; \}/);
+  assert.deepStrictEqual(html.match(/data-ring="[a-z]+"/g), ['data-ring="trend"', 'data-ring="hline"', 'data-ring="clear"', 'data-ring="zone"', 'data-ring="sets"'], 'the ring keeps its four tools; 1.66.1: Sets in its middle');
+  assert.match(js, /if \(what === 'sets'\) \{ if \(r\.v\.pane\.openSets\) r\.v\.pane\.openSets\(\); return; \}/);
 });

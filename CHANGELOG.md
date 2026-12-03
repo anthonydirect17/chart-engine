@@ -63,6 +63,31 @@
   `test/pc-updater.test.js`: the allowed git subcommands, the box job's name, useHttpPath read before the one ask, the
   token only after a 404 or 401 and then through the Actions API, one place that asks for it and one that sends it.
 
+## chart 1.66.1 (2026-12-03): a set chip on a selected drawing, and one Sets checklist a chart (page only, no F5)
+
+In plain words (Anthony 2026-12-03: "lets keep it simple - default chart drawings stay as is. each drawing on a chart lives on
+its own chart. If I make a drawing to a chart and want to add it to a layer group, we have a simple and easy way to do that,
+not a million menu's or options. Then we have the option to turn that layer on whatever chart we want, we can make as many
+layers as we want / need"): the rule is 1.66.0's; the two everyday actions no longer need My levels.
+
+- **The set chip** (`live/drawings.js` `mountChip`): select a drawing on the chart (the same click as before) and one small
+  chip appears beside it, naming its set: "This chart only" or the set's name. Click it: a short list of "This chart only",
+  every set of the market, and one "New set" box (type a name, Enter). A pick moves the drawing there at once (sent to The
+  Desk) and shows it on this chart; other charts show it once that set is on there. "This chart only" from the chip ties the
+  drawing to THIS chart's timeframe. Escape or a click away closes the list. Nothing else is in it.
+- **Sets** (`mountSets`): one checklist of every set for THIS chart, ticked where it is on; a tick switches it on that chart
+  only, as 1.66.0's layer switches. In each workspace pane's "..." menu, and in the middle of the drawing ring (where My
+  levels was; My levels stays in the "..." menu and the Indicators menu for the full list, styles and retiring). The ring's
+  Clear note now points to Sets.
+- **Any number of sets:** a chart's view keeps up to 1000 (was 60), above anything The Desk can hold: The Desk keeps at most
+  500 drawings a market that are not retired, and a set name is plain text of 1 to 24 characters.
+- Smoke data with realistic labels ("HTF pivot zone", "4h supply", "my entry line").
+- `live/COMPAT.json` `minChartBridge` stays 0.6.2. ChartBridge unchanged.
+- Tests: `test/drawings.test.js` (the chip: shown on a selection, its list, a new set, a set, back to This chart only, Escape
+  and a click away; the Sets checklist: every set ticked where on, a tick on this chart only, nothing sent; any number of
+  sets), `test/workspace.test.js` (Sets in the menu and the ring), `test/lifecycle.test.js` and `test/agent.test.js` (the
+  version); `npm run smoke:drawings` (screenshots `drawings-chip.png`, `drawings-chip-list.png`, `drawings-sets.png`).
+
 ## chart 1.66.0 (2026-12-03): drawings per chart: a move follows on every chart, each chart its own layers, My levels in reach (page only, no F5)
 
 In plain words (Anthony 2026-12-03, a screenshot of his MNQ 1 min, NQ 1 hour and NQ 5 min panes: "hovering a fill shows

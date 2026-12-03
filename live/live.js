@@ -1342,7 +1342,7 @@ function mount(container, options) {
   /* 1.62.0, drawings across charts (live/drawings.js): The Desk keeps them, one set a market (NQ and MNQ one), so every
      chart, pane and PC of the market shows the same; this browser's copy stays as the fallback and the first upload */
   const DWC = typeof window !== 'undefined' && window.DeskDrawings ? window.DeskDrawings : null;
-  let dwPanel = null;
+  let dwPanel = null, dwChip = null, dwSets = null;   // 1.66.1: the set chip and the Sets checklist
   /* 1.66.0, layers per chart (Anthony 2026-12-03): this chart's own on and off for each layer, and the layer its new drawings
      go to, kept by a host with its layout (opt.drawLayers, opt.onDrawLayers: the workspace's panel) or else in this page's
      storage; every chart of the page shares one copy of the market's drawings (DeskDrawings.pageHub), so a move on one
@@ -1355,7 +1355,7 @@ function mount(container, options) {
     tf: () => drawTf(),                                   // 1.66.0: a plain drawing shows on its own timeframe only
     view: onDrawLayers ? opt.drawLayers : store.get(drawViewKey, null),
     onView: v => { if (onDrawLayers) { try { onDrawLayers(v); } catch (e) { setTimeout(() => { throw e; }); } } else store.set(drawViewKey, v); },
-    onShown: list => { chart.setDrawings(list, { keep: true }); store.set(drawingsKey(D.root), list); if (dwPanel) dwPanel.refresh(); },
+    onShown: list => { chart.setDrawings(list, { keep: true }); store.set(drawingsKey(D.root), list); if (dwPanel) dwPanel.refresh(); if (dwSets) dwSets.refresh(); },
     onState: w => { if (w) setStatus(w, 'warn'); else if (/^Drawings: /.test($('statusMsg').textContent)) setStatus('', ''); },
   }) : null;
   /* 1.66.0: a chart's new drawings go to its own choice, else "This chart only" (the default layer: plain, this timeframe);
@@ -4050,6 +4050,12 @@ function mount(container, options) {
     if (opt.levels !== false) {
       $('indLevels').hidden = false;
       $('indLevels').addEventListener('click', () => { if (openMenu) openMenu(false); dwPanel.open(); });
+      /* 1.66.1: a selected drawing's set chip, and the Sets checklist for this chart (the two everyday actions) */
+      if (DWC.mountChip) {
+        dwChip = DWC.mountChip({ doc: document, host: rootEl, canvas: $('chart').querySelector('canvas'), chart, store: DW, tf: drawTf });
+        dwSets = DWC.mountSets({ doc: document, host: rootEl, store: DW });
+        cleanups.push(() => { dwChip.destroy(); dwSets.destroy(); });
+      }
     }
     cleanups.push(DW.poll());
     if (FT) {                                            // 1.63.0: the fills' tags, read again every minute
@@ -4198,7 +4204,8 @@ function mount(container, options) {
   colorsLive = true;
   /* 1.66.0: My levels from a host's own menu (the workspace's pane "..." menu): this chart's panel, its layer switches */
   const openLevels = () => { if (dwPanel && opt.levels !== false) { dwPanel.open(); return true; } return false; };
-  return { destroy, chart, element: rootEl, paneId: PANE, clearDrawings, openLevels, levelsOffered: () => !!dwPanel && opt.levels !== false,
+  const openSets = () => { if (dwSets) { dwSets.open(); return true; } return false; };   // 1.66.1
+  return { destroy, chart, element: rootEl, paneId: PANE, clearDrawings, openLevels, openSets, setsOffered: () => !!dwSets, levelsOffered: () => !!dwPanel && opt.levels !== false,
     drawLayers: () => (DW ? DW.view() : null), setIndicatorOption, indicatorOptions: id => Object.assign({}, Object.prototype.hasOwnProperty.call(S.options, id) ? S.options[id] : {}),
     setView, view: () => ({ root: S.root, tf: S.tf, range: ranges[S.root] }), refreshSettings, refreshColors, setTrade,
     indicators: $('indWrap'), chips: $('indChips'), colors: themePanel.element,

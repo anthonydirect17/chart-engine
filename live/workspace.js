@@ -3191,6 +3191,7 @@ function openMore(v, anchor) {
     // 1.16.0: the bot's trades, faint, on this chart (live/bot.js); only while ChartBridge's bot switch is on
     const lv = $('wsMore').querySelector('[data-do="levels"]');   // 1.66.0: this chart's My levels (The Desk's drawings)
     lv.hidden = !(v.pane && v.pane.levelsOffered && v.pane.levelsOffered());
+    $('wsMore').querySelector('[data-do="sets"]').hidden = !(v.pane && v.pane.setsOffered && v.pane.setsOffered());   // 1.66.1
     const g = $('wsMore').querySelector('[data-do="ghost"]');
     g.hidden = !(botDesk && botDesk.ghostOffered());
     if (!g.hidden) g.textContent = 'Bot trades (faint): ' + (botDesk.ghostOn(v.panel.id) ? 'on' : 'off');
@@ -3202,6 +3203,7 @@ $('wsMore').addEventListener('click', e => {
   if (!b || !v || !v.pane) return;
   if (b.dataset.do === 'reset') v.pane.chart.reset();
   else if (b.dataset.do === 'levels' && v.pane.openLevels) v.pane.openLevels();
+  else if (b.dataset.do === 'sets' && v.pane.openSets) v.pane.openSets();   // 1.66.1
   else if (b.dataset.do === 'ghost' && botDesk) botDesk.setGhost(v.panel.id, !botDesk.ghostOn(v.panel.id));
   closePops();
 });
@@ -3232,7 +3234,7 @@ function openRing(v, x, y) {
   el.style.left = (cx - RING_HALF) + 'px'; el.style.top = (cy - RING_HALF) + 'px';
   const t = v.pane.chart.getTool();
   for (const b of el.querySelectorAll('[data-ring]')) b.setAttribute('aria-pressed', String(t === b.dataset.ring));
-  el.querySelector('[data-ring="levels"]').hidden = !(v.pane.levelsOffered && v.pane.levelsOffered());   // 1.66.0
+  el.querySelector('[data-ring="sets"]').hidden = !(v.pane.setsOffered && v.pane.setsOffered());   // 1.66.1: Sets in the middle
   el.hidden = false;
   ring = { v };
 }
@@ -3246,11 +3248,11 @@ $('wsRing').addEventListener('click', e => {
   if (!b || !r || !views.has(r.v.panel.id)) { closeRing(); return; }
   const c = r.v.pane.chart, what = b.dataset.ring, name = r.v.panel.root + ' ' + W.tfLabel(r.v.panel.tf, r.v.panel.range);
   closeRing();
-  if (what === 'levels') { if (r.v.pane.openLevels) r.v.pane.openLevels(); return; }   // 1.66.0: this chart's My levels
+  if (what === 'sets') { if (r.v.pane.openSets) r.v.pane.openSets(); return; }   // 1.66.1: this chart's Sets checklist
   if (what === 'clear') {                                // 1.62.0: with The Desk's drawings, every layer turned off
     /* 1.66.0: on THIS chart only (its own layers, saved with the layout); no drawing is deleted, no other chart changes */
     const how = r.v.pane.clearDrawings ? r.v.pane.clearDrawings() : (c.clearDrawings(), 'deleted');
-    note(how === 'layers' ? 'Every layer is off on ' + name + ' only; the drawings stay. My levels (the middle of the ring, or this chart\'s ... menu) turns them on again.'
+    note(how === 'layers' ? 'Every set is off on ' + name + ' only; the drawings stay. Sets (the middle of the ring, or this chart\'s ... menu) turns them on again.'
       : 'Drawings cleared on ' + name + '.', false, 8000);
     return;
   }

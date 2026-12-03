@@ -545,3 +545,23 @@
 .ft-menu .ft-opt { display: block; width: 100%; text-align: left; border: 0; background: none; color: inherit; padding: 5px 8px;
   border-radius: 5px; cursor: pointer; font: inherit; }
 .ft-menu .ft-opt:hover, .ft-menu .ft-opt:focus-visible { background: var(--surface-3, #1a1a1e); color: var(--gold, #d4af5f); outline: none; }
+
+/* 1.66.1: a selected drawing's set chip and its short list; the Sets checklist (live/drawings.js mountChip, mountSets) */
+.dw-chip { position: absolute; z-index: 31; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 2px 8px; border: 1px solid var(--accent-border, #6b5a24); border-radius: 10px; background: var(--surface-2, #111114);
+  color: var(--accent-text, #e0c46a); font: 500 11px var(--font-mono, monospace); cursor: pointer; }
+.dw-chip:hover, .dw-chip:focus-visible { background: var(--accent-tint, #1c1809); outline: none; }
+.dw-chip-list, .dw-sets { position: absolute; z-index: 32; min-width: 190px; max-width: 260px; max-height: 60%; overflow: auto; padding: 6px;
+  border: 1px solid var(--line-strong, #2a2824); border-radius: 8px; background: var(--surface-2, #111114); color: var(--text, #ece9e2);
+  font-size: 12px; box-shadow: 0 10px 24px rgba(0, 0, 0, .5); }
+.dw-chip-list .dw-chip-opt { display: block; width: 100%; text-align: left; border: 0; background: none; color: inherit; padding: 5px 8px;
+  border-radius: 5px; cursor: pointer; font: inherit; }
+.dw-chip-list .dw-chip-opt:hover, .dw-chip-list .dw-chip-opt:focus-visible { background: var(--accent-tint, #1c1809); outline: none; }
+.dw-chip-list .dw-chip-opt[aria-checked="true"] { color: var(--accent-text, #e0c46a); }
+.dw-chip-list input, .dw-sets input[type=text] { width: 100%; box-sizing: border-box; margin-top: 4px; background: var(--surface-3, #18181c); color: inherit;
+  border: 1px solid var(--line-strong, #2a2824); border-radius: 4px; padding: 3px 6px; font: inherit; }
+.dw-sets { right: 84px; top: 6px; }
+.dw-sets .dw-sets-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.dw-sets .dw-sets-head .btn { margin-left: auto; }
+.dw-sets .dw-sets-row { display: flex; align-items: center; gap: 6px; padding: 3px 4px; }
+.dw-sets .dw-fine { color: var(--text-2, #a6a196); margin: 4px; }
