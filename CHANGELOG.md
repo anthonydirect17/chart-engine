@@ -63,7 +63,7 @@
   `test/pc-updater.test.js`: the allowed git subcommands, the box job's name, useHttpPath read before the one ask, the
   token only after a 404 or 401 and then through the Actions API, one place that asks for it and one that sends it.
 
-## ChartBridge 0.7.0 and chart 1.67.0 (2026-12-03): plan fields for the spec runner: a stop entry, managed exits, a time stop, the stop at a price, each fill by plan id
+## ChartBridge 0.7.0 and chart 1.67.0 (2026-12-03): plan fields for the spec runner: a stop entry, managed exits, a time stop, the stop at a price, the engine's trails and nearest level, each fill by plan id
 
 In plain words: Bot-Lab's spec runner trades only what ChartBridge can place exactly as the backtest does (Bot-Lab law 9.2,
 "What trades live"). Its round 2 found that most of the library's builds need four things the agent channel did not have:
@@ -119,8 +119,19 @@ stays 0.6.2).
   ChartBridge.cs, ChartBridgeAgents.cs, ChartBridgeStrategies.cs and ChartBridgeOrders.cs is the 0.6.28 file, and the order
   path differs from 0.6.28 in exactly four listed lines); `test/agent.test.js` (the Stop entry switch); the
   fake bridge (`test/fake-v3.mjs`) checks the new fields with ChartBridge's words (it does not run the managed legs).
-- **Not built here, and why**: a stop-limit with managed exits, a trail of any kind for an agent, and a split by share: the
-  spec runner has no build that needs them.
+- **The live pieces 4, the exact way** (Anthony 2026-12-03, "Exact, but keep 500 ms": "Same, but the Range 40 trail keeps
+  ChartBridge's 500 ms minimum between stop moves (a small live timing difference from the backtest, accepted)."): the Range
+  40 trail (`rangeTicks`, `rangeBehind`), the ATR trail (`atrBarMinutes`, `atrMult`) and the split's first target at the
+  nearest level (`firstLevels`, `firstMinR`, `firstCapR`), each run as Bot-Lab's engine runs it. ChartBridge builds the engine's
+  own Range 40 bars (drawn edges, phantom bars counted), the session's 1 and 5 minute bars with NinjaTrader's ATR(14) and the
+  session's own levels (VWAP, developing POC, overnight, initial balance) from the trades it sees, and refuses a plan by name
+  while it does not hold them (the minute bars and levels need the session's open seen and every trade since; `welcome`'s
+  `instruments` say `rangeBars` and `sessionBars`). A split's rest may trail with no target. The stop moves keep the Order
+  Strategies' rules, the 500 ms between moves included. Proved against made-up cases from Bot-Lab's model of this code
+  (`nt8/check/engine-cases.txt`, pinned by sha256; `AgentHarness.cs` `PiecesFour`: every bar, ATR, level and pick, and each
+  trail's stop moves through the order path), the model proved there against the engine trade for trade.
+- **Not built here, and why**: a stop-limit with managed exits, a trail for an agent other than the engine's three above, an ATR
+  trail on a split's runner, a Range trail of another size, and a split by share: the spec runner has no build that needs them.
 
 ## chart 1.66.1 (2026-12-03): a set chip on a selected drawing, and one Sets checklist a chart (page only, no F5)
 

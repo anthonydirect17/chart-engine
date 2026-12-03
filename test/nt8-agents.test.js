@@ -338,7 +338,7 @@ test('0.6.17 Kill all for the prop accounts: only agents whose every account is 
 });
 
 test('0.6.19 the day\'s profit stop: the plan\'s dayStopDollars, the smaller of it and the consistency mark off a funded account, the trader\'s own flatten, a stand-down until the roll', () => {
-  assert.match(acode, /"confidence", "seatsRev", "sizes", "dayStopDollars", "dayLossDollars", "firstTicks", "firstQty", "secondTicks", "secondQty", "beTicks", "timeStopSec", "stopPrice", "targetR", "firstR", "secondR", "beR" \} \},/, 'a plan may carry it; no other message does (0.6.22: dayLossDollars beside it; 0.7.0: the managed exits, the time stop and the stop at a price)');
+  assert.match(acode, /"confidence", "seatsRev", "sizes", "dayStopDollars", "dayLossDollars", "firstTicks", "firstQty", "secondTicks", "secondQty", "beTicks", "timeStopSec", "stopPrice", "targetR", "firstR", "secondR", "beR", "rangeTicks", "rangeBehind", "atrBarMinutes", "atrMult", "firstLevels", "firstMinR", "firstCapR" \} \},/, 'a plan may carry it; no other message does (0.6.22: dayLossDollars beside it; 0.7.0: the managed exits, the time stop, the stop at a price and the live pieces 4)');
   assert.strictEqual((acode.match(/"dayStopDollars"/g) || []).length, 2, 'the key is named twice: the plan\'s keys and where the plan is read');
   assert.match(acode, /if \(p\.BadDayStop \|\| \(p\.DayStopText != null && !\(p\.DayStop > 0 && p\.DayStop <= ChartBridgeAgents\.DayStopMax\)\)\)\s*return "dayStopDollars must be dollars above 0/, 'dollars above 0, bounded');
   const note = bodies(acode, 'NoteDayStop');
@@ -487,7 +487,7 @@ test('0.6.0 group trading: every single-account field is a seat\'s; the owner lo
 });
 
 test('0.6.0 group trading: the contract fields; the day file\'s #seat lines read before the comment skip (an older ChartBridge skips them)', () => {
-  assert.match(acode, /\{ "plan", new\[\] \{[^}]*"confidence", "seatsRev", "sizes", "dayStopDollars", "dayLossDollars", "firstTicks", "firstQty", "secondTicks", "secondQty", "beTicks", "timeStopSec", "stopPrice", "targetR", "firstR", "secondR", "beR" \} \}/);
+  assert.match(acode, /\{ "plan", new\[\] \{[^}]*"confidence", "seatsRev", "sizes", "dayStopDollars", "dayLossDollars", "firstTicks", "firstQty", "secondTicks", "secondQty", "beTicks", "timeStopSec", "stopPrice", "targetR", "firstR", "secondR", "beR", "rangeTicks", "rangeBehind", "atrBarMinutes", "atrMult", "firstLevels", "firstMinR", "firstCapR" \} \}/);
   assert.match(acode, /\{ "flatten", new\[\] \{ "type", "account" \} \}/);
   assert.match(acode, /\{ "agentAccount", new\[\] \{ "type", "cid", "agent", "account", "group", "keepMode", "league" \} \}/);
   assert.match(acode, /internal const string SeatPrefix = "#seat\\t";/);

@@ -220,11 +220,22 @@ namespace NinjaTrader.NinjaScript.AddOns
             // fill's distance to StopAt, at least one tick (StopLevel, TargetLevel, BeAfterOf).
             public double StopAt = double.NaN, BeR = double.NaN;
             public double[] TR;
-            public bool AgentOnly { get { return Counts != null || FirstBe || !double.IsNaN(StopAt); } }
+            // 0.7.0, the live pieces 4 (an agent's plan only; Anthony 2026-12-03, "I want these 4 build and added"), each the engine's
+            // own rule on the engine's own bars (EngBars): RangeTrail, the Range bar size of the Range trail (0: none) and RtBehind its
+            // ticks behind a bar; AtrTrail, the minutes of the ATR trail's bars (1 or 5; 0: none) and AtrMult; FirstMinR and FirstCapR
+            // (NaN: none) the first target at the nearest level, picked at the fill from FirstPrior (the prior day's levels) and the
+            // session's own (the overnight, the initial balance, the VWAP, the developing POC); RestBare: the rest of a split has no
+            // target (a trailed runner).
+            public int RangeTrail, RtBehind, AtrTrail;
+            public double AtrMult, FirstMinR = double.NaN, FirstCapR = double.NaN;
+            public double[] FirstPrior;
+            public bool RestBare;
+            public bool AgentOnly { get { return Counts != null || FirstBe || !double.IsNaN(StopAt) || RangeTrail > 0 || AtrTrail > 0 || !double.IsNaN(FirstMinR) || RestBare; } }
+            public int Buckets { get { return T.Length + (RestBare ? 1 : 0); } }
             public int MaxTarget { get { return T.Length == 0 ? 0 : T.Max(); } }
         }
 
-        private static readonly string[] StrategyKeys = { "name", "stop", "stopLimit", "t1", "t2", "t3", "t1Share", "t2Share", "t3Share", "beAfter", "bePlus", "trailAfter", "trailBy", "trailStep", "barTrail", "barTrailOffset", "barTrailType", "barTrailSize", "barTrailStart", "t1Qty", "t2Qty", "firstBe", "stopAt", "t1R", "t2R", "t3R", "beR" };   // 0.7.0: t1Qty, t2Qty, firstBe, stopAt and the R levels (an agent's plan only: PlaceOrderLocked refuses them from the page)
+        private static readonly string[] StrategyKeys = { "name", "stop", "stopLimit", "t1", "t2", "t3", "t1Share", "t2Share", "t3Share", "beAfter", "bePlus", "trailAfter", "trailBy", "trailStep", "barTrail", "barTrailOffset", "barTrailType", "barTrailSize", "barTrailStart", "t1Qty", "t2Qty", "firstBe", "stopAt", "t1R", "t2R", "t3R", "beR", "rangeTrail", "rangeBehind", "atrTrail", "atrMult", "t1MinR", "t1CapR", "t1Prior", "restBare" };   // 0.7.0: t1Qty, t2Qty, firstBe, stopAt and the R levels (an agent's plan only: PlaceOrderLocked refuses them from the page)
         public const int BarTrailMax = 50, BarTrailOffsetMax = 100, BarRangeMax = 400, BarStartMax = 2000;
         // minute bars: sizes that divide the hour, so a bar's edges are the same from the clock and from the 18:00 ET session open
         // (NinjaTrader aligns minute bars to the session's start); other sizes are a question for Anthony
@@ -304,6 +315,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             // t1..t3 in order (t2 needs t1, t3 needs t2), each with its share; the shares add up to exactly 100
             // 0.7.0 (an agent's plan): or by count, t1Qty (and t2Qty) for every target but the last, which takes the rest; never both
             bool counts = Has(t, "t1Qty") || Has(t, "t2Qty");
+            int bare = Has(t, "restBare") && BoolText(t, "restBare") == "true" ? 1 : 0;   // 0.7.0: a split's bare rest is a bucket (checked below)
             List<int> ts = new List<int>(), shares = new List<int>(), qtys = new List<int>();
             for (int k = 1; k <= 3; k++)
             {
@@ -329,11 +341,11 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
             if (counts)
             {
-                if (ts.Count < 2) return "t1Qty needs two targets or more (the last target takes the rest)";
+                if (ts.Count + bare < 2) return "t1Qty needs two targets or more (the last target takes the rest)";
                 for (int k = 1; k <= 3; k++)
                 {
                     int q, hq = WholeOrNull(t, "t" + k + "Qty", out q);
-                    if (k < ts.Count) { if (hq != 1 || q < 1) return "t" + k + "Qty must be a whole number of contracts, 1 or more"; qtys.Add(q); }
+                    if (k < ts.Count + bare) { if (hq != 1 || q < 1) return "t" + k + "Qty must be a whole number of contracts, 1 or more"; qtys.Add(q); }
                     else if (hq != 0) return "t" + k + "Qty is refused: the last target takes the rest";
                 }
                 for (int k = 1; k < ts.Count; k++) if (ts[k] <= ts[k - 1]) return "targets by count go outward: t" + (k + 1) + " beyond t" + k;
@@ -347,7 +359,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 string fb = BoolText(t, "firstBe");
                 if (fb == null) return "firstBe must be true or false";
                 r.FirstBe = fb == "true";
-                if (r.FirstBe && r.T.Length < 2) return "firstBe needs two targets or more (the others' stops move when the first fills)";
+                if (r.FirstBe && r.T.Length + bare < 2) return "firstBe needs two targets or more (the others' stops move when the first fills)";
             }
             // breakeven: both or neither; beAfter 1 or more, bePlus 0 or more and below beAfter
             bool hasA, hasP;
@@ -381,6 +393,42 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (hb2 == 1) r.BeR = dv;
             if ((anyR || hb2 == 1) && hp != 1) return "t1R, t2R, t3R and beR need stopAt (R is the fill's distance to the stop's price)";
             if (anyR) r.TR = tr;
+            // 0.7.0, the live pieces 4: the Range trail, the ATR trail, the first target at the nearest level, a bare rest
+            int hrt = WholeOrNull(t, "rangeTrail", out r.RangeTrail), hrb = WholeOrNull(t, "rangeBehind", out r.RtBehind);
+            if (hrt != 0 && (hrt != 1 || r.RangeTrail != 40)) return "rangeTrail must be 40 (ChartBridge builds the engine's own Range bars of 40 ticks only)";
+            if (hrb != 0 && (hrb != 1 || r.RtBehind < 0 || r.RtBehind > BarTrailOffsetMax)) return "rangeBehind must be a whole number of ticks from 0 to " + BarTrailOffsetMax;
+            if ((hrt != 0) != (hrb != 0)) return "rangeTrail and rangeBehind go together (both or neither)";
+            int hat = WholeOrNull(t, "atrTrail", out r.AtrTrail);
+            if (hat != 0 && (hat != 1 || (r.AtrTrail != 1 && r.AtrTrail != 5))) return "atrTrail must be 1 or 5 (the minutes of its bars)";
+            int ham = Dec(t, "atrMult", out dv);
+            if (ham == -1 || (ham == 1 && (!(dv > 0) || dv > 100))) return "atrMult must be a number above 0 and at most 100";
+            if ((hat != 0) != (ham == 1)) return "atrTrail and atrMult go together (both or neither)";
+            if (ham == 1) r.AtrMult = dv;
+            if (r.RangeTrail > 0 && r.AtrTrail > 0) return "rangeTrail and atrTrail are refused together: one trail per strategy";
+            if (r.RangeTrail > 0 && !r.FirstBe && !hasA) return "rangeTrail needs beAfter (its arm) or a split's firstBe";
+            if (r.AtrTrail > 0 && (r.FirstBe || hasA)) return "atrTrail goes on a strategy without a split or a break-even (the engine's ATR trail alone)";
+            int hmn = Dec(t, "t1MinR", out dv);
+            if (hmn == -1) return "t1MinR must be a number of 0 or more";
+            if (hmn == 1) r.FirstMinR = dv;
+            int hcp = Dec(t, "t1CapR", out dv);
+            if (hcp == -1 || (hcp == 1 && (!(dv > 0) || dv > 100))) return "t1CapR must be a number above 0 and at most 100";
+            if (hcp == 1) r.FirstCapR = dv;
+            if ((hmn == 1) != (hcp == 1)) return "t1MinR and t1CapR go together (both or neither)";
+            if (Has(t, "t1Prior"))
+            {
+                string pr = Str(t, "t1Prior");
+                if (pr == null || !Regex.IsMatch(pr, "^([0-9]{1,9}(\\.[0-9]{1,10}){0,1}(;[0-9]{1,9}(\\.[0-9]{1,10}){0,1}){0,9}){0,1}$")) return "t1Prior must be up to ten prices joined by ;";
+                r.FirstPrior = pr.Length == 0 ? new double[0] : pr.Split(';').Select(x => double.Parse(x, CultureInfo.InvariantCulture)).ToArray();
+            }
+            if (hmn == 1 && (r.FirstPrior == null || !r.FirstBe)) return "t1MinR and t1CapR need t1Prior and firstBe (the first target at the nearest level, a split's)";
+            if (hmn != 1 && r.FirstPrior != null) return "t1Prior needs t1MinR and t1CapR";
+            if (Has(t, "restBare"))
+            {
+                string rb = BoolText(t, "restBare");
+                if (rb == null) return "restBare must be true or false";
+                r.RestBare = rb == "true";
+                if (r.RestBare && (!r.FirstBe || r.RangeTrail <= 0 || r.Counts == null)) return "restBare needs t1Qty, firstBe and rangeTrail (a split's runner the Range trail moves)";
+            }
             // trailing: all three or none, each 1 or more
             bool ha, hb, hc;
             why = Ticks(t, "trailAfter", 1, false, out r.TrailAfter, out ha);
@@ -415,6 +463,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
             if (hst != 0 && (hst != 1 || r.BarTrailStart < 0 || r.BarTrailStart > BarStartMax)) return "barTrailStart must be a whole number of ticks from 0 to " + BarStartMax;
             if (hst != 0 && MaxBracketTicks > 0 && r.BarTrailStart > MaxBracketTicks) return "barTrailStart must be at most " + MaxBracketTicks + " ticks (maxBracketTicks in config.txt)";
+            if ((r.RangeTrail > 0 || r.AtrTrail > 0) && (ha || hn != 0)) return "rangeTrail and atrTrail are refused with trailAfter or barTrail: one trail per strategy";   // 0.7.0
             r.Json = StrategyJson(r);
             s = r;
             return null;
@@ -427,13 +476,43 @@ namespace NinjaTrader.NinjaScript.AddOns
         // trade reaches exactly when it reaches StopAt. A target: R times TR from the fill, a fraction of a tick to the tick beyond (away
         // from the entry), which a trade passes exactly when it passes the level. Break-even: the whole ticks a trade must be in the
         // trade's favour to be at least BeR times R. Without StopAt each is the strategy's ticks from the fill, as before.
-        private static double RiskOf(StratParams s, double fill, bool buy, double tick) { return Math.Max(buy ? fill - s.StopAt : s.StopAt - fill, tick); }
+        private static double RiskOf(StratParams s, double fill, bool buy, double tick) { return double.IsNaN(s.StopAt) ? s.Stop * tick : Math.Max(buy ? fill - s.StopAt : s.StopAt - fill, tick); }   // 0.7.0: a stop in ticks: that distance
         private static int RTicks(double r, double risk, double tick) { return Math.Max(1, (int)Math.Ceiling(r * risk / tick - 1e-9)); }
         private static double StopLevel(StratParams s, double fill, bool buy, double tick)
         {
             if (double.IsNaN(s.StopAt)) return Round(buy ? fill - s.Stop * tick : fill + s.Stop * tick, tick);
             return Snap(s.StopAt, tick, buy);
         }
+        // 0.7.0, the live pieces 4: the first target at the nearest level (teststudio/leveltarget.py _pick, ported): of the
+        // candidates strictly beyond the fill, each one's price 2 ticks in front of it on the tick, counted only when more than 1
+        // tick beyond the fill and at least minR R from it; the nearest (by the level's own price) when nearer than capR R, else
+        // the fill plus capR R (to the tick beyond, as every R target). R is the fill's distance to StopAt (at least one tick).
+        internal static double PickFirst(double fill, bool buy, double risk, IEnumerable<double> levels, double minR, double capR, double tick)
+        {
+            const double eps = 1e-9;
+            int sg = buy ? 1 : -1;
+            double cap = fill + sg * capR * risk, bestLv = double.NaN, bestLt = double.NaN;
+            foreach (double lv in levels)
+            {
+                double lt;
+                if (sg > 0)
+                {
+                    if (!(lv > fill + eps)) continue;
+                    lt = Math.Floor((lv - 2 * tick) / tick + eps) * tick;
+                    if (!(lt > fill + tick + eps) || lt - fill < minR * risk - eps) continue;
+                }
+                else
+                {
+                    if (!(lv < fill - eps)) continue;
+                    lt = Math.Ceiling((lv + 2 * tick) / tick - eps) * tick;
+                    if (!(lt < fill - tick - eps) || fill - lt < minR * risk - eps) continue;
+                }
+                if (double.IsNaN(bestLv) || sg * (lv - bestLv) < 0) { bestLv = lv; bestLt = lt; }
+            }
+            if (!double.IsNaN(bestLt) && sg * (bestLt - cap) < -eps) return Round(bestLt, tick);
+            return Round(fill + sg * RTicks(capR, risk, tick) * tick, tick);   // the cap, to the tick beyond (a trade passes it exactly when it passes the cap)
+        }
+
         private static double TargetLevel(StratParams s, int i, double fill, bool buy, double tick)
         {
             int n = s.TR != null && i < s.TR.Length && !double.IsNaN(s.TR[i]) ? RTicks(s.TR[i], RiskOf(s, fill, buy, tick), tick) : s.T[i];
@@ -458,6 +537,12 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (!double.IsNaN(s.StopAt)) b.Append(",\"stopAt\":").Append(DecText(s.StopAt));   // 0.7.0
             if (s.TR != null) for (int k = 0; k < s.TR.Length; k++) if (!double.IsNaN(s.TR[k])) b.Append(",\"t").Append(k + 1).Append("R\":").Append(DecText(s.TR[k]));
             if (!double.IsNaN(s.BeR)) b.Append(",\"beR\":").Append(DecText(s.BeR));
+            if (s.RangeTrail > 0) b.Append(",\"rangeTrail\":").Append(s.RangeTrail).Append(",\"rangeBehind\":").Append(s.RtBehind);   // 0.7.0, pieces 4
+            if (s.AtrTrail > 0) b.Append(",\"atrTrail\":").Append(s.AtrTrail).Append(",\"atrMult\":").Append(DecText(s.AtrMult));
+            if (!double.IsNaN(s.FirstMinR))
+                b.Append(",\"t1MinR\":").Append(DecText(s.FirstMinR)).Append(",\"t1CapR\":").Append(DecText(s.FirstCapR))
+                 .Append(",\"t1Prior\":").Append(CbJson.Str(string.Join(";", s.FirstPrior.Select(DecText))));
+            if (s.RestBare) b.Append(",\"restBare\":true");
             if (s.BeAfter > 0) b.Append(",\"beAfter\":").Append(s.BeAfter).Append(",\"bePlus\":").Append(s.BePlus);
             if (s.TrailAfter > 0) b.Append(",\"trailAfter\":").Append(s.TrailAfter).Append(",\"trailBy\":").Append(s.TrailBy).Append(",\"trailStep\":").Append(s.TrailStep);
             if (s.BarTrail > 0)
@@ -533,6 +618,10 @@ namespace NinjaTrader.NinjaScript.AddOns
             public int Rejects;                   // fix1: moves NinjaTrader rejected (the first is tried once more on the next eligible move)
             public double LastMoveMs = double.MinValue, Pending, PendingAt;   // Pending: the level a move was sent to (0: none)
             public double BarLevel;               // the bar trail's level from the last bar close (0: none yet); only ever tightens
+            public bool RtArmed;                  // 0.7.0: the Range trail is armed (the engine's arm: 1R, or the split's first off)
+            public double TrailBest;              // 0.7.0: the ATR trail's best price: from the last trade at the fill (the engine's: from the fill's own trade), each trade since
+            public double FillEt;                 // 0.7.0: New York wall seconds when ChartBridge placed this pair (the ATR trail's first bar ends after it)
+            public double TrailWant;              // 0.7.0: the Range or ATR trail's level due at its trade or bar (0: none), sent as soon as allowed
             public bool NotOpenSaid;              // review LOW 4: a move let go as the position is not open was logged (once until one is sent)
         }
 
@@ -715,7 +804,20 @@ namespace NinjaTrader.NinjaScript.AddOns
             string px = incPrice.ToString("0.########", CultureInfo.InvariantCulture);
             double fill = double.Parse(px, CultureInfo.InvariantCulture);   // the price as the leg names carry it (what a restart reads)
             OrderAction exit = br.EntryIsBuy ? OrderAction.Sell : OrderAction.Buy;
-            int[] counts = s.T.Length == 0 ? new[] { qty } : s.Counts != null ? AllocateInOrder(qty, s.Counts, s.T.Length, br.Account, br.Tag) : Allocate(qty, s.Share);
+            int[] counts = s.T.Length == 0 ? new[] { qty } : s.Counts != null ? AllocateInOrder(qty, s.Counts, s.Buckets, br.Account, br.Tag) : Allocate(qty, s.Share);
+            // 0.7.0, the live pieces 4: the first target at the nearest level, picked at this fill from the levels the engine knows now
+            double firstAt = double.NaN;
+            if (!double.IsNaN(s.FirstMinR))
+            {
+                List<double> known = null;
+                double etNow = EtNowSeconds();
+                string kr = ChartBridgeServer.RootFor(br.Instrument);
+                lock (StratLock) { EngBars eb; if (kr != null && EngByRoot.TryGetValue(kr, out eb) && eb.Profile.Proven && !double.IsNaN(etNow)) known = eb.Profile.Known(etNow, s.FirstPrior, tick); }
+                double risk = RiskOf(s, incPrice, br.EntryIsBuy, tick);
+                firstAt = PickFirst(incPrice, br.EntryIsBuy, risk, known ?? new List<double>(s.FirstPrior), s.FirstMinR, s.FirstCapR, tick);
+                if (known == null)
+                    Alarm(where + ": Order Strategy entry CB#" + br.Tag + ": the session's own levels (VWAP, the developing POC, the overnight and the initial balance) are not ChartBridge's own now (a feed drop or a restart since the session opened), so its first target was picked from the prior day's levels alone: " + CbJson.Num(firstAt));
+            }
             // Every bucket's stop is the same level: from this increment's own fill (v2's ATM rule), a stop-limit's limit beyond it.
             double sp = StopLevel(s, incPrice, br.EntryIsBuy, tick);   // 0.7.0: at its own price when the plan names one
             double lp = s.StopLimit >= 0 ? Round(br.EntryIsBuy ? sp - s.StopLimit * tick : sp + s.StopLimit * tick, tick) : 0;
@@ -723,7 +825,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             double last = 0, now = ChartBridgeTime.NowUtcMs();
             // v2's stop-already-traded rule, per pair: a trade from the last 2 seconds at or through the stop level proves it;
             // a market exit then, never a stop through the market.
-            bool through = root != null && FreshLast(root, FreshTickMs, out last) && (br.EntryIsBuy ? sp >= last : sp <= last);
+            bool lastFresh = root != null && FreshLast(root, FreshTickMs, out last);
+            bool through = lastFresh && (br.EntryIsBuy ? sp >= last : sp <= last);
             // 0.7.0: a stop at a price the fill already passed (the fill slipped through it): the backtest's stop goes out on the next
             // trade, so the pair goes out at market now, as a stop already traded does
             if (!double.IsNaN(s.StopAt) && (br.EntryIsBuy ? sp >= incPrice - 1e-9 : sp <= incPrice + 1e-9)) through = true;
@@ -746,8 +849,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                     exited += c;
                     continue;
                 }
-                bool hasTarget = s.T.Length > 0;
-                double tp = hasTarget ? TargetLevel(s, i, incPrice, br.EntryIsBuy, tick) : 0;   // 0.7.0: in R from the stop's price when given
+                bool hasTarget = i < s.T.Length;   // 0.7.0: a split's bare rest (restBare) has a stop only
+                double tp = !hasTarget ? 0 : i == 0 && !double.IsNaN(firstAt) ? firstAt : TargetLevel(s, i, incPrice, br.EntryIsBuy, tick);   // 0.7.0: in R from the stop's price when given; the nearest level
                 string oco = hasTarget ? "cb-" + br.Tag + "-f" + filled.ToString(CultureInfo.InvariantCulture) + "-" + k.ToString(CultureInfo.InvariantCulture) : "";
                 Pair pair = new Pair { Bracket = br, Qty = c };
                 pair.Stop = br.Account.CreateOrder(br.Instrument, exit, s.StopLimit >= 0 ? OrderType.StopLimit : OrderType.StopMarket, OrderEntry.Manual, TimeInForce.Gtc, c,
@@ -761,7 +864,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     foreach (Order leg in new[] { pair.Stop, pair.Target })
                         if (leg != null) { IdFor(leg); PairOfLeg[leg] = pair; LegBorn[leg] = now; Ours.Add(leg); send.Add(leg); }
                 }
-                made.Add(new MPair { K = k, F = filled, Qty = c, Fill = fill, Best = fill, Stop = pair.Stop, Target = pair.Target });
+                made.Add(new MPair { K = k, F = filled, Qty = c, Fill = fill, Best = fill, Stop = pair.Stop, Target = pair.Target, FillEt = EtNowSeconds(), TrailBest = lastFresh && last > 0 ? last : fill });
                 placed.Add("k" + k + " " + c + (hasTarget ? " target " + CbJson.Num(tp) : ""));
             }
             bool revived;
@@ -827,9 +930,20 @@ namespace NinjaTrader.NinjaScript.AddOns
         // the start, and with no managed entry nothing else. A move that is due is sent off this thread.
         // et: the trade's time in New York wall seconds (the chart's convention, ChartBridgeTime.EtSeconds), NaN when not known (the
         // bar trail then takes nothing from it).
-        private static void StrategyTrade(string root, double price, double et)
+        // 0.7.0 (the live pieces 4): every live trade, with its volume (the engine's own VWAP and developing POC read it), as NoteLast.
+        public static void NoteLast(string root, double price, double et, long vol)
+        {
+            lock (Last) Last[root] = new double[] { price, ChartBridgeTime.NowUtcMs() };
+            if (StrategiesOn) StrategyTrade(root, price, et, vol);
+        }
+
+        private static void StrategyTrade(string root, double price, double et) { StrategyTrade(root, price, et, 0); }
+        private static void StrategyTrade(string root, double price, double et, long vol)
         {
             if (root == null || !(price > 0)) return;
+            List<long[]> rtFin = null;            // 0.7.0: the engine's Range bars this trade finished
+            EngAtr atrDone1 = null, atrDone5 = null;   // 0.7.0: the engine's ATR bars this trade completed
+            EngBars eng = null;
             List<KeyValuePair<MPair, double>> due = null;
             List<MEntry> touched = null, barTell = null;
             double now = SNow();
@@ -859,6 +973,20 @@ namespace NinjaTrader.NinjaScript.AddOns
                     if (gap && had && d == was && et > gapSince + BarGapClearSec) { BarGapSince.Remove(root); gap = false; }
                     if (open || !had) { if (EndBarTrailsLocked(root, d)) ended = true; }
                     EnsureBars(root);
+                    // 0.7.0, the live pieces 4: the engine's own bars and levels, from every trade (a late trade of an earlier session builds
+                    // nothing; a session open with the feed known down, or the first trade of this run, never makes them the session's own)
+                    eng = EngOf(root);
+                    if (!(had && d < was))
+                    {
+                        if (open) { if (gap) eng.Reset(); else eng.SessionOpen(d); }
+                        double tk = 0.25;
+                        long P = (long)Math.Floor(price / tk + 0.5), ms = (long)Math.Round(et * 1000);
+                        rtFin = eng.Range40.Trade(d, P);
+                        eng.LastFin = rtFin;
+                        if (eng.Atr1.Trade(d, ms, price)) atrDone1 = eng.Atr1;
+                        if (eng.Atr5.Trade(d, ms, price)) atrDone5 = eng.Atr5;
+                        eng.Profile.Trade(et, price, vol, tk);
+                    }
                     List<TrailBars> list;
                     if (!(had && d < was) && BarsByRoot.TryGetValue(root, out list))   // a late trade of an earlier session builds nothing
                     {
@@ -881,11 +1009,14 @@ namespace NinjaTrader.NinjaScript.AddOns
                     bool moved = false;
                     foreach (MPair p in m.Pairs)
                     {
+                        if (!m.NoMoves && (m.S.RangeTrail > 0 || m.S.AtrTrail > 0)) TrailDue(m, p, price, rtFin, m.S.AtrTrail == 5 ? atrDone5 : atrDone1);   // 0.7.0, pieces 4: before this trade's best
                         if (m.Buy ? price > p.Best : price < p.Best) { p.Best = price; moved = true; }
+                        if (p.TrailBest == 0 || (m.Buy ? price > p.TrailBest : price < p.TrailBest)) p.TrailBest = price;
                         if (m.NoMoves || m.Paused || !Enabled || !StrategiesOn) continue;
                         double level;
                         if (MoveDue(m, p, price, now, out level))
                         {
+                            if (p.TrailWant != 0 && !Tighter(m.Buy, p.TrailWant, level)) p.TrailWant = 0;   // 0.7.0: the trail's level goes with it
                             p.Pending = level; p.PendingAt = now; p.LastMoveMs = now;
                             if (due == null) due = new List<KeyValuePair<MPair, double>>();
                             due.Add(new KeyValuePair<MPair, double>(p, level));
@@ -900,6 +1031,177 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (due == null) return;
             if (StrategyInline) SendMoves(due);
             else ThreadPool.QueueUserWorkItem(delegate { SendMoves(due); });
+        }
+
+        // ---------------------------------------------------------- 0.7.0, the live pieces 4: the engine's own bars and levels
+        // Bot-Lab's engine (teststudio/engine.py) trails and picks from bars and levels it builds from the whole session's tape; the
+        // spec runner's trails and nearest-level split follow it only where ChartBridge builds the very same ones (Anthony
+        // 2026-12-03, "Exact, but keep 500 ms"). Per root, from every trade ChartBridge sees (NoteLast, New York wall time):
+        //  - EngRange: Range bars exactly as botlab/rangebars.py build (Break at EOD; a bar finished at exactly the range, its drawn
+        //    edges; phantom bars made and finished by the trade that jumps past them), each finished bar given with its drawn open,
+        //    high, low and close at the trade that finishes it. Its own only from the sync point (TrailBars' rule: the session's
+        //    first trade seen while running, or a swing of more than the range each way, docs/RANGE_BARS.md RangeSync);
+        //  - EngAtr: the session's 1 or 5 minute bars as teststudio/germanicus.py bars (a bar per clock span holding trades,
+        //    start-inclusive: a trade at exactly 10:05:00.000 opens the 10:05 bar) and NinjaTrader's ATR(14), Wilder, from the
+        //    session's first bar (teststudio/barindicators.py _atr_series). Its own only when ChartBridge saw the session's first
+        //    trade and every trade since (no feed drop, no restart): an ATR cannot be resynced;
+        //  - EngProfile: the session VWAP (every trade from the session's first), the developing POC (regular hours trades with
+        //    volume, botlab/levels.py developing_poc: whole-tick rows, the most volume, of a tie the row nearest the middle of the
+        //    profile, of two the lower), the overnight high and low (before 09:30) and the initial balance (09:30 to 10:29:59.999),
+        //    as botlab/levels.py; its own under the ATR's condition.
+        internal sealed class EngRange
+        {
+            public readonly long R;
+            private bool have, synced, curOwn;
+            private long day, op0, hi, lo, cl, syncDay = long.MinValue, sMin, sMax, sPeak, sTrough;
+            public EngRange(int r) { R = r; }
+            public bool Proven { get { return synced; } }
+            public void Reset() { have = false; synced = false; curOwn = false; syncDay = long.MinValue; }
+            public void SessionOpen(long d) { have = false; synced = true; syncDay = d; }
+            // One trade (d its session, P its price in whole ticks): the bars it finished that are the engine's own, {open, high, low,
+            // close} in ticks, oldest first; null when none.
+            public List<long[]> Trade(long d, long P)
+            {
+                Sync(d, P);
+                List<long[]> fin = null;
+                if (!have || d != day)
+                {
+                    if (have && curOwn) fin = new List<long[]> { new[] { op0, hi, lo, cl } };   // the session's last bar ends at the new session
+                    have = true; day = d; op0 = hi = lo = cl = P; curOwn = synced;
+                    return fin;
+                }
+                bool up;
+                if (P > lo + R) up = true;
+                else if (P < hi - R) up = false;
+                else { if (P > hi) hi = P; if (P < lo) lo = P; cl = P; return null; }
+                long edge = up ? lo + R : hi - R;
+                if (up ? edge > cl : edge < cl) { if (up) hi = edge; else lo = edge; cl = edge; }
+                if (curOwn) fin = new List<long[]> { new[] { op0, hi, lo, cl } };
+                long op = up ? edge + 1 : edge - 1;
+                while (up ? P > edge : P < edge)
+                {
+                    edge = up ? Math.Min(P, op + R) : Math.Max(P, op - R);
+                    long h = up ? edge : op, l = up ? op : edge;
+                    if (edge != P) { if (synced) { if (fin == null) fin = new List<long[]>(); fin.Add(new[] { op, h, l, edge }); } }   // a phantom bar
+                    else { op0 = op; hi = h; lo = l; cl = edge; curOwn = synced; }
+                    op = up ? edge + 1 : edge - 1;
+                }
+                return fin;
+            }
+            private void Sync(long d, long P)
+            {
+                if (synced) return;
+                if (syncDay == long.MinValue) { syncDay = d; sMin = sMax = sPeak = sTrough = P; return; }
+                if (d != syncDay) { syncDay = d; synced = true; return; }
+                if ((sPeak - sMin > R && P < sPeak - R) || (sMax - sTrough > R && P > sTrough + R)) { synced = true; return; }
+                if (P < sMin) { sMin = P; sPeak = P; } else if (P > sPeak) sPeak = P;
+                if (P > sMax) { sMax = P; sTrough = P; } else if (P < sTrough) sTrough = P;
+            }
+        }
+
+        internal sealed class EngAtr
+        {
+            public const int Length = 14;
+            public readonly long Span;
+            private bool own, have;
+            private long day, k;
+            private double o, h, l, c, prevC, sum, atr;
+            private int n;
+            public EngAtr(int minutes) { Span = minutes * 60000L; }
+            public bool Proven { get { return own; } }
+            public void Reset() { own = false; have = false; n = 0; }
+            public void SessionOpen(long d) { own = true; have = false; n = 0; day = d; }
+            // One trade (ms: New York wall ms): true when it is the first trade of a later bar, so the bar before is complete; its
+            // ATR (NaN before the 14th bar) and close are then DoneAtr and DoneClose, its end stamp DoneEnd.
+            public double DoneAtr, DoneClose;
+            public long DoneEnd;
+            public bool Trade(long d, long ms, double price)
+            {
+                long kk = (long)Math.Floor((double)ms / Span);
+                if (have && d != day) have = false;   // a later session without SessionOpen: never this one's own (own stays as set)
+                if (!have) { have = true; day = d; k = kk; o = h = l = c = price; return false; }
+                if (kk == k) { if (price > h) h = price; if (price < l) l = price; c = price; return false; }
+                if (kk < k) return false;
+                double pc = n > 0 ? prevC : c;
+                double tr = Math.Max(h - l, Math.Max(Math.Abs(h - pc), Math.Abs(l - pc)));
+                if (n < Length) { sum += tr; if (n == Length - 1) atr = sum / Length; }
+                else atr = ((Length - 1) * atr + tr) / Length;
+                if (n == 0) sum = tr;
+                n++;
+                DoneAtr = n >= Length ? atr : double.NaN; DoneClose = c; DoneEnd = (k + 1) * Span;
+                prevC = c; k = kk; o = h = l = c = price;
+                return true;
+            }
+        }
+
+        internal sealed class EngProfile
+        {
+            public const long RthOpen = 34200, IbEnd = 37800, RthEnd = 57600;   // 09:30, 10:30, 16:00 New York (seconds of the day)
+            private bool own;
+            private double pv, v, onH = double.NaN, onL = double.NaN, ibH = double.NaN, ibL = double.NaN;
+            private readonly Dictionary<long, long> rows = new Dictionary<long, long>();
+            private long rlo, rhi, maxv, poc = long.MinValue;
+            private readonly HashSet<long> tied = new HashSet<long>();
+            public bool Proven { get { return own; } }
+            public void Reset() { own = false; Clear(); }
+            public void SessionOpen() { own = true; Clear(); }
+            private void Clear() { pv = 0; v = 0; onH = onL = ibH = ibL = double.NaN; rows.Clear(); maxv = 0; poc = long.MinValue; tied.Clear(); }
+            public void Trade(double et, double price, long vol, double tick)
+            {
+                long tod = ((long)Math.Floor(et)) % 86400;
+                pv += price * vol; v += vol;
+                if (tod >= 64800 || tod < RthOpen) { if (double.IsNaN(onH) || price > onH) onH = price; if (double.IsNaN(onL) || price < onL) onL = price; }
+                else if (tod < IbEnd) { if (double.IsNaN(ibH) || price > ibH) ibH = price; if (double.IsNaN(ibL) || price < ibL) ibL = price; }
+                if (vol <= 0 || tod < RthOpen || tod >= RthEnd) return;
+                long r = (long)Math.Floor(price / tick + 0.5), x;
+                rows.TryGetValue(r, out x); x += vol; rows[r] = x;
+                bool dirty = false;
+                if (poc == long.MinValue && rows.Count == 1) { rlo = rhi = r; dirty = true; }
+                else if (r < rlo) { rlo = r; dirty = true; }
+                else if (r > rhi) { rhi = r; dirty = true; }
+                if (x > maxv) { maxv = x; tied.Clear(); tied.Add(r); dirty = true; }
+                else if (x == maxv) { tied.Add(r); dirty = true; }
+                if (dirty) poc = tied.OrderBy(q => Math.Abs(2 * q - (rlo + rhi))).ThenBy(q => q).First();
+            }
+            // The levels the engine knows at New York wall seconds et (botlab/levels.py known_at): the prior day's (given), the
+            // overnight from 09:30, the initial balance from 10:30, the VWAP and the developing POC so far.
+            public List<double> Known(double et, IEnumerable<double> prior, double tick)
+            {
+                List<double> k = new List<double>(prior);
+                long tod = ((long)Math.Floor(et)) % 86400;
+                bool rth = tod >= RthOpen && tod < 64800;
+                if (rth && !double.IsNaN(onH)) { k.Add(onH); k.Add(onL); }
+                if (rth && tod >= IbEnd && !double.IsNaN(ibH)) { k.Add(ibH); k.Add(ibL); }
+                if (v > 0) k.Add(pv / v);
+                if (poc != long.MinValue) k.Add(Math.Round(poc * tick, 10));
+                return k;
+            }
+        }
+
+        internal sealed class EngBars
+        {
+            public readonly EngRange Range40 = new EngRange(40);
+            public readonly EngAtr Atr1 = new EngAtr(1), Atr5 = new EngAtr(5);
+            public readonly EngProfile Profile = new EngProfile();
+            public List<long[]> LastFin;     // the Range bars the root's last trade finished (a split's arm may come with that trade)
+            public void Reset() { Range40.Reset(); Atr1.Reset(); Atr5.Reset(); Profile.Reset(); LastFin = null; }
+            public void SessionOpen(long d) { Range40.SessionOpen(d); Atr1.SessionOpen(d); Atr5.SessionOpen(d); Profile.SessionOpen(); }
+        }
+        private static readonly Dictionary<string, EngBars> EngByRoot = new Dictionary<string, EngBars>();   // StratLock
+        private static EngBars EngOf(string root) { EngBars b; if (!EngByRoot.TryGetValue(root, out b)) { b = new EngBars(); EngByRoot[root] = b; } return b; }
+        // For the agent channel's plan checks (StratLock taken here): whether each kind is the engine's own now.
+        internal static bool EngRangeProven(string root) { lock (StratLock) { EngBars b; return EngByRoot.TryGetValue(root ?? "", out b) && b.Range40.Proven; } }
+        internal static bool EngSessionProven(string root, int minutes) { lock (StratLock) { EngBars b; return EngByRoot.TryGetValue(root ?? "", out b) && (minutes == 5 ? b.Atr5 : b.Atr1).Proven && b.Profile.Proven; } }
+        // For the agent channel's welcome: held now, or none seen yet while the market is shut (17:00 to 18:00 New York), so the
+        // session's first trade comes next and they hold from it. A runner that starts then is not refused for the whole session.
+        internal static bool EngWelcome(string root, bool session)
+        {
+            if (session ? EngSessionProven(root, 1) && EngSessionProven(root, 5) : EngRangeProven(root)) return true;
+            lock (StratLock) { if (EngByRoot.ContainsKey(root ?? "")) return false; }
+            double et = EtNowSeconds();
+            if (double.IsNaN(et)) return false;
+            long tod = ((long)Math.Floor(et)) % 86400;
+            return tod >= 61200 && tod < 64800;
         }
 
         // ---------------------------------------------------------- the bar trail's bars (next build)
@@ -1291,6 +1593,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 }
                 foreach (KeyValuePair<string, List<TrailBars>> kv in BarsByRoot)
                     if (root == null || kv.Key == root) foreach (TrailBars tb in kv.Value) tb.Reset();
+                foreach (KeyValuePair<string, EngBars> kv in EngByRoot) if (root == null || kv.Key == root) kv.Value.Reset();   // 0.7.0
                 foreach (MEntry m in ManagedByTag.Values)
                 {
                     if (root != null && m.Root != root) continue;
@@ -1349,6 +1652,58 @@ namespace NinjaTrader.NinjaScript.AddOns
         //   trailing: once trailAfter ticks in profit, best minus trailBy, sent only when at least trailStep better than the stop;
         //   with both, the better level wins; never loosens; never at or through the last trade (it waits for the next one);
         //   at most one move per stop per MoveGapMs; one move in flight per stop.
+        // 0.7.0, the live pieces 4 (StratLock held; before this trade goes into the pair's best): the engine's own trail rule at
+        // this trade (teststudio/engine.py). The Range trail (THE RANGE TRAIL there): armed at the first trade beAfter (in R from
+        // the stop's price when the plan names one) in the trade's favour, which moves the stop to the fill (break-even), or, a split's
+        // runner, when its first target filled; once armed, each Range bar this trade finished in the trade's direction (its drawn
+        // close beyond its drawn open) puts the stop rangeBehind ticks behind its drawn low (a long) or high (a short); the tightest of
+        // this trade's levels, only when it is the trade's way from the stop last sent and strictly on the stop's side of this trade.
+        // The ATR trail: at the first trade of a later bar (the bar before is complete), the best price since the fill (this trade
+        // not yet in it) less atrMult x that bar's ATR (14), to the tick away from the trade, only the trade's way and strictly on
+        // the stop's side of that bar's close. A level found here waits in TrailWant for MoveDue (the moves' own rules).
+        private static void TrailDue(MEntry m, MPair p, double price, List<long[]> fin, EngAtr atr)
+        {
+            StratParams s = m.S;
+            Order stop = p.Stop;
+            if (s == null || stop == null || p.Halted || !IsWorking(stop.OrderState)) return;
+            double tick = m.Instrument.MasterInstrument.TickSize, stopNow = p.Pending != 0 ? p.Pending : stop.StopPrice;
+            int sg = m.Buy ? 1 : -1;
+            const double eps = 1e-9;
+            double cand = 0;
+            bool any = false;
+            if (s.RangeTrail > 0)
+            {
+                bool runner = !s.FirstBe || p.K == s.Buckets;
+                if (!runner) return;
+                if (!p.RtArmed)
+                {
+                    if (s.FirstBe) p.RtArmed = m.FirstOff;
+                    else if (Math.Round(sg * (price - p.Fill) / tick, 6) >= BeAfterOf(s, p.Fill, m.Buy, tick) || sg * (stopNow - p.Fill) >= -eps)
+                    {
+                        p.RtArmed = true;
+                        cand = Snap(p.Fill, tick, m.Buy); any = true;   // the arm: break-even
+                    }
+                    if (!p.RtArmed) return;
+                }
+                if (fin != null)
+                    foreach (long[] b in fin)
+                    {
+                        int dir = Math.Sign(b[3] - b[0]);
+                        if (dir != sg) continue;
+                        double at = (sg > 0 ? b[2] - s.RtBehind : b[1] + s.RtBehind) * tick;
+                        if (!any || sg * (at - cand) > eps) { cand = at; any = true; }
+                    }
+                if (any && sg * (cand - stopNow) > eps && sg * (price - cand) > eps && (p.TrailWant == 0 || Tighter(m.Buy, cand, p.TrailWant))) p.TrailWant = cand;
+                return;
+            }
+            if (s.AtrTrail > 0 && atr != null && !double.IsNaN(atr.DoneAtr) && atr.Proven && atr.DoneEnd > p.FillEt * 1000)
+            {
+                double q = (p.TrailBest - sg * s.AtrMult * atr.DoneAtr) / tick;
+                double at = (sg > 0 ? Math.Floor(q + eps) : Math.Ceiling(q - eps)) * tick;
+                if (sg * (at - stopNow) > eps && sg * (atr.DoneClose - at) > eps && (p.TrailWant == 0 || Tighter(m.Buy, at, p.TrailWant))) p.TrailWant = at;
+            }
+        }
+
         private static bool MoveDue(MEntry m, MPair p, double last, double now, out double level)
         {
             level = 0;
@@ -1382,6 +1737,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                 bool step = (m.Buy ? tr - stopNow : stopNow - tr) >= s.TrailStep * tick - 1e-9;
                 if (step && Tighter(m.Buy, tr, stopNow) && (!have || Tighter(m.Buy, tr, level))) { level = tr; have = true; }
             }
+            // 0.7.0, the live pieces 4: the Range or ATR trail's level due at its trade or bar (TrailDue), sent as soon as the stop moves
+            // allow (Anthony 2026-12-03, "Exact, but keep 500 ms": the 500 ms between moves stays, a small live timing difference)
+            if (p.TrailWant != 0 && Tighter(m.Buy, p.TrailWant, stopNow) && (!have || Tighter(m.Buy, p.TrailWant, level))) { level = p.TrailWant; have = true; }
             // the bar trail: the level the last bar close set (BarClosed), sent once it is tighter than the stop
             if (s.BarTrail > 0 && p.BarLevel > 0 && Tighter(m.Buy, p.BarLevel, stopNow) && (!have || Tighter(m.Buy, p.BarLevel, level))) { level = p.BarLevel; have = true; }
             if (!have) return false;
@@ -1516,9 +1874,14 @@ namespace NinjaTrader.NinjaScript.AddOns
             lock (StratLock)
             {
                 if (m.NoMoves || m.Paused) return;
+                EngBars eb = null;
+                if (m.S != null && m.S.RangeTrail > 0) EngByRoot.TryGetValue(m.Root, out eb);
                 foreach (MPair p in m.Pairs)
                 {
                     double level;
+                    // 0.7.0: the runner's Range trail is armed by this fill; the Range bars its trade finished count (the engine's rule:
+                    // bars finished by the first's fill trade or later), read from the root's last trade
+                    if (m.S != null && m.S.RangeTrail > 0) TrailDue(m, p, last, eb != null ? eb.LastFin : null, null);
                     if (MoveDue(m, p, last, now, out level)) { p.Pending = level; p.PendingAt = now; p.LastMoveMs = now; due.Add(new KeyValuePair<MPair, double>(p, level)); }
                 }
             }
@@ -1766,7 +2129,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         // strategy's distance from its fill, the stop type the strategy says, a working stop on every working pair. Null or why.
         private static string LegsMismatch(StratParams s, bool buy, List<RLeg> legs, double tick)
         {
-            int buckets = Math.Max(1, s.T.Length);
+            int buckets = Math.Max(1, s.Buckets);   // 0.7.0: a bare rest is a bucket
             HashSet<string> stops = new HashSet<string>(), targets = new HashSet<string>();
             foreach (RLeg l in legs)
             {
@@ -1783,6 +2146,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                 {
                     targets.Add(key);
                     if (s.T.Length == 0) return "a target leg, and the strategy has no target";
+                    if (l.K - 1 >= s.T.Length) return "a target leg on the bare rest";   // 0.7.0
+                    if (l.K == 1 && !double.IsNaN(s.FirstMinR)) continue;   // 0.7.0: the nearest level was picked from the levels known at its fill
                     double want = TargetLevel(s, l.K - 1, l.P, buy, tick);   // 0.7.0: as PlaceStrategyLegs put it
                     if (Math.Abs(l.Order.LimitPrice - want) > 1e-9) return "the target of bucket " + l.K + " is at " + Price(l.Order.LimitPrice) + " and the strategy puts it at " + Price(want);
                 }
@@ -1955,7 +2320,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         private static void ClearStrategies()
         {
-            lock (StratLock) { ManagedByTag.Clear(); ManagedLines.Clear(); SinceStart.Clear(); BarsByRoot.Clear(); RootSession.Clear(); RootLastEt.Clear(); BarGapSince.Clear(); BarKindsPlacing.Clear(); RecentlyDone.Clear(); managedCount = 0; managedReadFailed = false; saveDirty = false; saveFailed = null; lastSaveMs = 0; }
+            lock (StratLock) { ManagedByTag.Clear(); ManagedLines.Clear(); SinceStart.Clear(); BarsByRoot.Clear(); RootSession.Clear(); RootLastEt.Clear(); BarGapSince.Clear(); EngByRoot.Clear(); BarKindsPlacing.Clear(); RecentlyDone.Clear(); managedCount = 0; managedReadFailed = false; saveDirty = false; saveFailed = null; lastSaveMs = 0; }
         }
 
         // LoadPlans (a pool thread, at start, before plansLoaded is set): read the lines into memory.

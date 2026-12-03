@@ -3235,7 +3235,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 DateTime utc = ChartBridgeTime.ToUtc(e.Time);
                 string root = RootOf(e.Instrument);
                 double t = ChartBridgeTime.EtSeconds(utc);
-                ChartBridgeOrders.NoteLast(root, e.Price, t);   // next build: the trade's New York time, for the bar trail's bars
+                ChartBridgeOrders.NoteLast(root, e.Price, t, e.Volume);   // the trade's New York time (the bar trail's bars) and, 0.7.0, its volume (the engine's own levels)
                 int method, cat;
                 int side = SideTagger(root).Tag(e.Price, e.Time, e.Bid, e.Ask, out method, out cat);
                 string json = "{\"type\":\"tick\",\"root\":" + CbJson.Str(root) +

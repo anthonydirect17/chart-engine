@@ -3460,7 +3460,7 @@ not even the window. A change is saved, logged and sent to the agent in a new `w
 | `agentHello` | `name` (1 to 40), `build` (1 to 40) | first message |
 | `beat` | none | |
 | `subscribe` | `root`, `days`, `tickHours`, `sub` (as the page's) | answered as for a page: `history`, `ticks`, `ready`, then live `tick` for that root (the agent gets live `tick` for every served root anyway) |
-| `plan` | `id` (1 to 40, unique per agent per trading day), `root`, `side` (`buy`/`sell`), `kind` (`limit`/`stopLimit`; 0.6.18 `market`, 0.7.0 `stop`, each by the trader's rules), `price`, `limitPrice` (stopLimit only, and then required), `qty`, `stopTicks`, `targetTicks`, `expireSec`, `riskDollars`, `setup` (1 to 40), `reason` (1 to 200), `confidence` (0 to 1); 0.6.0: `seatsRev` and `sizes` ("Group trading (0.6.0)"); 0.6.19: `dayStopDollars` (optional: "The day's profit stop (0.6.19)"), `dayLossDollars` (optional: "The day's loss stop (0.6.22)"); 0.7.0: `firstTicks`, `firstQty`, `secondTicks`, `secondQty`, `beTicks`, `timeStopSec`, `stopPrice`, `targetR`, `firstR`, `secondR`, `beR` (each optional: "Plan fields for the spec runner (0.7.0)") | one entry plan; checked, then by mode: logged, proposed or placed |
+| `plan` | `id` (1 to 40, unique per agent per trading day), `root`, `side` (`buy`/`sell`), `kind` (`limit`/`stopLimit`; 0.6.18 `market`, 0.7.0 `stop`, each by the trader's rules), `price`, `limitPrice` (stopLimit only, and then required), `qty`, `stopTicks`, `targetTicks`, `expireSec`, `riskDollars`, `setup` (1 to 40), `reason` (1 to 200), `confidence` (0 to 1); 0.6.0: `seatsRev` and `sizes` ("Group trading (0.6.0)"); 0.6.19: `dayStopDollars` (optional: "The day's profit stop (0.6.19)"), `dayLossDollars` (optional: "The day's loss stop (0.6.22)"); 0.7.0: `firstTicks`, `firstQty`, `secondTicks`, `secondQty`, `beTicks`, `timeStopSec`, `stopPrice`, `targetR`, `firstR`, `secondR`, `beR`, and the live pieces 4: `rangeTicks`, `rangeBehind`, `atrBarMinutes`, `atrMult`, `firstLevels`, `firstMinR`, `firstCapR` (each optional: "Plan fields for the spec runner (0.7.0)") | one entry plan; checked, then by mode: logged, proposed or placed |
 | `skip` | `id`, `setup` (optional), `reason` | a decision not to trade; logged and shown |
 | `withdraw` | `id`, `reason` | expires an open proposal, cancels an unfilled entry |
 | `note` | `kind` (`look`, `thinking`, `lesson`, `notebook`, `status`), `text` (1 to 1,000) | display only, never the order path; the last 200 per agent are kept for pages that sign in later |
@@ -3468,7 +3468,7 @@ not even the window. A change is saved, logged and sent to the agent in a new `w
 
 | ChartBridge to the agent | fields | when |
 |---|---|---|
-| `welcome` | `version`, `agent`, `mode`, `account`, `sim`, 0.7.0: `strategies` (*bool*: Order Strategies on, which managed exits and a stop at a price need), `rules` (`{roots: [..], maxQty: {ROOT: n}, entryFrom, entryUntil, flatAt, maxExpireSec, maxTrades, maxLosses, maxBracketTicks, maxTicksAway}`, null for none; `maxQty` per root is the cap really enforced: the smallest of the agent's rule, the hard ceiling and `config.txt`'s gate 3 cap for that root, its default of 1 included (0.5.3: for MNQ always the agents' own 20, never `maxQty.MNQ`); `maxBracketTicks` and `maxTicksAway` are `config.txt`'s, null when not set), `instruments` (`[{root, name, tick, pointValue}]` of its roots ChartBridge serves now) | after `agentHello`; again after any rules, account or mode change, and whenever an enforced cap changes |
+| `welcome` | `version`, `agent`, `mode`, `account`, `sim`, 0.7.0: `strategies` (*bool*: Order Strategies on, which managed exits and a stop at a price need), `rules` (`{roots: [..], maxQty: {ROOT: n}, entryFrom, entryUntil, flatAt, maxExpireSec, maxTrades, maxLosses, maxBracketTicks, maxTicksAway}`, null for none; `maxQty` per root is the cap really enforced: the smallest of the agent's rule, the hard ceiling and `config.txt`'s gate 3 cap for that root, its default of 1 included (0.5.3: for MNQ always the agents' own 20, never `maxQty.MNQ`); `maxBracketTicks` and `maxTicksAway` are `config.txt`'s, null when not set), `instruments` (`[{root, name, tick, pointValue, rangeBars, sessionBars}]` of its roots ChartBridge serves now; 0.7.0: `rangeBars` and `sessionBars`, the engine's own bars held, "Plan fields for the spec runner (0.7.0)") | after `agentHello`; again after any rules, account or mode change, and whenever an enforced cap changes |
 | `agentState` | `mode`, `killed`, `standDown` (null or why), `trades`, `losses`, `pnlToday`, `owns`, `session` (`yyyy-MM-dd`, ChartBridge's 18:00 ET session date; compare counters only within one session) | after `agentHello`, and again whenever any field changes (`owns` recomputed on every order and position change of its account and roots) |
 | `accountState` | the agent's account in real numbers: `account`, `sim`, `kind`, `group`, `groupId`, `groupSide`, `noHedge`, `rules`, `balance`, `pnlToday`, `realizedToday`, `unrealized`, `floor`, `roomFloor`, `roomDaily`, `targetLeft`, `src`, `why`, `session`, `at` (0.5.8: "Prop groups and account state") | after the snapshot on every `agentHello`; again when any field but `at` changes, and at once on an account, group or rules change |
 | `tick`, `history`, `ticks`, `ready` | as the page's | |
@@ -4648,6 +4648,47 @@ once (the Order Strategies' stop-already-traded exit), as the backtest's stop go
 side)" (above for a sell), "stopPrice must be a price above 0", "<key> must be a number above 0 and at most 100 (R)", "<key>
 needs <its tick field> (its planned distance)", "secondR must be beyond firstR", "targetR must be beyond firstR (the rest's
 target is the farthest)", "with stopPrice a split's targets are all in R or all in ticks", and never on a stop-limit.
+
+**The live pieces 4: the engine's trails and the nearest level** (Anthony 2026-12-03, "Exact, but keep 500 ms": "Same, but the
+Range 40 trail keeps ChartBridge's 500 ms minimum between stop moves (a small live timing difference from the backtest,
+accepted)."). Three more optional plan fields, each run as Bot-Lab's engine (`teststudio/engine.py`) runs it in the backtest.
+ChartBridge builds the engine's own bars and levels per root from every trade it sees (New York wall time and volume):
+NinjaTrader's Range 40 bars as `botlab/rangebars.py` builds them (Break at EOD, each bar's drawn open, high, low and close,
+phantom bars counted, a bar given at the trade that finishes it), its own from the session's first trade seen while running or
+from a swing of more than 40 ticks each way (the bar trail's RangeSync); the session's 1 and 5 minute bars as
+`teststudio/germanicus.py` builds them (one bar per clock span holding trades, start-inclusive) with NinjaTrader's ATR(14),
+Wilder, from the session's first bar; and the session VWAP, the developing POC (regular hours, `botlab/levels.py`), the
+overnight high and low (known from 09:30) and the initial balance (known from 10:30). The minute bars, the ATR and the levels
+are ChartBridge's own only when it saw the session open (its first trade, at or after 18:00 New York) and every trade since: a
+start, a restart or a feed drop after the open leaves them not held until the next session.
+
+| Field | Meaning |
+|---|---|
+| `rangeTicks`, `rangeBehind` | the Range trail: `rangeTicks` 40 (the only size ChartBridge builds), `rangeBehind` 0 to 100. Armed at the first trade `beTicks` (with `beR`: `beR` R from the fill) in the trade's favour, which moves the stop to the fill, or, on a split, when the first target fills (the rest's stop to its fill is the split's own move); then each Range 40 bar a trade finishes in the trade's direction (its drawn close beyond its drawn open) puts the stop `rangeBehind` ticks behind its drawn low (a long) or high (a short): the tightest of that trade's levels, only the trade's way and strictly on the stop's side of that trade. On a split it moves the rest's stop only, and the rest may have no target (`targetTicks` 0, under the trader's own No target rule) |
+| `atrBarMinutes`, `atrMult` | the ATR trail, alone (no split, no `beTicks`, no Range trail): at the first trade of each later bar of `atrBarMinutes` (1 or 5), the stop to the best price since the fill (from the fill's own trade, the last trade ChartBridge saw at the fill) less `atrMult` x that completed bar's ATR(14) (plus, for a short), to the tick away from the trade, only the trade's way and strictly on the stop's side of that bar's close; none before the session's 14th bar |
+| `firstLevels`, `firstMinR`, `firstCapR` | the split's first target at the nearest level (on a split, no `firstR`): at each fill, of the prior day's levels (`firstLevels`, up to ten prices joined by `;`, empty for none) and the session's own known then (the overnight high and low from 09:30, the initial balance from 10:30, the VWAP, the developing POC), each beyond the fill, its target 2 ticks in front of it on the tick, counted when more than 1 tick and at least `firstMinR` R from the fill: the nearest such level's when nearer than `firstCapR` R, else `firstCapR` R (to the tick beyond); R is the fill's distance to `stopPrice`, or `stopTicks` without one (`teststudio/leveltarget.py`) |
+
+Refused in plain words at check 4: "rangeTicks and rangeBehind go together (the Range trail)", "rangeTicks must be 40: ChartBridge
+builds the engine's own Range bars of 40 ticks only", "rangeBehind must be at most 100 ticks", "a Range trail needs its arm:
+beTicks (break-even, then the trail) or a split (the rest trails once the first target fills)", "atrBarMinutes and atrMult go
+together (the ATR trail)", "atrBarMinutes must be 1 or 5", "the ATR trail goes alone: no split, no beTicks and no Range trail on
+the same plan", "firstLevels, firstMinR and firstCapR go together (the first target at the nearest level)", "the first target at
+the nearest level goes on a split (firstTicks and firstQty)", "firstR and the nearest level are refused together: one first
+target", "firstCapR must be beyond firstMinR", never on a stop-limit, and Order Strategies off. And by name while the bars are
+not held: "the Range 40 trail needs ChartBridge's own Range 40 bars for <root>, which hold from the session's first trade seen
+while running, or from a swing of more than 40 ticks each way: not yet (...)", "the ATR trail needs the session's own <n> minute
+bars for <root> from the session's first trade: ChartBridge did not see this session open and every trade since (it started,
+restarted or lost the feed after 18:00 New York)", and the same words for the nearest level's session levels. `welcome`'s
+`instruments` say it per root: `rangeBars` and `sessionBars` (*bool*: held now, or none seen yet between 17:00 and 18:00 New
+York, the session's first trade coming next), so a runner refuses those plans by name before it sends one. The strategy keys
+(`rangeTrail`, `rangeBehind`, `atrTrail`, `atrMult`, `t1MinR`, `t1CapR`, `t1Prior`, `restBare`) are refused from the page and
+kept in `managed.txt`. Stop moves keep every Order Strategies rule (never loosened, never at or through the last trade, 500 ms
+apart): a level due inside 500 ms of the last move goes out on the first trade after, which the engine moves at once (Anthony's
+accepted difference). After a restart, the Range trail moves nothing until its bars are proven again (the stop stays, never
+beyond the engine's), and the ATR trail moves nothing more that session; a first target picked after a feed drop since the open
+is picked from the prior day's levels alone, with an alarm. Proved in `check/AgentHarness.cs` (`PiecesFour`) against
+`check/engine-cases.txt`, made-up cases from Bot-Lab's model of this code (`tests/chartbridge_model.py`), which Bot-Lab proves
+against its engine trade for trade (`tests/test_specrunner_live_pieces_5.py`; the sha256 pinned on both sides).
 
 **Each fill to the agent.** The agent's `exec` adds `planId` (the plan of the trade ChartBridge booked the fill to: its entry's
 fill, its legs', its flat close, and a close made by hand on that trade, role `other`; null for a fill booked to no plan's

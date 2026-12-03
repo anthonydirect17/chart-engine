@@ -213,6 +213,7 @@ public static class AgentHarness
             StandDownsAndLeague();   // 0.6.2 (SPEC CE-2): a hero stood down on a group (agent-standdowns.txt) and league seats (Sim only)
             EntryRules();     // 0.6.18: a trader's rules may allow a market entry and an entry with no target (both off by default)
             PlanFields028();  // 0.7.0: the spec runner's plan fields: a stop entry, managed exits, a time stop, each fill's plan id and commission
+            PiecesFour();     // 0.7.0, the live pieces 4: the engine's own bars and levels, the Range and ATR trails, the first target at the nearest level
             Pick();           // 0.6.21: the roster file a trader's runner runs, picked on the page; accountState's profit side
             DayStop();        // 0.6.19: the day's profit stop: the plan's dollar value, and the consistency mark on an account that is not funded
             DayLoss();        // 0.6.22: the day's loss stop: the plan's dollar value only (answers 31)
@@ -386,7 +387,9 @@ public static class AgentHarness
         Check(w.StartsWith("{\"type\":\"welcome\"") && got.Count > 1 && got[1].StartsWith("{\"type\":\"agentState\""), "agentHello: welcome, then agentState");
         Check(w.Contains("\"version\":\"" + ChartBridgeServer.Version + "\"") && w.Contains("\"agent\":\"manrae\"") && w.Contains("\"mode\":\"shadow\"") && w.Contains("\"account\":\"Sim101\",\"sim\":true") &&
               w.Contains("\"rules\":{\"roots\":[\"NQ\",\"MNQ\"],\"maxQty\":{\"NQ\":2,\"MNQ\":20},\"entryFrom\":\"09:45\",\"entryUntil\":\"15:00\",\"flatAt\":\"15:55\",\"maxExpireSec\":1800,\"maxTrades\":null,\"maxLosses\":null,\"maxBracketTicks\":null,\"maxTicksAway\":null}") &&
-              w.Contains("{\"root\":\"MNQ\",\"name\":\"MNQ 12-26\",\"tick\":0.25,\"pointValue\":2}") && w.Contains("{\"root\":\"NQ\",\"name\":\"NQ 12-26\",\"tick\":0.25,\"pointValue\":20}"),
+              // 0.7.0, the live pieces 4: whether the engine's own bars are held (none seen yet: true only from 17:00 to 18:00, the clock's)
+              Regex.IsMatch(w, "\\{\"root\":\"MNQ\",\"name\":\"MNQ 12-26\",\"tick\":0.25,\"pointValue\":2,\"rangeBars\":(true|false),\"sessionBars\":\\1\\}") &&
+              Regex.IsMatch(w, "\\{\"root\":\"NQ\",\"name\":\"NQ 12-26\",\"tick\":0.25,\"pointValue\":20,\"rangeBars\":(true|false),\"sessionBars\":\\1\\}"),
               "welcome: version, agent, shadow, Sim101 (sim), the default rules, its roots' instruments: " + w);
         string st = Last(agentOut, "agentState");
         Check(Regex.IsMatch(st, "^\\{\"type\":\"agentState\",\"mode\":\"shadow\",\"killed\":false,\"standDown\":null,\"trades\":0,\"losses\":0,\"pnlToday\":0,\"owns\":false,\"session\":\"[0-9]{4}-[0-9]{2}-[0-9]{2}\",\"groupStandDown\":null,\"groupType\":null\\}$"), "agentState (with its session; 0.6.2: groupStandDown and groupType null): " + st);
@@ -5583,6 +5586,179 @@ public static class AgentHarness
         Check(Entry(sime) != null && sime.Calls.Count > n, "managed: a time stop alone needs no Order Strategy: " + AgentReject());
         Settle(sime);
     }
+    // 0.7.0, the live pieces 4 (Anthony 2026-12-03, "Exact, but keep 500 ms"): ChartBridge builds the engine's own Range 40 bars, the
+    // session's 1 and 5 minute bars with their ATR(14) and the session's own levels from the trades it sees, trails the stop by the
+    // engine's rule and picks the first target at its fill. check/engine-cases.txt holds made-up cases written by Bot-Lab's model of
+    // this C# (tests/chartbridge_model.py), which Bot-Lab proves against its engine trade for trade (tests/test_specrunner_live_pieces_5.py,
+    // the same sha256 pinned there): every bar, ATR, level and pick here, and each trail's stop moves through the real order path.
+    const string EngineCasesSha = "15ca0c58b46ecdd28cd7067777f0b425f97e4976c3c6d9c89f6d4ceaa4777cf5";
+    static void PiecesFour()
+    {
+        ChartBridgeSwitches.Note("strategies", "on");
+        Func<DateTime> clockWas = ChartBridgeServer.ClockForHarness;
+        TimeZoneInfo zoneWas = NinjaTrader.Core.GeneralOptionsClass.Zone;
+        Action<string, Order> onCallWas = sime != null ? sime.OnCall : null;
+        try { PiecesFourParts(); }
+        finally
+        {
+            ChartBridgeSwitches.Note("strategies", "off");
+            ChartBridgeOrders.StrategyClock = null;
+            ChartBridgeOrders.StrategyInline = false;
+            ChartBridgeServer.ClockForHarness = clockWas;
+            NinjaTrader.Core.GeneralOptionsClass.Zone = zoneWas;
+            if (sime != null) sime.OnCall = onCallWas;
+            typeof(ChartBridgeOrders).GetMethod("ClearStrategies", PS).Invoke(null, null);
+            Fresh();
+        }
+    }
+    static string CasesPath() { foreach (string p in new[] { Path.Combine("check", "engine-cases.txt"), Path.Combine("nt8", "check", "engine-cases.txt") }) if (File.Exists(p)) return p; return null; }
+    static long B36(string t) { long n = 0; foreach (char ch in t) n = n * 36 + (ch <= '9' ? ch - '0' : ch - 'a' + 10); return n; }
+    static double Dn(string t) { return double.Parse(t, CultureInfo.InvariantCulture); }
+    static bool Near(double a, double b) { return Math.Abs(a - b) <= 1e-9 * Math.Max(1, Math.Abs(b)); }
+    static void PiecesFourParts()
+    {
+        string path = CasesPath();
+        Check(path != null && ShaOf(path) == EngineCasesSha, "pieces 4: the engine cases are Bot-Lab's, pinned by sha256: " + (path == null ? "missing" : ShaOf(path)));
+        if (path == null) return;
+        List<string[]> rows = File.ReadAllLines(path).Where(l => l.Length > 0).Select(l => l.Split(' ')).ToList();
+        Func<string, string[]> one = k => rows.First(r => r[0] == k);
+        string[] tp = one("tape"), dts = one("dt")[1].Split('.');
+        string dp = one("dp")[1], vs = one("vol")[1];
+        int n = vs.Length;
+        long[] wall = new long[n]; double[] px = new double[n]; long[] vol = new long[n];
+        wall[0] = long.Parse(tp[1], CultureInfo.InvariantCulture); px[0] = Dn(tp[2]);
+        for (int j = 0; j < n; j++)
+        {
+            if (j > 0) { wall[j] = wall[j - 1] + B36(dts[j - 1]); px[j] = px[j - 1] + (dp[j - 1] - 'b') * 0.25; }
+            vol[j] = vs[j] - '0';
+        }
+        string[] pr = one("prior");
+        double[] prior = pr.Length > 1 && pr[1].Length > 0 ? pr[1].Split(';').Select(Dn).ToArray() : new double[0];
+        Part("0.7.0 pieces 4: the engine's own Range 40 bars, 1 and 5 minute ATR(14), the session's levels and the nearest level, as Bot-Lab's engine", () =>
+        {
+            ChartBridgeOrders.EngBars b = new ChartBridgeOrders.EngBars();
+            b.SessionOpen(1);
+            List<string> gotR = new List<string>(), gotA = new List<string>();
+            HashSet<int> kAt = new HashSet<int>(rows.Where(r => r[0] == "k" || r[0] == "pick").Select(r => int.Parse(r[1], CultureInfo.InvariantCulture)));
+            Dictionary<int, List<double>> known = new Dictionary<int, List<double>>();
+            int atrBad = 0, atrN = 0;
+            List<string[]> a1 = rows.Where(r => r[0] == "a1").ToList(), a5 = rows.Where(r => r[0] == "a5").ToList();
+            int i1 = 0, i5 = 0;
+            for (int j = 0; j < n; j++)
+            {
+                List<long[]> fin = b.Range40.Trade(1, (long)Math.Floor(px[j] / 0.25 + 0.5));
+                if (fin != null) foreach (long[] x in fin) gotR.Add("r " + j + " " + string.Join(" ", x.Select(v => v.ToString(CultureInfo.InvariantCulture))));
+                foreach (KeyValuePair<ChartBridgeOrders.EngAtr, List<string[]>> pa in new[] { new KeyValuePair<ChartBridgeOrders.EngAtr, List<string[]>>(b.Atr1, a1), new KeyValuePair<ChartBridgeOrders.EngAtr, List<string[]>>(b.Atr5, a5) })
+                {
+                    if (!pa.Key.Trade(1, wall[j], px[j])) continue;
+                    int at = pa.Key == b.Atr1 ? i1++ : i5++;
+                    atrN++;
+                    string[] w = at < pa.Value.Count ? pa.Value[at] : null;
+                    bool ok = w != null && int.Parse(w[1], CultureInfo.InvariantCulture) == j && long.Parse(w[2], CultureInfo.InvariantCulture) == pa.Key.DoneEnd && Near(pa.Key.DoneClose, Dn(w[4])) &&
+                              (w[3] == "none" ? double.IsNaN(pa.Key.DoneAtr) : Near(pa.Key.DoneAtr, Dn(w[3])));
+                    if (!ok) atrBad++;
+                }
+                b.Profile.Trade(wall[j] / 1000.0, px[j], vol[j], 0.25);
+                if (kAt.Contains(j)) known[j] = b.Profile.Known(wall[j] / 1000.0, prior, 0.25);
+            }
+            List<string> wantR = rows.Where(r => r[0] == "r").Select(r => string.Join(" ", r)).ToList();
+            Check(gotR.SequenceEqual(wantR) && wantR.Count > 0, "pieces 4: every Range 40 bar at the trade that finishes it, its drawn open, high, low and close (" + gotR.Count + " of " + wantR.Count + ")");
+            Check(atrBad == 0 && i1 == a1.Count && i5 == a5.Count && atrN > 100, "pieces 4: every 1 and 5 minute bar's ATR(14) and close at the trade that completes it (" + atrBad + " wrong of " + atrN + ")");
+            int kBad = 0;
+            foreach (string[] r in rows.Where(r => r[0] == "k"))
+            {
+                double[] want = r.Length > 2 && r[2].Length > 0 ? r[2].Split(';').Select(Dn).ToArray() : new double[0];
+                double[] got = known[int.Parse(r[1], CultureInfo.InvariantCulture)].OrderBy(x => x).ToArray();
+                if (got.Length != want.Length || got.Where((x, q) => !Near(x, want[q])).Any()) kBad++;
+            }
+            Check(kBad == 0 && rows.Count(r => r[0] == "k") > 20, "pieces 4: the levels known at sample trades (the prior day's, the overnight from 09:30, the VWAP, the developing POC): " + kBad + " wrong");
+            int pBad = 0;
+            foreach (string[] r in rows.Where(r => r[0] == "pick"))
+            {
+                int j = int.Parse(r[1], CultureInfo.InvariantCulture);
+                double got = ChartBridgeOrders.PickFirst(px[j], r[2] == "1", Dn(r[3]), known[j], Dn(r[4]), Dn(r[5]), 0.25);
+                if (!Near(got, Dn(r[6]))) pBad++;
+            }
+            Check(pBad == 0 && rows.Count(r => r[0] == "pick") > 10, "pieces 4: the first target at the nearest level at each sample fill: " + pBad + " wrong");
+        });
+        Part("0.7.0 pieces 4: every plan refusal in plain words, the bars not held refused by name", () =>
+        {
+            Fresh();
+            typeof(ChartBridgeOrders).GetMethod("ClearStrategies", PS).Invoke(null, null);   // no trade seen: no engine bars held
+            ChartBridgeSwitches.Note("strategies", "on");
+            Last2();
+            int calls = sime.Calls.Count;
+            Action<int, string, string, string> refused = (q, extra, has, what) => { A(MxPlan(NewId(), q, 8, 16, extra)); Check(AgentReject().Contains(has) && sime.Calls.Count == calls, "pieces 4: " + what + ": " + AgentReject()); };
+            refused(1, ",\"rangeTicks\":40", "rangeTicks and rangeBehind go together", "the Range trail without its behind");
+            refused(1, ",\"rangeTicks\":30,\"rangeBehind\":1,\"beTicks\":8", "rangeTicks must be 40", "another Range size");
+            refused(1, ",\"rangeTicks\":40,\"rangeBehind\":1", "a Range trail needs its arm", "the Range trail without its arm");
+            refused(1, ",\"rangeTicks\":40,\"rangeBehind\":1,\"beTicks\":8", "the Range 40 trail needs ChartBridge's own Range 40 bars for MNQ", "the Range bars not held");
+            refused(1, ",\"atrBarMinutes\":3,\"atrMult\":2", "atrBarMinutes must be 1 or 5", "another ATR bar size");
+            refused(2, ",\"atrBarMinutes\":1,\"atrMult\":2,\"firstTicks\":8,\"firstQty\":1", "the ATR trail goes alone", "the ATR trail on a split");
+            refused(1, ",\"atrBarMinutes\":5,\"atrMult\":2", "ChartBridge did not see this session open", "the session's bars not held");
+            refused(1, ",\"atrBarMinutes\":1,\"atrMult\":0", "atrMult must be a number above 0", "an ATR multiple of 0");
+            refused(2, ",\"firstTicks\":8,\"firstQty\":1,\"firstMinR\":0.5,\"firstCapR\":1.5", "firstLevels, firstMinR and firstCapR go together", "the nearest level without its levels");
+            refused(1, ",\"firstLevels\":\"25010\",\"firstMinR\":0.5,\"firstCapR\":1.5", "goes on a split", "the nearest level without a split");
+            refused(2, ",\"firstTicks\":8,\"firstQty\":1,\"firstLevels\":\"25010;x\",\"firstMinR\":0.5,\"firstCapR\":1.5", "firstLevels must be up to ten prices", "a level that is not a price");
+            refused(2, ",\"firstTicks\":8,\"firstQty\":1,\"firstLevels\":\"25010\",\"firstMinR\":1.5,\"firstCapR\":1.5", "firstCapR must be beyond firstMinR", "the cap not beyond the least");
+            refused(2, ",\"firstTicks\":8,\"firstQty\":1,\"firstLevels\":\"25010\",\"firstMinR\":0.5,\"firstCapR\":1.5", "needs the session's own levels for MNQ", "the session's levels not held");
+            Order none;
+            string why = ChartBridgeOrders.PlaceAgentEntry("manrae", "{\"type\":\"order\",\"account\":\"SIM-E\",\"root\":\"MNQ\",\"side\":\"buy\",\"kind\":\"limit\",\"qty\":1,\"price\":24999,\"strategy\":{\"name\":\"x\",\"stop\":8,\"t1\":16,\"t1Share\":100,\"rangeTrail\":20,\"rangeBehind\":1,\"beAfter\":4,\"bePlus\":0}}", out none);
+            Check(why != null && why.Contains("rangeTrail must be 40") && none == null && sime.Calls.Count == calls, "pieces 4: the order path refuses another Range size by itself: " + why);
+            why = ChartBridgeOrders.PlaceAgentEntry("manrae", "{\"type\":\"order\",\"account\":\"SIM-E\",\"root\":\"MNQ\",\"side\":\"buy\",\"kind\":\"limit\",\"qty\":2,\"price\":24999,\"strategy\":{\"name\":\"x\",\"stop\":8,\"t1\":8,\"t1Qty\":1,\"firstBe\":true,\"restBare\":true}}", out none);
+            Check(why != null && why.Contains("restBare needs t1Qty, firstBe and rangeTrail") && none == null, "pieces 4: a bare rest needs the Range trail: " + why);
+        });
+        Part("0.7.0 pieces 4: the Range and ATR trails through the order path, each stop move at the engine's trade and price (500 ms between moves)", () =>
+        {
+            foreach (string[] c in rows.Where(r => r[0] == "trail"))
+            {
+                Fresh();
+                typeof(ChartBridgeOrders).GetMethod("ClearStrategies", PS).Invoke(null, null);
+                ChartBridgeSwitches.Note("strategies", "on");
+                long now = 0;
+                NinjaTrader.Core.GeneralOptionsClass.Zone = ChartBridgeTime.Eastern;
+                ChartBridgeServer.ClockForHarness = () => new DateTime(1970, 1, 1).AddMilliseconds(now);
+                ChartBridgeOrders.StrategyClock = () => now;
+                ChartBridgeOrders.StrategyInline = true;
+                int fill = int.Parse(c[2], CultureInfo.InvariantCulture), end = int.Parse(c[6], CultureInfo.InvariantCulture);
+                bool buy = c[3] == "1";
+                double price = Dn(c[4]), stop = Dn(c[5]);
+                now = wall[0] - 7200000;
+                ChartBridgeOrders.NoteLast("MNQ", px[0], now / 1000.0, 1);   // the session before: this one is seen from its open
+                for (int j = 0; j <= fill; j++) { now = wall[j]; ChartBridgeOrders.NoteLast("MNQ", px[j], wall[j] / 1000.0, vol[j]); }
+                int ticks = (int)Math.Ceiling(Math.Abs(price - stop) / 0.25 - 1e-9);
+                string strat = "\"name\":\"agent manrae\",\"stop\":" + ticks + ",\"stopAt\":" + c[5] + ",\"t1\":300,\"t1Share\":100" +   // a target far off: an agent entry has one
+                               (c[7] != "none" ? ",\"beAfter\":" + ticks + ",\"bePlus\":0,\"beR\":" + c[7] + ",\"rangeTrail\":40,\"rangeBehind\":1" : ",\"atrTrail\":" + c[8] + ",\"atrMult\":" + c[9]);
+                Order e;
+                string why = ChartBridgeOrders.PlaceAgentEntry("manrae", "{\"type\":\"order\",\"account\":\"SIM-E\",\"root\":\"MNQ\",\"side\":\"" + (buy ? "buy" : "sell") + "\",\"kind\":\"limit\",\"qty\":1,\"price\":" +
+                                                               px[fill].ToString("0.##", CultureInfo.InvariantCulture) + ",\"strategy\":{" + strat + "}}", out e);
+                if (e == null) { Check(false, "pieces 4: " + c[1] + ": not placed: " + why); continue; }
+                Fill(e, 1, price);
+                Order sl = LegOf(sime, e, "stop", 1);
+                if (sl == null) { Check(false, "pieces 4: " + c[1] + ": no stop leg"); continue; }
+                Action<string, Order> prev = sime.OnCall;
+                sime.OnCall = (kind, o) => { if (kind == "change" && o == sl) { o.StopPrice = o.StopPriceChanged; o.OrderState = OrderState.Working; Update(o); } else if (prev != null) prev(kind, o); };
+                List<string> got = new List<string>();
+                for (int j = fill + 1; j < end; j++)
+                {
+                    int k0 = sime.Calls.Count;
+                    now = wall[j];
+                    ChartBridgeOrders.NoteLast("MNQ", px[j], wall[j] / 1000.0, vol[j]);
+                    foreach (string call in sime.Calls.Skip(k0))
+                    {
+                        Match mm = Regex.Match(call, "^change " + Regex.Escape(sl.Name) + " L[^ ]* S([0-9.]+) ");
+                        if (mm.Success) got.Add(j + ":" + Dn(mm.Groups[1].Value).ToString("0.##", CultureInfo.InvariantCulture));
+                    }
+                }
+                sime.OnCall = prev;
+                string want = string.Join(";", c[10].Split(';').Select(x => x.Split(':')[0] + ":" + Dn(x.Split(':')[1]).ToString("0.##", CultureInfo.InvariantCulture)));
+                Check(string.Join(";", got) == want, "pieces 4: " + c[1] + ": the stop moves at the engine's trades and prices: got " + string.Join(";", got) + ", want " + want);
+                Settle(sime);
+            }
+            ChartBridgeOrders.StrategyInline = false;
+        });
+    }
+
     static void PlanFields028Parts()
     {
         Part("0.7.0 stop entry: off by default; set on the page; told to the trader; kept through a restart", () =>

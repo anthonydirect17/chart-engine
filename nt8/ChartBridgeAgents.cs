@@ -1318,7 +1318,16 @@ namespace NinjaTrader.NinjaScript.AddOns
             public double StopAt = double.NaN, TargetR = double.NaN, FirstR = double.NaN, SecondR = double.NaN, BeR = double.NaN;
             public string StopAtText, TargetRText, FirstRText, SecondRText, BeRText;
             public bool PriceStop { get { return !double.IsNaN(StopAt); } }
-            public bool Managed { get { return FirstTicks > 0 || BeTicks > 0 || PriceStop; } }   // placed as an agent Order Strategy entry (" mx")
+            // 0.7.0, the live pieces 4 (Anthony 2026-12-03, "Exact, but keep 500 ms"), each as Bot-Lab's engine runs it and only where
+            // ChartBridge builds the engine's own bars and levels (ChartBridgeOrders EngBars): RangeTicks and RangeBehind (-1: none), the
+            // Range trail (40 ticks; the arm is beTicks, or a split's first fill); AtrMinutes (1 or 5, 0: none) and AtrMult, the ATR trail;
+            // FirstLevels (up to ten prices joined by ";", the prior day's candidates), FirstMinR and FirstCapR, the split's first target
+            // at the nearest level, picked at each fill.
+            public int RangeTicks, RangeBehind = -1, AtrMinutes;
+            public double AtrMult = double.NaN, FirstMinR = double.NaN, FirstCapR = double.NaN;
+            public string AtrMultText, FirstMinRText, FirstCapRText, FirstLevels;
+            public bool LevelPick { get { return FirstLevels != null || !double.IsNaN(FirstMinR) || !double.IsNaN(FirstCapR); } }
+            public bool Managed { get { return FirstTicks > 0 || BeTicks > 0 || PriceStop || RangeTicks > 0 || RangeBehind >= 0 || AtrMinutes > 0 || !double.IsNaN(AtrMult) || LevelPick; } }   // placed as an agent Order Strategy entry (" mx")
         }
 
         private class Proposal
@@ -3675,7 +3684,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             { "agentHello", new[] { "type", "name", "build" } },
             { "beat", new[] { "type" } },
             { "subscribe", new[] { "type", "root", "days", "tickHours", "sub" } },
-            { "plan", new[] { "type", "id", "root", "side", "kind", "price", "limitPrice", "qty", "stopTicks", "targetTicks", "expireSec", "riskDollars", "setup", "reason", "confidence", "seatsRev", "sizes", "dayStopDollars", "dayLossDollars", "firstTicks", "firstQty", "secondTicks", "secondQty", "beTicks", "timeStopSec", "stopPrice", "targetR", "firstR", "secondR", "beR" } },   // 0.6.0: seatsRev, sizes; 0.7.0: the managed exits, the time stop and the stop at a price
+            { "plan", new[] { "type", "id", "root", "side", "kind", "price", "limitPrice", "qty", "stopTicks", "targetTicks", "expireSec", "riskDollars", "setup", "reason", "confidence", "seatsRev", "sizes", "dayStopDollars", "dayLossDollars", "firstTicks", "firstQty", "secondTicks", "secondQty", "beTicks", "timeStopSec", "stopPrice", "targetR", "firstR", "secondR", "beR", "rangeTicks", "rangeBehind", "atrBarMinutes", "atrMult", "firstLevels", "firstMinR", "firstCapR" } },   // 0.6.0: seatsRev, sizes; 0.7.0: the managed exits, the time stop and the stop at a price
             { "skip", new[] { "type", "id", "setup", "reason" } },
             { "withdraw", new[] { "type", "id", "reason" } },
             { "note", new[] { "type", "kind", "text" } },
@@ -3948,6 +3957,29 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (k == "stopPrice") { p.StopAt = x; p.StopAtText = raw; } else if (k == "targetR") { p.TargetR = x; p.TargetRText = raw; }
                 else if (k == "firstR") { p.FirstR = x; p.FirstRText = raw; } else if (k == "secondR") { p.SecondR = x; p.SecondRText = raw; } else { p.BeR = x; p.BeRText = raw; }
             }
+            // 0.7.0, the live pieces 4: the trails and the first target at the nearest level, each optional
+            foreach (string k in new[] { "rangeTicks", "rangeBehind", "atrBarMinutes" })
+            {
+                if (!d.ContainsKey(k)) continue;
+                if (Whole(d, k, out w) != 1 || w < (k == "rangeBehind" ? 0 : 1)) { if (p.BadManaged == null) p.BadManaged = k + (k == "rangeBehind" ? " must be a whole number of 0 or more" : " must be a whole number of 1 or more (leave it out for none)"); continue; }
+                if (k == "rangeTicks") p.RangeTicks = w; else if (k == "rangeBehind") p.RangeBehind = w; else p.AtrMinutes = w;
+            }
+            foreach (string k in new[] { "atrMult", "firstMinR", "firstCapR" })
+            {
+                if (!d.ContainsKey(k)) continue;
+                if (Number(d, k, out x, out raw) != 1 || double.IsInfinity(x) || x > 100 || (k == "firstMinR" ? x < 0 : !(x > 0)))
+                {
+                    if (p.BadManaged == null) p.BadManaged = k + (k == "firstMinR" ? " must be a number from 0 to 100 (R)" : " must be a number above 0 and at most 100");
+                    continue;
+                }
+                if (k == "atrMult") { p.AtrMult = x; p.AtrMultText = raw; } else if (k == "firstMinR") { p.FirstMinR = x; p.FirstMinRText = raw; } else { p.FirstCapR = x; p.FirstCapRText = raw; }
+            }
+            if (d.ContainsKey("firstLevels"))
+            {
+                string fl = S(d, "firstLevels");
+                if (fl != null && FirstLevelsRx.IsMatch(fl)) p.FirstLevels = fl;
+                else if (p.BadManaged == null) p.BadManaged = "firstLevels must be up to ten prices joined by ; (the prior day's levels, \"\" for none)";
+            }
             // 0.6.0: sizes "5,3,4" (whole numbers in seat order) and seatsRev (a whole number)
             if (d.ContainsKey("sizes"))
             {
@@ -3987,6 +4019,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             return null;
         }
         private static readonly Regex SizesRx = new Regex("^(?:0|[1-9][0-9]{0,5})(?:,(?:0|[1-9][0-9]{0,5})){0,63}$");
+        private static readonly Regex FirstLevelsRx = new Regex("^([0-9]{1,9}(\\.[0-9]{1,10}){0,1}(;[0-9]{1,9}(\\.[0-9]{1,10}){0,1}){0,9}){0,1}$");   // 0.7.0: as ChartBridgeOrders reads t1Prior
 
         private void OnPlan(Dictionary<string, Val> d)
         {
@@ -4036,6 +4069,9 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (p.TimeStopSec > 0) t += " time stop " + p.TimeStopSec + "s";
             if (p.PriceStop) t += " stop at " + p.StopAtText + (p.TargetRText != null ? ", target " + p.TargetRText + "R" : "") + (p.FirstRText != null ? ", first " + p.FirstRText + "R" : "") +
                                   (p.SecondRText != null ? ", second " + p.SecondRText + "R" : "") + (p.BeRText != null ? ", break-even " + p.BeRText + "R" : "") + " from each fill";   // 0.7.0
+            if (p.LevelPick) t += " first at the nearest level (at least " + (p.FirstMinRText ?? "?") + "R, else " + (p.FirstCapRText ?? "?") + "R; prior levels " + (p.FirstLevels ?? "?") + ")";   // 0.7.0, the live pieces 4
+            if (p.RangeTicks > 0) t += " Range " + p.RangeTicks + " trail " + p.RangeBehind + " behind";
+            if (p.AtrMinutes > 0) t += " ATR trail " + (p.AtrMultText ?? "?") + " x ATR(14) of " + p.AtrMinutes + " minute bars";
             return t;
         }
 
@@ -4274,11 +4310,11 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (split)
             {
                 if (p.FirstTicks < 1 || p.FirstQty < 1) return "firstTicks and firstQty go together (a split: both whole numbers of 1 or more)";
-                if (p.TargetTicks < 1) return "a split needs a target for the rest (targetTicks 1 or more)";
+                if (p.TargetTicks < 1 && p.RangeTicks < 1) return "a split needs a target for the rest (targetTicks 1 or more), or a Range trail on the rest (rangeTicks)";
                 if (thirds && (p.SecondTicks < 1 || p.SecondQty < 1)) return "secondTicks and secondQty go together (thirds: both whole numbers of 1 or more)";
                 int last = thirds ? p.SecondTicks : p.FirstTicks;
                 if (thirds && p.SecondTicks <= p.FirstTicks) return "secondTicks must be beyond firstTicks";
-                if (p.TargetTicks <= last) return "targetTicks must be beyond " + (thirds ? "secondTicks" : "firstTicks") + " (the rest's target is the farthest)";
+                if (p.TargetTicks > 0 && p.TargetTicks <= last) return "targetTicks must be beyond " + (thirds ? "secondTicks" : "firstTicks") + " (the rest's target is the farthest)";
                 int need = p.FirstQty + (thirds ? p.SecondQty : 0);
                 foreach (int n in sizes)
                     if (n > 0 && n <= need) return "a split needs more contracts than its first targets take (" + need + "): a size of " + n + " leaves none for the rest";
@@ -4300,13 +4336,61 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (!double.IsNaN(p.FirstR) && !double.IsNaN(p.SecondR) && !(p.SecondR > p.FirstR)) return "secondR must be beyond firstR";
                 double inner = !double.IsNaN(p.SecondR) ? p.SecondR : p.FirstR;
                 if (!double.IsNaN(inner) && !double.IsNaN(p.TargetR) && !(p.TargetR > inner)) return "targetR must be beyond " + (!double.IsNaN(p.SecondR) ? "secondR" : "firstR") + " (the rest's target is the farthest)";
-                if (p.FirstTicks > 0 && (double.IsNaN(p.FirstR) != double.IsNaN(p.TargetR) || (p.SecondTicks > 0 && double.IsNaN(p.SecondR) != double.IsNaN(p.FirstR))))
+                bool firstInR = !double.IsNaN(p.FirstR) || p.LevelPick, restInR = !double.IsNaN(p.TargetR) || p.TargetTicks < 1;   // 0.7.0: the nearest level is in R; a bare rest has no target
+                if (p.FirstTicks > 0 && (firstInR != restInR || (p.SecondTicks > 0 && double.IsNaN(p.SecondR) == firstInR)))
                     return "with stopPrice a split's targets are all in R or all in ticks (firstR, secondR and targetR together)";
             }
+            string four = PiecesFourProblem(p, split);
+            if (four != null) return four;
             if (p.Managed && !ChartBridgeOrders.AgentStrategiesOn) return "managed exits need Order Strategies on (strategies = on in config.txt)";
             if (maxBracket > 0 && (p.FirstTicks > maxBracket || p.SecondTicks > maxBracket || p.BeTicks > maxBracket)) return "firstTicks, secondTicks and beTicks must be at most " + maxBracket + " (maxBracketTicks in config.txt)";
             if (p.TimeStopSec > 0 && (p.TimeStopSec < ChartBridgeAgents.TimeStopMinSec || p.TimeStopSec > ChartBridgeAgents.TimeStopMaxSec))
                 return "timeStopSec must be from " + ChartBridgeAgents.TimeStopMinSec + " to " + ChartBridgeAgents.TimeStopMaxSec + " seconds";
+            return null;
+        }
+
+        // 0.7.0, the live pieces 4 (Anthony 2026-12-03, "Exact, but keep 500 ms"): part of check 4. Each piece only as the engine runs it,
+        // and only while ChartBridge holds the engine's own bars and levels for the root (else refused by name, with the condition):
+        //  - the Range trail: rangeTicks 40 (the engine's Range 40) with rangeBehind; its arm is beTicks (with beR, from a stop at a price)
+        //    or a split's first fill (the rest then trails with no target: targetTicks 0, under the agent's own No target rule, check 4);
+        //    ChartBridge's Range 40 bars proven (the session's first trade seen while running, or a swing of more than 40 ticks each way);
+        //  - the ATR trail: atrBarMinutes 1 or 5 with atrMult; alone (no split, no break-even, no Range trail); ChartBridge saw the session
+        //    open (its first trade, at or after 18:00 New York) and every trade since (no restart, no feed drop): an ATR(14) from the
+        //    session's first bar cannot be rebuilt part way;
+        //  - the first target at the nearest level: firstLevels, firstMinR and firstCapR together, on a split (firstTicks and firstQty,
+        //    no firstR) with stopPrice; the session's own levels (VWAP, the developing POC, the overnight, the initial balance) under the
+        //    ATR trail's condition.
+        private string PiecesFourProblem(Plan p, bool split)
+        {
+            bool range = p.RangeTicks > 0 || p.RangeBehind >= 0, atr = p.AtrMinutes > 0 || !double.IsNaN(p.AtrMult);
+            string root = (p.Root ?? "").ToUpperInvariant();
+            if (range)
+            {
+                if (p.RangeTicks < 1 || p.RangeBehind < 0) return "rangeTicks and rangeBehind go together (the Range trail)";
+                if (p.RangeTicks != 40) return "rangeTicks must be 40: ChartBridge builds the engine's own Range bars of 40 ticks only";
+                if (p.RangeBehind > ChartBridgeOrders.BarTrailOffsetMax) return "rangeBehind must be at most " + ChartBridgeOrders.BarTrailOffsetMax + " ticks";
+                if (!split && p.BeTicks < 1) return "a Range trail needs its arm: beTicks (break-even, then the trail) or a split (the rest trails once the first target fills)";
+                if (p.Kind == "stopLimit") return "a Range trail goes on a limit, stop or market plan (not a stop-limit)";
+                if (!ChartBridgeOrders.EngRangeProven(root))
+                    return "the Range 40 trail needs ChartBridge's own Range 40 bars for " + root + ", which hold from the session's first trade seen while running, or from a swing of more than 40 ticks each way: not yet (ChartBridge started or lost the feed after the session opened)";
+            }
+            if (atr)
+            {
+                if (p.AtrMinutes < 1 || double.IsNaN(p.AtrMult)) return "atrBarMinutes and atrMult go together (the ATR trail)";
+                if (p.AtrMinutes != 1 && p.AtrMinutes != 5) return "atrBarMinutes must be 1 or 5";
+                if (split || p.BeTicks > 0 || range) return "the ATR trail goes alone: no split, no beTicks and no Range trail on the same plan";
+                if (!ChartBridgeOrders.EngSessionProven(root, p.AtrMinutes))
+                    return "the ATR trail needs the session's own " + p.AtrMinutes + " minute bars for " + root + " from the session's first trade: ChartBridge did not see this session open and every trade since (it started, restarted or lost the feed after 18:00 New York)";
+            }
+            if (p.LevelPick)
+            {
+                if (p.FirstLevels == null || double.IsNaN(p.FirstMinR) || double.IsNaN(p.FirstCapR)) return "firstLevels, firstMinR and firstCapR go together (the first target at the nearest level)";
+                if (!split) return "the first target at the nearest level goes on a split (firstTicks and firstQty)";
+                if (!double.IsNaN(p.FirstR)) return "firstR and the nearest level are refused together: one first target";
+                if (!(p.FirstCapR > p.FirstMinR)) return "firstCapR must be beyond firstMinR";
+                if (!ChartBridgeOrders.EngSessionProven(root, 1))
+                    return "the first target at the nearest level needs the session's own levels for " + root + " (VWAP, the developing POC, the overnight and the initial balance) from the session's first trade: ChartBridge did not see this session open and every trade since (it started, restarted or lost the feed after 18:00 New York)";
+            }
             return null;
         }
 
@@ -4324,8 +4408,14 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (p.FirstTicks > 0)
             {
                 b.Append(",\"t1\":").Append(p.FirstTicks).Append(",\"t1Qty\":").Append(p.FirstQty).Append(RText("t1R", p.FirstRText));
-                if (p.SecondTicks > 0) b.Append(",\"t2\":").Append(p.SecondTicks).Append(",\"t2Qty\":").Append(p.SecondQty).Append(RText("t2R", p.SecondRText)).Append(",\"t3\":").Append(p.TargetTicks).Append(RText("t3R", p.TargetRText));
-                else b.Append(",\"t2\":").Append(p.TargetTicks).Append(RText("t2R", p.TargetRText));
+                if (p.LevelPick) b.Append(",\"t1MinR\":").Append(p.FirstMinRText).Append(",\"t1CapR\":").Append(p.FirstCapRText).Append(",\"t1Prior\":").Append(CbJson.Str(p.FirstLevels));   // 0.7.0, pieces 4
+                if (p.SecondTicks > 0)
+                {
+                    b.Append(",\"t2\":").Append(p.SecondTicks).Append(",\"t2Qty\":").Append(p.SecondQty).Append(RText("t2R", p.SecondRText));
+                    if (p.TargetTicks > 0) b.Append(",\"t3\":").Append(p.TargetTicks).Append(RText("t3R", p.TargetRText));
+                }
+                else if (p.TargetTicks > 0) b.Append(",\"t2\":").Append(p.TargetTicks).Append(RText("t2R", p.TargetRText));
+                if (p.TargetTicks < 1) b.Append(",\"restBare\":true");   // 0.7.0, pieces 4: the rest trails with no target
                 b.Append(",\"firstBe\":true");
             }
             else
@@ -4333,6 +4423,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (p.TargetTicks > 0) b.Append(",\"t1\":").Append(p.TargetTicks).Append(",\"t1Share\":100").Append(RText("t1R", p.TargetRText));
                 if (p.BeTicks > 0) b.Append(",\"beAfter\":").Append(p.BeTicks).Append(",\"bePlus\":0").Append(RText("beR", p.BeRText));   // 0.7.0: none with a stop at a price alone
             }
+            if (p.RangeTicks > 0) b.Append(",\"rangeTrail\":").Append(p.RangeTicks).Append(",\"rangeBehind\":").Append(p.RangeBehind);   // 0.7.0, pieces 4
+            if (p.AtrMinutes > 0) b.Append(",\"atrTrail\":").Append(p.AtrMinutes).Append(",\"atrMult\":").Append(p.AtrMultText);
             return b.Append("}}").ToString();
         }
 
@@ -6178,6 +6270,9 @@ namespace NinjaTrader.NinjaScript.AddOns
             foreach (KeyValuePair<string, string> r in new[] { new KeyValuePair<string, string>("targetR", p.TargetRText), new KeyValuePair<string, string>("firstR", p.FirstRText),
                                                                new KeyValuePair<string, string>("secondR", p.SecondRText), new KeyValuePair<string, string>("beR", p.BeRText) })
                 if (r.Value != null) b.Append(",\"").Append(r.Key).Append("\":").Append(r.Value);
+            if (p.RangeTicks > 0) b.Append(",\"rangeTicks\":").Append(p.RangeTicks).Append(",\"rangeBehind\":").Append(p.RangeBehind);   // 0.7.0, pieces 4
+            if (p.AtrMinutes > 0) b.Append(",\"atrBarMinutes\":").Append(p.AtrMinutes).Append(",\"atrMult\":").Append(p.AtrMultText ?? "null");
+            if (p.LevelPick) b.Append(",\"firstLevels\":").Append(Str(p.FirstLevels)).Append(",\"firstMinR\":").Append(p.FirstMinRText ?? "null").Append(",\"firstCapR\":").Append(p.FirstCapRText ?? "null");
             return b.ToString();
         }
 
@@ -6237,7 +6332,11 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (inst == null) continue;
                 if (!first) ins.Append(','); first = false;
                 ins.Append("{\"root\":").Append(CbJson.Str(root)).Append(",\"name\":").Append(CbJson.Str(inst.FullName)).Append(",\"tick\":").Append(CbJson.Num(inst.MasterInstrument.TickSize))
-                   .Append(",\"pointValue\":").Append(CbJson.Num(inst.MasterInstrument.PointValue)).Append('}');
+                   .Append(",\"pointValue\":").Append(CbJson.Num(inst.MasterInstrument.PointValue))
+                   // 0.7.0, the live pieces 4: whether ChartBridge holds the engine's own bars for this root now (the Range 40 bars; the
+                   // session's 1 and 5 minute bars and its levels, from its first trade), so a runner refuses those plans by name too
+                   .Append(",\"rangeBars\":").Append(ChartBridgeOrders.EngWelcome(root, false) ? "true" : "false")
+                   .Append(",\"sessionBars\":").Append(ChartBridgeOrders.EngWelcome(root, true) ? "true" : "false").Append('}');
             }
             ins.Append(']');
             return "{\"type\":\"welcome\",\"version\":" + CbJson.Str(ChartBridgeServer.Version) + ",\"agent\":" + CbJson.Str(Id) + ",\"mode\":" + CbJson.Str(m) + ",\"account\":" + ChartBridgeBranches.Json(Account) +
