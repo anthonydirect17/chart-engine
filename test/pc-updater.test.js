@@ -144,6 +144,16 @@ test('ChartBridge copies itself (plan step 5): only through the copy gate, asked
     "if (-not $e.known) { return (New-GateAnswer 'unknown'"]) assert.ok(gate.includes(t), 'could not tell waits: ' + t);
   // review 2 item 3: the editor read twice, both must say closed: ChartBridge's own window list (copyGate editor) and the titles
   // from outside; either open waits as editor_open, the field missing or not "closed" (or the titles not read) waits as unknown
+  assert.ok(gate.includes('$d = Read-Diag -CopyGate'), 'the gate asks /diag with the flag');
+  const rd = body('function Read-Diag(', 'function Get-DiagVersion');
+  assert.match(rd, /if \(\$CopyGate\) \{ \$url \+= '\?copyGate=1' \}/, 'the flag is ?copyGate=1');
+  assert.strictEqual([...src.matchAll(/Read-Diag -CopyGate/g)].length, 1, 'only the copy gate asks for the editor read');
+  // ChartBridge reads the editor (its UI thread) only for /diag?copyGate=1; a plain /diag says "not asked"
+  const cb = read('nt8/ChartBridge.cs');
+  assert.match(cb, /if \(path == "\/diag" && ctx\.Request\.QueryString\["copyGate"\] == "1"\) \{ ServeText\(ctx, DiagJsonForGate\(\), "application\/json"\); return; \}/);
+  assert.match(cb, /CopyGateJson\(diagAsksEditor\)/);
+  assert.match(cb, /CbJson\.Str\(askEditor \? EditorState\(\) : "not asked"\)/);
+  assert.strictEqual([...cb.matchAll(/(?<!string )EditorState\(\)/g)].length, 1, 'one call of the editor read (besides its own definition)');
   const edOrder = ["$ed = Get-Field $g 'editor' $null", "if (($ed -is [string]) -and $ed -eq 'open') { return (New-GateAnswer 'editor_open'",
     "if ($e.known -and $e.open) { return (New-GateAnswer 'editor_open'", "if (-not (($ed -is [string]) -and $ed -ceq 'closed')) { return (New-GateAnswer 'unknown'",
     "if (-not $e.known) { return (New-GateAnswer 'unknown'", "return (New-GateAnswer ''"].map(t => gate.indexOf(t));

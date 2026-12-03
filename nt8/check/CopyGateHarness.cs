@@ -18,7 +18,7 @@ public static class CopyGateHarness
     const BindingFlags PI = BindingFlags.NonPublic | BindingFlags.Instance;
 
     static Account NewAccount(string name, ConnectionStatus st) { Account a = new Account { Name = name, Connection = new Connection { Status = st } }; Account.All.Add(a); return a; }
-    static string Gate() { return ChartBridgeServer.CopyGateJson(); }
+    static string Gate() { return ChartBridgeServer.CopyGateJson(true); }   // as the updater asks (/diag?copyGate=1)
     static void Want(string want, string what) { string got = Gate(); Check(got == want, "copyGate " + what + ": " + got + " (want " + want + ")"); }
     // flat, nothing armed, the editor closed: only listed and notKnown vary
     static string Flat(int listed, int notKnown) { return "{\"listed\":" + listed + ",\"notKnown\":" + notKnown + ",\"positions\":0,\"working\":0,\"botArmed\":false,\"agentsArmed\":0,\"editor\":\"closed\"}"; }
@@ -142,7 +142,8 @@ public static class CopyGateHarness
     }
 
     // Review 2 item 1: an account whose connection never came up this run (after NinjaTrader's start, or an F5) is not listed by
-    // NinjaTrader and was never seen Connected; ChartBridge still knows it from its saved files, so it is not known (wait).
+    // NinjaTrader and was never seen Connected; ChartBridge still knows it from its saved files, so it is not known (wait), when
+    // it is ticked to trade, a group seat or the personal pick (Anthony 2026-12-03: "Ignore unticked accounts").
     static void SavedFiles(Account evalA, Account fundedB, Account sim)
     {
         ChartBridgeSwitches.Note("accountChecks", "on");   // its default (accounts.txt and accounts-detail.txt are read only with it on)
@@ -153,12 +154,14 @@ public static class CopyGateHarness
 
         Files(three + "trade\t" + t + "\tFUNDED-C\n", null, null, null); Start();
         Want(Flat(3, 1), "a checkmarked account in accounts.txt that NinjaTrader does not list (its connection never came up this run): not known");
-        Files(three + "off\t" + t + "\tFUNDED-C\n", null, null, null); Start();
-        Want(Flat(3, 1), "an account off in accounts.txt, not listed: not known (its positions cannot be seen)");
+        Files(three + "off\t" + t + "\tFUNDED-C\n", "connected\t" + t + "\tFUNDED-C\n", null, null); Start();
+        Want(Flat(3, 0), "Anthony 2026-12-03, Ignore unticked accounts: an account unticked (off) in accounts.txt, not listed, never holds the copy");
         Files(three + "archived\t" + t + "\tOLD-D\n", "connected\t" + t + "\tOLD-D\n", null, null); Start();
-        Want(Flat(3, 0), "an archived account (Anthony's: this one is done) never holds the copy, in accounts.txt or accounts-detail.txt");
+        Want(Flat(3, 0), "an archived account never holds the copy, in accounts.txt or accounts-detail.txt");
         Files(three, "connected\t" + t + "\tEVAL-E\n", null, null); Start();
-        Want(Flat(3, 1), "an account accounts-detail.txt saw Connected, not listed now: not known");
+        Want(Flat(3, 0), "an account only in accounts-detail.txt (seen Connected once), not listed now: never counts");
+        Files(three, "not a detail file\n", null, null); Start();
+        Want(Flat(3, 0), "an accounts-detail.txt that is not ChartBridge's: nothing it holds counts, so nothing is added");
         Files(three, null, ChartBridgeGroups.Header + "\n#\ngroup\tg1\tLucid\ton\t-\t2000\teod\t-\t50000\t-\nmember\tPA-F\tg1\nmember\tEVAL-A\tg1\n", null); Start();
         Want(Flat(3, 1), "a group seat NinjaTrader does not list: not known (a listed seat is not)");
         ChartBridgeFiles.SavePersonalAccount(Path.Combine(folder, "personal-account.txt"), "LIVE-G"); Start();
@@ -209,6 +212,17 @@ public static class CopyGateHarness
         Check(Gate().EndsWith(",\"editor\":\"open\"}"), "copyGate says the editor is open: " + Gate());
         ChartBridgeServer.EditorWindowsHook = () => null;
         Check(Gate().EndsWith(",\"editor\":\"unknown\"}"), "copyGate says unknown when the windows cannot be read: " + Gate());
+        // a plain /diag (the page, once a minute) never reads the windows: the UI thread is not touched, editor "not asked"
+        int reads = 0;
+        ChartBridgeServer.EditorWindowsHook = () => { reads++; return new List<string[]>(ClosedWindows); };
+        string plain = ChartBridgeServer.CopyGateJson(false);
+        Check(reads == 0 && plain.EndsWith(",\"editor\":\"not asked\"}"), "copyGate not asked for: the windows are not read (" + reads + " reads): " + plain);
+        string diag = (string)typeof(ChartBridgeServer).GetMethod("DiagJson", PS).Invoke(null, null);
+        Check(reads == 0 && diag.Contains("\"editor\":\"not asked\"}"), "a plain /diag reads no window: " + reads + " reads");
+        string asked = (string)typeof(ChartBridgeServer).GetMethod("DiagJsonForGate", PS).Invoke(null, null);
+        Check(reads == 1 && asked.Contains("\"editor\":\"closed\"}"), "/diag?copyGate=1 reads them once: " + reads + " reads");
+        diag = (string)typeof(ChartBridgeServer).GetMethod("DiagJson", PS).Invoke(null, null);
+        Check(reads == 1 && diag.Contains("\"editor\":\"not asked\"}"), "the ask ends with its answer: a plain /diag after it reads no window");
         ChartBridgeServer.EditorWindowsHook = null;
     }
 }

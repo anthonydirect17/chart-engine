@@ -2816,6 +2816,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     await RunClient(wsc.WebSocket, token, origin);
                     return;
                 }
+                if (path == "/diag" && ctx.Request.QueryString["copyGate"] == "1") { ServeText(ctx, DiagJsonForGate(), "application/json"); return; }   // 0.6.27 (review 2): the PC updater's ask also reads the NinjaScript Editor (NinjaTrader's UI thread)
                 if (path == "/diag") { ServeText(ctx, DiagJson(), "application/json"); return; }
                 if (path == "/session")   // same origin only: no CORS headers; and only when asked for by the localhost name (a second guard against DNS rebinding)
                 {
@@ -6656,11 +6657,17 @@ namespace NinjaTrader.NinjaScript.AddOns
         }
 
         // GET /diag: what ChartBridge sees, for checking why fills do or do not arrive. This PC only.
+        // 0.6.27 (review 2): /diag?copyGate=1, the PC updater's ask: the same answer, and copyGate also reads the NinjaScript Editor on
+        // NinjaTrader's UI thread (at most EditorWaitMs). A plain /diag (the page reads it once a minute) never touches that thread:
+        // its copyGate says "editor":"not asked". The flag is this request's thread's own (DiagJson runs start to end on it).
+        [ThreadStatic] private static bool diagAsksEditor;
+        private static string DiagJsonForGate() { diagAsksEditor = true; try { return DiagJson(); } finally { diagAsksEditor = false; } }
+
         private static string DiagJson()
         {
             StringBuilder b = new StringBuilder("{");
             b.Append("\"version\":").Append(CbJson.Str(Version));
-            b.Append(",\"copyGate\":").Append(CopyGateJson());   // 0.6.27 (plan step 5): what the PC updater asks before it copies a ChartBridge by itself
+            b.Append(",\"copyGate\":").Append(CopyGateJson(diagAsksEditor));   // 0.6.27 (plan step 5): what the PC updater asks before it copies a ChartBridge by itself
             b.Append(",\"clockOffsetMs\":").Append(CbJson.Num3(ChartBridgeTime.UtcMs(DateTime.UtcNow) - ChartBridgeTime.NowUtcMs()));
             b.Append(",\"pcClock\":").Append(ChartBridgeClock.DiagJson());   // 0.5.6: this PC's clock against a time server (clockOffsetMs is ChartBridge's own clock against the PC's)
             b.Append(",\"fillEventsDelivered\":").Append(Interlocked.Read(ref eventNew));
@@ -6717,17 +6724,19 @@ namespace NinjaTrader.NinjaScript.AddOns
         // decides, and anything it cannot read makes it wait.
         //   listed: the accounts NinjaTrader lists now (Backtest and Playback never count).
         //   notKnown (review 2 item 1): listed accounts not Connected now, and every account ChartBridge knows of that NinjaTrader
-        //     does not list now (seen Connected this run, accounts.txt but archived, accounts-detail.txt, a group seat, the personal
-        //     pick: ChartBridgeAccounts.KnownNotListed), plus one for each of those files that exists and could not be read:
-        //     their positions and orders cannot be seen.
+        //     does not list now (seen Connected this run, ticked to trade in accounts.txt, a group seat, the personal pick; an
+        //     unticked one never, Anthony 2026-12-03: ChartBridgeAccounts.KnownNotListed), plus one for each of those files that
+        //     exists and could not be read: their positions and orders cannot be seen.
         //   positions: Connected accounts with a position in any contract (long, short or a quantity).
         //   working: Connected accounts with an order that may still fill (any state that is not done).
         //   botArmed: the personal bot in any mode but shadow. agentsArmed: agents in any mode but shadow, or about to get a
         //     saved Auto back.
         //   editor (review 2 item 3): "open", "closed" or "unknown": a NinjaScript Editor window of this NinjaTrader, read from
-        //     inside it (EditorState). The updater copies only on "closed", and reads the windows' titles from outside as well.
+        //     inside it (EditorState), only when asked (askEditor: /diag?copyGate=1, the updater's ask); else "not asked", and
+        //     NinjaTrader's UI thread is not touched. The updater copies only on "closed", and reads the windows' titles from
+        //     outside as well.
         // Read only: it places, changes and cancels nothing. A failure is said as {"error":...} (the updater then waits).
-        internal static string CopyGateJson()
+        internal static string CopyGateJson(bool askEditor)
         {
             try
             {
@@ -6752,7 +6761,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 return "{\"listed\":" + listed.ToString(CultureInfo.InvariantCulture) + ",\"notKnown\":" + notKnown.ToString(CultureInfo.InvariantCulture) +
                        ",\"positions\":" + positions.ToString(CultureInfo.InvariantCulture) + ",\"working\":" + working.ToString(CultureInfo.InvariantCulture) +
                        ",\"botArmed\":" + (bot ? "true" : "false") + ",\"agentsArmed\":" + agents.ToString(CultureInfo.InvariantCulture) +
-                       ",\"editor\":" + CbJson.Str(EditorState()) + "}";
+                       ",\"editor\":" + CbJson.Str(askEditor ? EditorState() : "not asked") + "}";
             }
             catch (Exception ex) { return "{\"error\":" + CbJson.Str(ex.Message) + "}"; }
         }

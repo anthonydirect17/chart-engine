@@ -753,8 +753,11 @@ function Get-ChartBridgePort {
 # GET http://localhost:<port>/diag: read only, answered to a program on this PC (ChartBridge checks the source
 # address first; /diag needs no PIN and no Origin). The Host must be localhost:<port> (HttpListener's prefix).
 # Returns @{ ok; doc (the answer as a hashtable); detail }. Its account names are never logged or saved by this tool.
-function Read-Diag {
+# -CopyGate asks /diag?copyGate=1: only then does ChartBridge read the NinjaScript Editor on NinjaTrader's UI thread (at most
+# 1 s); a plain /diag says copyGate's editor "not asked" (review 2).
+function Read-Diag([switch]$CopyGate) {
   $url = "http://localhost:$(Get-ChartBridgePort)/diag"
+  if ($CopyGate) { $url += '?copyGate=1' }
   try {
     $req = [System.Net.HttpWebRequest]::Create($url)
     $req.Method = 'GET'
@@ -851,11 +854,12 @@ function Get-CompiledChartBridge($State) {
 #     later; an older one does not say, so it waits until one hand -InstallChartBridge brings 0.6.27). Counts only, never a
 #     name. NinjaTrader listing no account, or an account not connected now (or known to ChartBridge and not listed), is
 #     could not tell. Armed: the personal bot in any mode but Shadow; an agent (a lane's trader, the runner) in
-#     any mode but Shadow or about to get a saved Auto back. Not connected now counts every account ChartBridge knows from its
-#     saved files that NinjaTrader does not list (a connection that never came up), and a saved file it could not read.
+#     any mode but Shadow or about to get a saved Auto back. Not connected now counts every account ChartBridge knows is ticked
+#     to trade, a group seat or the personal pick that NinjaTrader does not list (a connection that never came up), and a
+#     saved file it could not read; an unticked one never (Anthony 2026-12-03).
 #   - the NinjaScript Editor closed (an open editor compiles as soon as a file in AddOns changes), read twice and both must say
-#     closed: from inside NinjaTrader, ChartBridge's own window list (copyGate's editor: "closed"; "open", "unknown", missing
-#     or anything else waits), and from outside, the titles of NinjaTrader's windows (Get-EditorState). Either says open:
+#     closed: from inside NinjaTrader, ChartBridge's own window list, read only when asked (/diag?copyGate=1, always asked
+#     here; copyGate's editor: "closed"; "open", "unknown", "not asked", missing or anything else waits), and from outside, the titles of NinjaTrader's windows (Get-EditorState). Either says open:
 #     editor_open; either cannot tell: unknown.
 # Read only. Returns @{ ok; code; why }: code '' (go), 'not_flat', 'bot_armed', 'editor_open' or 'unknown'. The code alone
 # goes into www\update.json (the page words it); the why, with counts only, into update.log and status.json.
@@ -870,7 +874,7 @@ function Get-GateCount($Gate, [string]$Name) {
 }
 
 function Get-CopyGate {
-  $d = Read-Diag
+  $d = Read-Diag -CopyGate
   if (-not $d.ok) { return (New-GateAnswer 'unknown' "could not tell: $($d.detail)") }
   $v = [string](Get-Field $d.doc 'version' '')
   $g = Get-Field $d.doc 'copyGate'

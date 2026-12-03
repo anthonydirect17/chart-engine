@@ -353,12 +353,14 @@ namespace NinjaTrader.NinjaScript.AddOns
         }
 
         // 0.6.27 (plan step 5; review 2 item 1): how many accounts ChartBridge knows of are not among `listed` (the names NinjaTrader
-        // lists now): seen Connected this run; in accounts.txt (a checkmark or off; archived is Anthony's "this one is done", so it
-        // never holds the copy); seen Connected by accounts-detail.txt (archived ones aside); a group seat in groups.txt (a member,
-        // its own rules or a personal line); the personal pick. A connection that never came up this run lists none of its
-        // accounts, so their positions and orders cannot be seen: the PC updater's copy gate (/diag copyGate) counts them as not
-        // known. A saved file that exists and could not be read counts as one more (what it names is not known). Backtest and
-        // Playback never count. Never a name out.
+        // lists now): seen Connected this run; ticked to trade in accounts.txt; a group seat in groups.txt (a member, its own rules
+        // or a personal line); the personal pick. A connection that never came up this run lists none of its accounts, so their
+        // positions and orders cannot be seen: the PC updater's copy gate (/diag copyGate) counts them as not known. Anthony
+        // 2026-12-03 ("Ignore unticked accounts": "An account unticked on ChartBridge's Accounts tab (off, not trading) never holds
+        // the copy; only ticked ones it can't see do. Less upkeep; a little less strict."): an account only off in accounts.txt,
+        // or only in accounts-detail.txt, never counts; archived never does. accounts.txt, groups.txt or personal-account.txt
+        // existing and not readable counts as one more each (what it names is not known). Backtest and Playback never count.
+        // Never a name out.
         public static int KnownNotListed(ICollection<string> listed)
         {
             HashSet<string> known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -366,10 +368,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             lock (Mem)
             {
                 known.UnionWith(EverConnected);
-                foreach (Rec r in Recs.Values) if (r.State != "archived") known.Add(r.Name);
-                foreach (string n in ConnectedAt.Keys) { Rec r; if (!(Recs.TryGetValue(n, out r) && r.State == "archived")) known.Add(n); }
+                foreach (Rec r in Recs.Values) if (r.State == "trade") known.Add(r.Name);   // ticked only (Anthony 2026-12-03)
                 if (readError != null) unread++;
-                if (detailReadError) unread++;
             }
             bool seatsUnread;
             known.UnionWith(ChartBridgeGroups.SeatAccounts(out seatsUnread));

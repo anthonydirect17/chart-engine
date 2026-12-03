@@ -78,8 +78,10 @@ function Show-Toast([string]$Title, [string]$Text) { $script:Toasts += $Text; re
 # Plan step 5: what /diag answers to the copy gate (Read-Diag; $null: ChartBridge not running), and from the second read on
 # FakeGateLater when set (the gate asked again just before the first replace); the NinjaScript Editor as Get-EditorState
 # reads it.
-$script:FakeGateDoc = $null; $script:FakeGateLater = $null; $script:FakeGateReads = 0
-function Read-Diag {
+$script:FakeGateDoc = $null; $script:FakeGateLater = $null; $script:FakeGateReads = 0; $script:GateReadsPlain = 0
+# review 2: the copy gate always asks with -CopyGate (/diag?copyGate=1); a read without it is counted (none is wanted)
+function Read-Diag([switch]$CopyGate) {
+  if (-not $CopyGate) { $script:GateReadsPlain++ }
   $script:FakeGateReads++
   $d = $script:FakeGateDoc
   if ($script:FakeGateLater -and $script:FakeGateReads -gt 1) { $d = $script:FakeGateLater }
@@ -1599,6 +1601,7 @@ Test 'ChartBridge copies itself: could not tell always waits (no /diag, a ChartB
     @{ doc = (New-Gate @{ notKnown = 1 }); why = '1 account\(s\) not connected now'; what = 'an account not connected' },
     @{ doc = (New-Gate @{ editor = $null }); why = 'NinjaScript Editor is open: ChartBridge could not read its own windows \(/diag copyGate editor: missing\)'; what = 'copyGate without editor' },
     @{ doc = (New-Gate @{ editor = 'unknown' }); why = 'ChartBridge could not read its own windows \(/diag copyGate editor: unknown\)'; what = 'ChartBridge could not read its windows' },
+    @{ doc = (New-Gate @{ editor = 'not asked' }); why = '\(/diag copyGate editor: not asked\)'; what = 'a /diag that was not asked for the editor' },
     @{ doc = (New-Gate @{ editor = 'Closed' }); why = 'copyGate editor: Closed\)'; what = 'an editor word not exactly closed' },
     @{ doc = (New-Gate @{ editor = $false }); why = 'copyGate editor: False\)'; what = 'an editor that is not a word' })
   foreach ($c in $cases) {
@@ -1613,6 +1616,7 @@ Test 'ChartBridge copies itself: could not tell always waits (no /diag, a ChartB
   Assert ((Get-AddOnsPrint) -eq $before -and (Get-PrevAddOnsCount) -eq $kept) 'AddOns and the kept sets unchanged by every wait'
   Assert (@(Get-ChildItem -LiteralPath $script:P.AddOns -Filter '*.upd-tmp').Count -eq 0) 'no temporary file'
   Assert ((Get-Hash (Join-Path $script:P.Bin 'update-pc.ps1')) -eq $pinBefore) 'the task''s updater unchanged'
+  Assert ($script:GateReadsPlain -eq 0) "every copy gate read asked with ?copyGate=1 ($($script:GateReadsPlain) without)"
   $script:FakeEditor = @{ known = $true; open = $false; detail = 'stub: no NinjaScript Editor window' }
 }
 Test 'ChartBridge copies itself: not flat, a working order, the personal bot or an agent armed, the NinjaScript Editor open: each waits, naming why' {

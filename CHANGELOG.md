@@ -79,13 +79,15 @@ done by hand (an older ChartBridge cannot answer the gate); the page works with 
   - every account flat with no working order, and no bot armed: ChartBridge's own `/diag` `copyGate` (below). NinjaTrader
     listing no account, or an account not connected now, is could not tell. Not connected now (review 2) counts every
     account ChartBridge knows that NinjaTrader does not list, not only those seen this run: a connection that never came up
-    after a start or an F5 lists none of its accounts, so `accounts.txt` (unless archived), `accounts-detail.txt` (unless
-    archived), the group seats in `groups.txt` and the personal pick count too, and so does a saved file that could not be
-    read. An account gone for good waits the copy until it is archived on the Accounts tab. Armed: the personal bot in any mode but Shadow, or an agent (a lane's trader, the runner) in any mode but Shadow
+    after a start or an F5 lists none of its accounts, so an account ticked to trade in `accounts.txt`, the group seats in
+    `groups.txt` and the personal pick count too, and so does one of those files that could not be read. Anthony
+    2026-12-03 chose "Ignore unticked accounts": "An account unticked on ChartBridge's Accounts tab (off, not trading) never
+    holds the copy; only ticked ones it can't see do. Less upkeep; a little less strict." So an account only off in
+    `accounts.txt`, or known only from `accounts-detail.txt`, never counts, and an archived one never does. Armed: the personal bot in any mode but Shadow, or an agent (a lane's trader, the runner) in any mode but Shadow
     or about to get a saved Auto back;
   - the NinjaScript Editor closed (an open editor compiles as soon as a file in AddOns changes), read twice, and both must
-    say closed (review 2): from inside NinjaTrader, ChartBridge's own window list (`copyGate` `editor`, below; anything but
-    exactly "closed", or the field missing, is could not tell); and from outside, the titles of the top-level windows of
+    say closed (review 2): from inside NinjaTrader, ChartBridge's own window list (`copyGate` `editor`, below, asked for
+    with `/diag?copyGate=1`; anything but exactly "closed", "not asked" or the field missing included, is could not tell); and from outside, the titles of the top-level windows of
     NinjaTrader's process (`EnumWindows` and `GetWindowText`, which reads another process's title without asking its
     thread), where any window titled NinjaScript Editor, hidden ones too, is open, and not Windows, NinjaTrader not
     running, its windows not readable, or none titled is could not tell. Either read saying open waits as `editor_open`.
@@ -111,7 +113,8 @@ done by hand (an older ChartBridge cannot answer the gate); the page works with 
   `/diag` gains `copyGate`, counts only, never a name: `listed`, `notKnown`, `positions` (a position in any contract: long,
   short or a quantity), `working` (an order in any state that is not done), `botArmed`, `agentsArmed`, and `editor`
   ("open", "closed" or "unknown": its own window list, WPF's `Application.Windows` and NinjaTrader's `Globals.AllWindows`
-  when it has one, read on its UI thread for at most a second; a window is the editor by its type, a NinjaScript class
+  when it has one, read on its UI thread for at most a second, and only when asked, `/diag?copyGate=1`, the updater's
+  ask; a plain `/diag`, the page's once a minute, never touches the UI thread and says "not asked"; a window is the editor by its type, a NinjaScript class
   named Editor, or by its title, NinjaScript Editor; reached by reflection, so the file needs no new reference); a failure
   reads `{"error": ...}`. Read only: no order path change, nothing placed, changed or cancelled by asking, no window
   opened, closed or sent anything (`nt8/PROTOCOL.md`, Diagnostics).
@@ -122,20 +125,21 @@ done by hand (an older ChartBridge cannot answer the gate); the page works with 
   keeps its words "ready to install (flat, then F5)".
 - **Tests:** `nt8/check/CopyGateHarness.cs` (check:orders: every count, every order state, a lost connection, an account no
   longer listed, the bot in copilot and auto, an agent in auto or about to get Auto back, no name in the answer; review 2:
-  an account known only from `accounts.txt`, `accounts-detail.txt`, a group seat or the personal pick and not listed after
-  a start, archived ones not, a listed one not yet Connected counted once, each saved file unreadable; the editor by type,
-  by title, a window or the list not read, and "unknown" where there is no WPF);
+  an account ticked in `accounts.txt`, a group seat or the personal pick and not listed after a start counts; one unticked,
+  archived or only in `accounts-detail.txt` does not; a listed one not yet Connected counted once; each saved file
+  unreadable; the editor by type,
+  by title, a window or the list not read, "unknown" where there is no WPF, and a plain `/diag` reading no window);
   `test/pc-updater.tests.ps1` (could not tell in each form waits, each no waits with its code, the second ask replaces
   nothing, every yes copies once and records the kept set, a held file puts every file back and the next check copies it,
   the rollback hold, a hold that cannot be read holds every version, an older or the same ChartBridge never copies, the
-  editor's window titles, `copyGate` `editor` missing, unknown, not exactly closed or open, either read open; Windows: the
-  window list compiles and reads); `test/pc-updater.test.js` (the copy only through the gate and only from the update run, the second
+  editor's window titles, `copyGate` `editor` missing, unknown, not asked, not exactly closed or open, either read open,
+  every gate read asked with `?copyGate=1`; Windows: the window list compiles and reads); `test/pc-updater.test.js` (the copy only through the gate and only from the update run, the second
   ask before the first replace, the gate only reads, the served file carries the code only); `test/update-notice.test.js`.
 - **Before the first unattended copy, one check on each PC** (by hand, no trade involved; the editor test has only ever met
   made-up windows): after the hand install of 0.6.27 and F5, with NinjaTrader open and flat, open the NinjaScript Editor and
-  open `http://localhost:<port>/diag` in a browser: `copyGate` must say `"editor":"open"`; run `update-pc.ps1 status`:
+  open `http://localhost:<port>/diag?copyGate=1` in a browser: `copyGate` must say `"editor":"open"`; run `update-pc.ps1 status`:
   "copy gate:" must say "the NinjaScript Editor is open (... ChartBridge sees its window in NinjaTrader)". Close the editor
-  and look again: `/diag` must say `"editor":"closed"`, and "copy gate:" must no longer name the editor. If `/diag` says
+  and look again: `/diag?copyGate=1` must say `"editor":"closed"`, and "copy gate:" must no longer name the editor. If `/diag` says
   `"unknown"` or `"closed"` while the editor is open, ChartBridge copies nothing by itself on that PC until this is fixed
   (it waits, or the outside title read alone stands between the editor and a copy): tell Claude what it said.
 
