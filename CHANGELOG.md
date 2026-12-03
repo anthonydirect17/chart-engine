@@ -63,7 +63,7 @@
   `test/pc-updater.test.js`: the allowed git subcommands, the box job's name, useHttpPath read before the one ask, the
   token only after a 404 or 401 and then through the Actions API, one place that asks for it and one that sends it.
 
-## ChartBridge 0.6.28 and chart 1.65.0 (2026-12-03): plan fields for the spec runner: a stop entry, managed exits, a time stop, each fill by plan id
+## ChartBridge 0.7.0 and chart 1.67.0 (2026-12-03): plan fields for the spec runner: a stop entry, managed exits, a time stop, each fill by plan id
 
 In plain words: Bot-Lab's spec runner trades only what ChartBridge can place exactly as the backtest does (Bot-Lab law 9.2,
 "What trades live"). Its round 2 found that most of the library's builds need four things the agent channel did not have:
@@ -71,13 +71,13 @@ a stop entry, a split exit (part of the size off at a first target, the rest's s
 stop. ChartBridge now places and runs each of them itself, as plain code inside the trader's rules; the runner still only
 sends plans (law 9A.5, "No AI in the order path"), never flattens and never moves a stop. And every fill reaches the agent
 with its plan id and its commission, so the runner works out its own trade's result after commissions (Anthony 2026-12-03,
-"Backtest's way"). Nothing about how orders are sized changes, and Kill all is untouched. ChartBridge 0.6.28 is copied by
+"Backtest's way"). Nothing about how orders are sized changes, and Kill all is untouched. ChartBridge 0.7.0 is copied by
 the PC updater and needs F5 when flat; the page works with any ChartBridge from 0.6.2 (`live/COMPAT.json` `minChartBridge`
 stays 0.6.2).
 
 - **A stop entry** (`kind: "stop"`): a stop market at the plan's `price`, its stop and target ticks from each fill as a
   limit's, its `expireSec` as every entry's. A new trader rule, `stopEntry`, off by default and set on the page only (the
-  Agent tab's Stop entry switch, shown with ChartBridge 0.6.28 or later), as `marketEntry` is: without it the plan is refused
+  Agent tab's Stop entry switch, shown with ChartBridge 0.7.0 or later), as `marketEntry` is: without it the plan is refused
   ("a stop entry is not allowed by agent <id>'s rules"), and the order path refuses it by itself too (`MayStop`). The market
   already at or through the stop is refused at check 11, v2's gate 5 ("a buy stop must be above the last price ..."): the
   runner skips that entry (the backtest would fill at once; a stop through the market is no order NinjaTrader takes).
@@ -100,7 +100,7 @@ stays 0.6.2).
 - **Each fill to the agent** carries `planId` (the plan of the trade ChartBridge booked the fill to, a close made by hand on
   that trade included; null for a fill on no plan's trade) and `commission` (NinjaTrader's, null when not known). The
   pages' `exec` is unchanged.
-- **The page** (chart 1.65.0): the Agent tab's rules gain the Stop entry switch, sent only to ChartBridge 0.6.28 or later.
+- **The page** (chart 1.67.0): the Agent tab's rules gain the Stop entry switch, sent only to ChartBridge 0.7.0 or later.
 - **Tests**: `nt8/check/AgentHarness.cs` (`PlanFields028`: every refusal, the stop entry and its legs, the split, thirds with
   a part fill, break-even, the time stop alone and on a split, each fill's plan id and commission, the agent channel
   restarting with a managed entry open); `test/nt8-agents.test.js` (the source guards); `test/nt8-record.test.js` (every
@@ -109,6 +109,180 @@ stays 0.6.2).
   fake bridge (`test/fake-v3.mjs`) checks the new fields with ChartBridge's words (it does not run the managed legs).
 - **Not built here, and why**: a stop-limit with managed exits, a trail of any kind for an agent, and a split by share: the
   spec runner has no build that needs them.
+## chart 1.66.0 (2026-12-03): drawings per chart: a move follows on every chart, each chart its own layers, My levels in reach (page only, no F5)
+
+In plain words (Anthony 2026-12-03, a screenshot of his MNQ 1 min, NQ 1 hour and NQ 5 min panes: "hovering a fill shows
+nothing extra also, in addition, moving a drawing on one chart, does not move it on the others, how does this square? what
+about the layer system we had, where we can turn on or off the drawing set per chart individually"; earlier that day "where
+are the new features in the chart we shipped?"): a drawing moved, restyled, relabelled or retired on one chart now moves on
+every chart of the page at once and on the other PC within about 5 seconds; each chart has its own on and off for every
+layer, saved with the workspace layout; a new layer shows only on the chart it was drawn on ("Only where drawn", his
+answer: "A new layer shows only on the chart it was drawn on; you switch it on for the other charts (like turning your HTF
+zones on for your execution charts)"); and My levels opens from every chart.
+
+- **Why a move did not follow (the causes):** the drag was sent to The Desk on release, but each chart pane had its own
+  copy of the market's drawings and its own 30 s read of The Desk, and nothing told the other panes of the page. A pane's
+  read was also skipped while it had a drawing selected or a tool armed (a moved drawing stays selected), so the other
+  panes changed up to 30 s later, or not at all while a drawing was selected there.
+- **One copy a page** (`live/drawings.js` `createHub`, `pageHub`): every chart of a market on the page shares it, so a
+  change made on one chart is drawn on the others the moment it is made (no read in between). The Desk is read once a
+  market every 5 s (was once a chart every 30 s; three panes of NQ now ask once), only while the page is in view and with
+  no edit of this page on its way; another workspace window of this PC reads at once after an edit (a BroadcastChannel). A
+  read that began before an edit here is never taken, so a slow answer never puts a drawing back where it was.
+- **The engine** (`src/chart-engine.js`): `setDrawings(list, { keep: true })` keeps the selection while its drawing is
+  still there, a drawing being dragged on that chart (its own until let go) and one half drawn; `drawingBusy()`. Without
+  `keep` it is as before. A drawing's label is always drawn left-aligned from its start (it could take the alignment
+  of the text drawn before it and run off the left edge, so "ON high" showed as "h"). Nothing else in the look or the
+  motion changed.
+- **A plain drawing stays on its own chart** (Anthony 2026-12-03, "Only on that chart (Recommended)": "A plain drawing stays
+  on the chart you drew it on (that market and timeframe, e.g. NQ 1 hour, on every PC). To share it, put it in a named set
+  (like 'HTF zones') and switch that set on for other charts. Today's existing drawings stay on the timeframe they were
+  drawn on."): the default layer is shown as "This chart only" (still "My levels" on The Desk) and its drawings show only
+  on charts of their market and recorded timeframe ("Drawn on"), on every PC. Typing a named set in a drawing's Layer box
+  shares it; typing "This chart only" ties it to its drawn timeframe again. New drawings go to "This chart only" unless the
+  chart picks a set ("New drawings go to"; the one choice every chart shared before 1.66.0 is no longer read). A plain
+  drawing with no recorded timeframe (the page always records one; only another writer to The Desk could leave it out)
+  shows on every chart of its market, flagged "none: every chart" in My levels. Switching a chart's timeframe switches its
+  plain drawings with it. A Range chart records its size with it (`range40`): a Range 20 and a Range 40 chart are two
+  charts; a plain drawing recorded as bare `range` (before 1.66.0) shows on every Range chart of its market, flagged
+  "range: every Range chart".
+- **Layers per chart:** which layers a chart shows is the chart's own view, kept with the workspace layout (the panel's
+  `drawLayers`; another page's chart: in this browser), and so is the layer its new drawings go to. The layers and their
+  drawings stay The Desk's, shared by every chart and PC. A layer seen for the first time after a chart has its view
+  starts off on it; the chart it was drawn on (or a drawing moved to it on) shows it. A drawing's own On in My levels
+  stays The Desk's, on every chart (it does not conflict: a drawing shows where its layer is on and it is not off itself).
+  The Desk's old layer switch (`PUT /api/chart-layers`) is no longer sent.
+- **At the upgrade nothing goes away:** each chart's first read of a market takes every existing layer as The Desk shows it
+  today (a named set that was on stays on, on every chart; plain drawings now show on the timeframe they were drawn on, as
+  Anthony accepted). From then on each chart keeps its own. A chart pane added to the workspace from 1.66.0 on starts with
+  no named set on (its own timeframe's plain drawings only); he switches sets on per chart (Anthony 2026-12-03).
+- **My levels in reach:** every chart mounts without its toolbar, where the Levels button was, so My levels could not be
+  opened on any page. Now: in every chart's Indicators menu (every host: the workspace, the Bot tab, the Agent tab, Legion),
+  in each workspace pane's "..." menu, and in the middle of the drawing ring (its four tools keep their places). The panel
+  names the chart ("My levels: NQ 1h") and its switches are "Layers on this chart". The Markup Studio's blind charts pass
+  `levels: false` (its list shows dates).
+- **Clear on the ring:** with The Desk's drawings it switches every layer off on THAT chart only, remembered with the
+  layout; no drawing is retired, nothing is sent, no other chart changes; the note says where to turn them on again (the
+  middle of the ring, or the chart's "..." menu).
+- **The fill hover** (`live/fill-tags.js` `missText`, `state`): a fill The Desk gives no tag for now says why instead of
+  nothing: "Tag: not read from The Desk yet", "Tag: The Desk did not answer.", "Tag: The Desk did not give the tags (it
+  said 404 ...: an older Desk, without the setup tag?)" or "No tag on The Desk for this fill (The Desk has no trade with
+  this fill's execution id)". The tags are read as soon as the chart's bars are in (they waited up to a minute when the
+  bars came after the 1.5 s first try). The click fix uses the same lookup; it still opens only for a fill that has a tag.
+- **The one-click fix picks the level too** (the same small menu): with a Desk that lists the trade's levels in the zone
+  (`levels_in_zone: [{key, label}]` in `GET /api/chart-tags`, nearest first, his drawings by their label), each level is a
+  group with Breakout, Retest and Fade, sent as `POST /api/chart-tags/fix {exec_id, play, level}`; No level is sent as
+  before (`{exec_id, play: "none"}`). With an older Desk (no `levels_in_zone`) the menu and what it sends are as in 1.63.0.
+- `live/COMPAT.json` `minChartBridge` stays 0.6.2. ChartBridge unchanged.
+- Tests: `test/drawings.test.js` (plain drawings on their own timeframe, a named set shared, one copy a page, the poll once a market, a stale read not taken, layers per chart at the
+  upgrade and after, Clear on one chart only, the ways in, a chart's own copy before The Desk answers),
+  `test/h1.test.js` (`setDrawings` with keep), `test/fill-tags.test.js` (the hover's reasons, the level pick against a
+  made-up Desk), `test/workspace.test.js`
+  (the layout keeps a chart's layers; the "..." menu and the ring), `test/lifecycle.test.js` and `test/agent.test.js` (the
+  version and the COMPAT history); `npm run smoke:drawings` (the workspace with two panes, screenshots in `test/out/`).
+
+## ChartBridge 0.6.28 and chart 1.65.0 (2026-12-03): the copy gate on the first real PC; the Hidden accounts folded, and Undo for a Blown or Promoted mark
+
+One release of two parts. ChartBridge 0.6.28 (the copy gate on the first real PC, below) needs F5 once in NinjaTrader;
+on WORK it goes in by hand, as its last part says. The page part (the Hidden accounts folded, and Undo for a Blown or
+Promoted mark) is page only, no F5: the PC updater installs it by itself beside the ChartBridge each PC runs today.
+`live/COMPAT.json` `minChartBridge` stays 0.6.2.
+
+### ChartBridge 0.6.28: the copy gate on the first real PC (F5 once)
+
+In plain words: WORK was the first PC to run the copy gate (its report of 2026-12-03, counts only). NinjaTrader there lists
+112 accounts, and 100 of them are old or inactive accounts that are not connected. ChartBridge 0.6.27 counted every listed
+account that is not connected as "not known", so the gate answered "waits (unknown): could not tell: 100 account(s) not
+connected now (or no longer listed), so their positions and orders are not known", and nothing would ever copy itself on
+WORK. And because that answer came first, the NinjaScript Editor was never read, so the editor check could not be tried.
+
+Anthony's ruling of 2026-12-03 applies, word for word. Asked how old accounts should be handled, he chose "Ignore unticked
+accounts": "An account unticked on ChartBridge's Accounts tab (off, not trading) never holds the copy; only ticked ones it
+can't see do. Less upkeep; a little less strict." The last round applied it only to accounts NinjaTrader does not list;
+this one applies it the same way to accounts NinjaTrader lists but has not Connected now. This part changes no page code;
+the page works with any ChartBridge from 0.6.2 (`live/COMPAT.json` `minChartBridge` stays 0.6.2). ChartBridge 0.6.28 needs
+F5 once; the updater can copy it by itself only once the gate says yes, so on WORK it goes in by hand (below).
+
+- **ChartBridge 0.6.28** (`nt8/ChartBridge.cs` `CopyGateJson`, `nt8/ChartBridgeAccounts.cs` `KnownNotConnected`, which
+  replaces 0.6.27's `KnownNotListed`): `copyGate`'s `notKnown` counts an account that is not listed and Connected now, listed
+  or not, only when ChartBridge knows it as trading: ticked to trade in `accounts.txt` (with `accountChecks` off: named in
+  `tradeAccounts` in `config.txt`, gate 2 then), a group seat, the personal pick, or seen Connected this run. An unticked one,
+  or one in no file at all and in no seat or pick and not seen Connected this run, never counts; archived never does; an
+  unreadable `accounts.txt`, `groups.txt` or `personal-account.txt` still adds one each. A listed and Connected account is
+  counted for its positions and working orders as before, ticked or not: a position on any connected account still holds
+  the copy. When the updater asks (`/diag?copyGate=1`), the NinjaScript Editor is read first and said in every answer,
+  whatever the accounts answer, an error too (`{"error": ..., "editor": ...}`); a plain `/diag` still never reads it ("not
+  asked"). Counts only, never a name; read only, no order path change.
+- **The updater** (`nt8/update-pc.ps1`, chart 1.65.0): `Get-CopyGate` reads the editor both ways (ChartBridge's own window
+  list and the window titles from outside) at every ask, before the answer, and its answer carries the editor in one word
+  (`Get-EditorWord`: open when either read says open, closed only when both say closed, else unknown). `status` ("copy
+  gate:") and `check` ("copy gate now") name it beside the accounts' answer, with both reads, for example "waits (unknown):
+  could not tell: 1 account(s) not connected now ...; the NinjaScript Editor: open (inside NinjaTrader (ChartBridge): open;
+  from outside: ...)". The gate's order and its codes are unchanged: any part that says wait, waits.
+- **Tests:** `nt8/check/CopyGateHarness.cs` (check:orders): WORK's shape, 100 listed unticked accounts not connected (half
+  off in `accounts.txt`, half in no file) and 12 connected flat ones: nothing not known, so the gate says yes with the
+  editor closed and no bot armed; a ticked listed account not connected waits, and so does a group seat, the personal pick,
+  an account named in `tradeAccounts` with `accountChecks` off, and one seen Connected this run and then lost; a new run
+  forgets that last one; a position or a working order on a connected account in no file still holds the copy; the editor
+  read and said open, closed or unknown while the accounts say wait, and in an error answer. `test/pc-updater.tests.ps1`:
+  112 listed with none not known says yes; `status` and `check` name the editor open, closed or unknown while the accounts
+  say wait, in each mix of the two reads, with an error answer and with no `/diag`; the code stays the accounts'.
+  `test/pc-updater.test.js`: the editor read both ways before any answer, the editor word, the gate line, and
+  ChartBridge's `KnownNotConnected`. The PowerShell tests were not run in the cloud (no pwsh there); the CI runs them.
+- **What WORK does, once** (no trade involved): while flat in every account, run `update-pc.ps1 -InstallChartBridge` by
+  hand, then press F5 in NinjaTrader. Then the editor check, open and closed: open the NinjaScript Editor, open
+  `http://localhost:<port>/diag?copyGate=1` in a browser (it must say `"editor":"open"`) and run `update-pc.ps1 status`
+  ("copy gate:" must end "the NinjaScript Editor: open (...)"); close the editor and look again (`"editor":"closed"`, and
+  "the NinjaScript Editor: closed (...)"). With the editor closed and every account flat, "copy gate:" should now say
+  "yes" (or name a ticked account it cannot see: tick it off on the Accounts tab if it is old). A plain `/diag` (without
+  `?copyGate=1`) always says "not asked"; that is expected.
+
+### The page: the Hidden accounts folded, and Undo for a Blown or Promoted mark (page only, no F5)
+
+In plain words (Anthony 2026-12-03, two screenshots of the Accounts panel: "they say hidden, but they are rigth here clearly on
+the list. I dont want to see them unless I open a collapsible tab in this panel"; "there should be a way to undo a blown mark ...
+now it starts in that hidden tab and I have to pull it out and re-tick its box"): the hidden accounts are one line, Hidden (N),
+until you open it; and an account marked Blown or Promoted has Undo beside its mark, which takes the mark away, brings it out of
+Hidden and ticks it to trade again if it was ticked before the mark.
+
+- **Hidden folded** (`live/accounts.js`, `live/accounts.css`): the Hidden list is one line, `Hidden (N)` with Open, closed by
+  default. Open shows the list as before (each account with Show). Open or closed is remembered on this PC with the panel's
+  other choices (`live-acc-open-v1`, now `{ sim, all, hidden }`); a PC that never opened it sees it closed. The Sim section is
+  a different part of the panel and is unchanged.
+- **Undo Blown, Undo Promoted:** beside the BLOWN or PROMOTED mark, in the account's settings (⋯), in its Hidden row and in
+  Not in NinjaTrader now. A Hidden row carries only the mark and its Undo (Blown and Promoted are marked from the account's
+  settings or Not in NinjaTrader now). It asks first, in the page (never a browser dialog), and says what it will do. Then, in order:
+  The Desk's mark is taken away (`PUT /api/accounts/{account}/outcome` with `{"outcome": null}`, the same call as The Desk's
+  own Undo, so the Prop card comes back there); ChartBridge is asked to Show the account (`accountUnarchive`, once); and, only
+  if the account was ticked to trade before the mark, to tick it (`accountTrade` on, once, when it is listed and connected).
+  A refusal is shown on the Accounts tab and in the Log and never sent again. An Undo acts only in its own run, after its own
+  confirm: once it is done (shown, and ticked if it was ticked before) or the account is marked again, it is finished and
+  never sends anything again, so a later untick, Hide or new mark by hand is never undone by the page. The Accounts tab
+  keeps one line per Undo (what was done, what waits, what was left) until it is closed.
+- **The record of the tick:** when this page marks an account Blown or Promoted it first notes, in this browser, how the
+  account stood: ticked or not, its group, its copier follower (`live-acc-outcome-prior-v1`). Undo reads it and then forgets
+  it; a mark taken away on The Desk forgets it too, so a later mark never reuses it. Only the record of the mark The Desk
+  shows now is read, in the question and by Undo. Each window reads the records again before it uses or writes them, so
+  two windows never lose each other's. **A mark made before this release, on another PC or on The Desk has no record: Undo Shows the account and leaves it
+  unticked (the careful side), and says so.** The account in Anthony's report is such a mark: after Undo, tick it once by hand.
+- **What Undo never does:** it places, changes or cancels no order, arms nothing, and sends no group and no copier message.
+  Marking takes an account out of its group (and its bench place and own rules with it) and out of the copier; Undo does
+  not put it back by itself, because a join asks the highest close (a money number) and a follower turned on would arm the
+  copier. Instead the Undo line says the group it was in and offers **Put back in <group>**, which opens the Group list's own
+  join step (the rules and the highest close, asked as always); a copier follower is named, to add on the Copier tab. The
+  lane rule (ChartBridge 0.6.22) may put a typed eval or funded account back in its lane by itself once The Desk shows no
+  mark, unless it was taken out by hand (`lane-hand.txt`, 0.6.23); the line then says where it is. The self-copy gate's
+  ticked set is the trade ticks, so the tick restores it.
+- **A Show after the mark stays shown in that window:** once a window has seen a marked account hidden, the lifecycle never
+  hides it again in that page load (only Hide: while it is marked, a group or a copier follower given it by hand is still
+  left) (before, a window opened after the hide would hide it again at once when it was Shown by
+  hand). With the mark still on The Desk, a reload hides it again, as before: Undo is the way to bring it back for good.
+- **Tests:** `test/accounts-undo.test.js` (new: the record, its reading, the question's words, each next step, the feed end to
+  end with Show and the tick each sent once and never a group, copier or order message, no record, a refused Show, the window
+  that saw it hidden, the panel's source); `test/accounts-page.test.js` (the Show button's place); `test/accounts-smoke.mjs`
+  (Hidden closed, then opened and remembered; Undo Blown from Hidden in Chromium: the question, the PUT with no outcome, Show
+  and the tick on the fake ChartBridge, Put back in Lucid offered and opened, nothing else sent). Screenshots:
+  `accounts-1c-hidden-closed.png`, `accounts-1d-hidden-open.png`, `accounts-18-undo-ask-1366.png`, `accounts-19-undone-1366.png`.
 
 ## ChartBridge 0.6.27 and chart 1.64.0 (2026-12-02): ChartBridge copies itself; F5 is Anthony's one hand step
 

@@ -55,14 +55,14 @@ namespace NinjaTrader.NinjaScript.AddOns
     {
         // 0.5.0 agents: an agent entry (ChartBridgeAgent builds the message from the plan's own parameters, always the agent's
         // account), through the same strict reading, quote-only check and gates as an order from the page, with the agent as
-        // its source (the owner lock, the agent's ceiling, its name). 0.6.28: a strategy only as ChartBridge builds it for a plan's
+        // its source (the owner lock, the agent's ceiling, its name). 0.7.0: a strategy only as ChartBridge builds it for a plan's
         // managed exits (ChartBridgeAgent.OrderText); PlaceOrderLocked holds an agent's strategy to the split, thirds and break-even.
         internal static string PlaceAgentEntry(string agentId, string text, out Order placed) { return PlaceAgentEntry(agentId, null, text, out placed); }
         // planId: the plan it comes from (an agent's order messages to a v3 page carry it as "planId").
         internal static string PlaceAgentEntry(string agentId, string planId, string text, out Order placed)
         {
             placed = null;
-            // 0.6.28: managed exits are ChartBridge's own agent Order Strategy, cut out as the page's is (strategies on only)
+            // 0.7.0: managed exits are ChartBridge's own agent Order Strategy, cut out as the page's is (strategies on only)
             string strategyBody = null, bracketBody = null, why = StrategiesOn ? CutStrategy(ref text, out strategyBody) : null, top = why == null ? TopLevel("order", text, out bracketBody, out why) : null;
             if (why == null) why = QuoteOnly(top, null);
             return why ?? PlaceOrder(top, bracketBody, null, strategyBody, false, agentId, planId, out placed);
@@ -422,7 +422,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         // ---------------------------------------------------------- whose order is it (names; legs share their entry's tag)
         //   entry "CB#1a2b3c4d ag:manrae s8 t16" (limit or stop-limit, ticks from each fill), its legs "CB#1a2b3c4d stop f1 q1 p..."
         //   and "... target ...", the flat time's close "CB#1a2b3c4d ag:manrae flat" (a market order, never an entry).
-        //   0.6.28: an entry with managed exits (a plan's split, thirds or break-even: an agent Order Strategy entry) ends " mx",
+        //   0.7.0: an entry with managed exits (a plan's split, thirds or break-even: an agent Order Strategy entry) ends " mx",
         //   "CB#1a2b3c4d ag:manrae s8 t16 mx"; its legs are the strategy's ("CB#1a2b3c4d stop f1 q1 p... k1"), matched by the tag.
         public static readonly Regex EntryRx = new Regex("^CB#([0-9a-f]{8}) ag:([a-z][a-z0-9]{0,11}) s([0-9]{1,9}) t([0-9]{1,9})(?: mx){0,1}$");
         public static bool IsManagedName(string name) { return name != null && name.EndsWith(" mx", StringComparison.Ordinal) && EntryRx.IsMatch(name); }
@@ -538,9 +538,9 @@ namespace NinjaTrader.NinjaScript.AddOns
         // set on the page; an unknown agent: no).
         public static bool MayMarket(string id) { ChartBridgeAgent a = Get(id); return a != null && a.RuleAllows(true); }
         public static bool MayNoTarget(string id) { ChartBridgeAgent a = Get(id); return a != null && a.RuleAllows(false); }
-        // 0.6.28: may this trader's entry be a stop order (its rules' stopEntry, set on the page; an unknown agent: no)
+        // 0.7.0: may this trader's entry be a stop order (its rules' stopEntry, set on the page; an unknown agent: no)
         public static bool MayStop(string id) { ChartBridgeAgent a = Get(id); return a != null && a.StopAllowed(); }
-        public const int TimeStopMinSec = 60, TimeStopMaxSec = 82800;   // 0.6.28: a plan's timeStopSec, 1 minute to 23 hours
+        public const int TimeStopMinSec = 60, TimeStopMaxSec = 82800;   // 0.7.0: a plan's timeStopSec, 1 minute to 23 hours
         public const double DayStopMax = 1000000;   // 0.6.19: the most a plan's dayStopDollars may say
         public const int MarketMaxTicks = 20;   // a market plan's price is the last trade the trader saw: within this of ChartBridge's own
 
@@ -1021,7 +1021,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             { "agentSeen", new[] { "type", "agent", "id", "at" } },
             { "agentAnswer", new[] { "type", "cid", "agent", "id", "answer", "at" } },
             { "agentAccount", new[] { "type", "cid", "agent", "account", "group", "keepMode", "league" } },   // 0.5.2: keepMode, the mode the page's question named; 0.6.0: group (a group id) in place of account
-            { "agentRules", new[] { "type", "cid", "agent", "roots", "maxQtyNQ", "maxQtyMNQ", "maxQtyES", "maxQtyMES", "entryFrom", "entryUntil", "flatAt", "maxExpireSec", "maxTrades", "maxLosses", "marketEntry", "noTarget", "stopEntry" } },   // 0.6.18: marketEntry, noTarget (true or false; left out: false); 0.6.28: stopEntry the same
+            { "agentRules", new[] { "type", "cid", "agent", "roots", "maxQtyNQ", "maxQtyMNQ", "maxQtyES", "maxQtyMES", "entryFrom", "entryUntil", "flatAt", "maxExpireSec", "maxTrades", "maxLosses", "marketEntry", "noTarget", "stopEntry" } },   // 0.6.18: marketEntry, noTarget (true or false; left out: false); 0.7.0: stopEntry the same
             { "agentStandDownClear", new[] { "type", "cid", "build", "group" } },   // 0.6.2: Anthony's Clear stand-down (the Board); no agent key: a stand-down is the build's on the group
             { "agentPick", new[] { "type", "cid", "agent", "file" } },   // 0.6.21: the roster file a runner's slot runs (a file name GET /roster serves, or null for none)
             { "agentKillAllProp", new[] { "type", "cid" } },   // 0.6.17: Kill all for the prop accounts: flatten, the kill switch on, Shadow; no agent key: every agent on prop accounts
@@ -1202,7 +1202,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             // on the page, both off by default. MarketEntry: a market entry (else limit or stop-limit only). NoTarget: an entry with
             // a stop and no target (targetTicks 0). A stop is always required.
             public bool MarketEntry, NoTarget;
-            // 0.6.28 (Bot-Lab's live pieces 3): StopEntry: a stop entry (a stop market at the plan's price), off by default, set on the page.
+            // 0.7.0 (Bot-Lab's live pieces 3): StopEntry: a stop entry (a stop market at the plan's price), off by default, set on the page.
             public bool StopEntry;
             public Rules Copy()
             {
@@ -1301,7 +1301,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             public double DayLoss;
             public string DayLossText;
             public bool BadDayLoss;
-            // 0.6.28: managed exits (each optional, whole numbers; 0 or false: not on the plan). The split: FirstQty contracts of each
+            // 0.7.0: managed exits (each optional, whole numbers; 0 or false: not on the plan). The split: FirstQty contracts of each
             // seat's entry get their target FirstTicks from their fill, SecondQty (thirds) the next SecondTicks, the rest targetTicks,
             // and once a first target fills every other stop of the entry moves to its own fill price. BeTicks: break-even alone (the
             // stop to its fill price once a trade is BeTicks or more in the trade's favour). TimeStopSec: the plan's position on each
@@ -1539,7 +1539,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (tell && json != null && json.EndsWith("}", StringComparison.Ordinal))   // section 10: ChartBridge's id and the order's role
                     json = json.Substring(0, json.Length - 1) + ",\"cbId\":" + Str(CbIdOf(o)) + ",\"role\":" + CbJson.Str(mine ? ChartBridgeOrders.AgentRoleFor(o) : "other") + "}";   // 10.7: a role only for its own orders (ag:<id>, or legs of its entry's tag)
                 RollDay();
-                string closedTag = null, opened = null, netted = null, sdWas = null, booked = null;   // 0.6.28: booked, the trade this fill went to
+                string closedTag = null, opened = null, netted = null, sdWas = null, booked = null;   // 0.7.0: booked, the trade this fill went to
                 bool spanChanged = false;
                 double pnl = 0;
                 ChartBridgeClient c;
@@ -1599,7 +1599,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     if (entryTag != null && booked == null) booked = entryTag;
                     if (qty > 0 && openTag != null && root == openRoot && (openInst == null || ChartBridgeAgents.SameContract(inst, openInst)))
                     {
-                        booked = openTag;   // 0.6.28: every fill the ledger books to the trade (a close by hand too) carries its plan
+                        booked = openTag;   // 0.7.0: every fill the ledger books to the trade (a close by hand too) carries its plan
                         int signed = side == MarketPosition.Long ? qty : -qty;
                         // review D5: a fill bigger than the trade on the other side closes the trade at that fill's own price; the rest is
                         // not the agent's (its trade never crosses zero, so its result is always from its actual executions); the rest is
@@ -1622,14 +1622,14 @@ namespace NinjaTrader.NinjaScript.AddOns
                         }
                     }
                     c = ag.HelloedClientLocked();
-                    // 0.6.28: the time stop counts from the trade's opening (its first fill booked), kept once
+                    // 0.7.0: the time stop counts from the trade's opening (its first fill booked), kept once
                     if (opened != null)
                     {
                         string o8 = opened.Length > 8 ? opened.Substring(0, 8) : opened;
                         if (ag.TimeStopOf.ContainsKey(o8) && !ag.TimeStopFill.ContainsKey(o8)) ag.TimeStopFill[o8] = Now();
                     }
                 }
-                // 0.6.28: the fill's plan (the plan of the trade ChartBridge booked it to; null when none) and its commission (NinjaTrader's
+                // 0.7.0: the fill's plan (the plan of the trade ChartBridge booked it to; null when none) and its commission (NinjaTrader's
                 // execution; null when not known), so the runner works out its own trade's result after commissions
                 if (tell && json != null && json.EndsWith("}", StringComparison.Ordinal))
                 {
@@ -1896,7 +1896,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                                                        StopPx = near != null ? near.StopPrice : 0, Tag = near != null ? ChartBridgeAgents.TagOf(near.Name) : null };
                             if (owned) Sticky.Add(root);   // its pair until flat: cancelling its own legs never makes it someone else's
                         }
-                        ChartBridgeOrders.AgentStopManaging(a, inst);   // 0.6.28: no break-even move races the cancels of its managed entries' legs
+                        ChartBridgeOrders.AgentStopManaging(a, inst);   // 0.7.0: no break-even move races the cancels of its managed entries' legs
                         started++;
                         string where = root + (ChartBridgeAgents.SameContract(inst, ChartBridgeServer.InstrumentFor(root)) ? "" : " (" + inst.FullName + ")");
                         string text = byRules ? why : "Agent " + Id + ": " + why + ": " + where + " on " + acctName;
@@ -2243,9 +2243,9 @@ namespace NinjaTrader.NinjaScript.AddOns
         private readonly Dictionary<string, Proposal> Proposals = new Dictionary<string, Proposal>();
         private readonly Dictionary<string, List<Order>> EntryOfPlan = new Dictionary<string, List<Order>>();   // 0.6.0: one entry per seat
         private readonly Dictionary<string, string> PlanOfTag = new Dictionary<string, string>();
-        // 0.6.28: the time stop. Entry tag -> its plan's timeStopSec; entry tag -> the moment its trade opened (UTC ms: its first fill
+        // 0.7.0: the time stop. Entry tag -> its plan's timeStopSec; entry tag -> the moment its trade opened (UTC ms: its first fill
         // booked); the tags whose time stop has started its flatten. In the day file as "#tstop<TAB><tag><TAB><sec><TAB><fill ms or 0>"
-        // and "#tstopDone<TAB><tag>" (comments to a ChartBridge before 0.6.28), so a restart keeps the clock and never fires twice.
+        // and "#tstopDone<TAB><tag>" (comments to a ChartBridge before 0.7.0), so a restart keeps the clock and never fires twice.
         internal readonly Dictionary<string, int> TimeStopOf = new Dictionary<string, int>();
         internal readonly Dictionary<string, double> TimeStopFill = new Dictionary<string, double>();
         internal readonly HashSet<string> TimeStopDone = new HashSet<string>();
@@ -2532,7 +2532,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         // about to give back (autoRestorePending). Read only.
         internal bool ArmedForCopy() { lock (Sync) return mode != "shadow" || autoRestorePending; }
         internal bool RuleAllows(bool market) { lock (Sync) return rulesBroken == null && (market ? rules.MarketEntry : rules.NoTarget); }
-        internal bool StopAllowed() { lock (Sync) return rulesBroken == null && rules.StopEntry; }   // 0.6.28
+        internal bool StopAllowed() { lock (Sync) return rulesBroken == null && rules.StopEntry; }   // 0.7.0
         internal void ForgetAuto(string why) { lock (PlaceGate) DropAutoIntent(why); }
         private bool AllSeatsProp() { List<string> seats = SeatNames(); return seats.Count > 0 && seats.All(x => ChartBridgeBranches.IsProp(x)); }
         // The saved intent names this account (or group:<id>): asked by the reset (ChartBridgeBranches.KeepThroughReset).
@@ -2913,7 +2913,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                             if (k == "maxTrades") r.MaxTrades = val; else r.MaxLosses = val;
                         }
                         else if ((k == "marketEntry" || k == "noTarget") && (v == "on" || v == "off")) { if (k == "marketEntry") r.MarketEntry = v == "on"; else r.NoTarget = v == "on"; }   // 0.6.18
-                        else if (k == "stopEntry" && (v == "on" || v == "off")) r.StopEntry = v == "on";   // 0.6.28
+                        else if (k == "stopEntry" && (v == "on" || v == "off")) r.StopEntry = v == "on";   // 0.7.0
                         else { broken1 = "agent-" + Id + "-rules.txt has a line ChartBridge does not understand"; break; }
                     }
                     if (broken1 == null)
@@ -2953,7 +2953,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 lines.Add("maxLosses\t" + (r.MaxLosses > 0 ? r.MaxLosses.ToString(CultureInfo.InvariantCulture) : "none"));
                 if (r.MarketEntry) lines.Add("marketEntry\ton");   // 0.6.18: written only when on, so a file with both off is the file 0.6.17 wrote
                 if (r.NoTarget) lines.Add("noTarget\ton");
-                if (r.StopEntry) lines.Add("stopEntry\ton");   // 0.6.28: only when on, so a file without it is the file 0.6.27 wrote
+                if (r.StopEntry) lines.Add("stopEntry\ton");   // 0.7.0: only when on, so a file without it is the file 0.6.27 wrote
                 WriteWhole(RulesFile, lines);
                 return null;
             }
@@ -3076,7 +3076,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             Dictionary<string, int[]> spans = new Dictionary<string, int[]>();
             HashSet<string> ids = new HashSet<string>(), carriedTags = new HashSet<string>();
             Dictionary<string, string> tagPlans = new Dictionary<string, string>(), tagSeats = new Dictionary<string, string>();
-            Dictionary<string, int> tStops = new Dictionary<string, int>();   // 0.6.28
+            Dictionary<string, int> tStops = new Dictionary<string, int>();   // 0.7.0
             Dictionary<string, double> tFills = new Dictionary<string, double>();
             HashSet<string> tDone = new HashSet<string>();
             // 0.6.3 (audit C3): every line that reads is kept; a line that does not (a power cut's NULs or half line) is counted, never
@@ -3092,7 +3092,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     string seatTag, seatAcct;
                     if (ReadSeatLine(line, out seatTag, out seatAcct)) { if (first || !tagSeats.ContainsKey(seatTag)) tagSeats[seatTag] = seatAcct; continue; }   // 0.6.0: #seat<TAB><tag><TAB><account>
                     int tsec; double tfill;
-                    if (ReadTimeStop(line, out seatTag, out tsec, out tfill)) { if (first || !tStops.ContainsKey(seatTag)) { tStops[seatTag] = tsec; if (tfill > 0) tFills[seatTag] = tfill; } continue; }   // 0.6.28
+                    if (ReadTimeStop(line, out seatTag, out tsec, out tfill)) { if (first || !tStops.ContainsKey(seatTag)) { tStops[seatTag] = tsec; if (tfill > 0) tFills[seatTag] = tfill; } continue; }   // 0.7.0
                     if (line.StartsWith(TimeStopDonePrefix, StringComparison.Ordinal) && EntryTagRx.IsMatch(line.Substring(TimeStopDonePrefix.Length))) { tDone.Add(line.Substring(TimeStopDonePrefix.Length)); continue; }
                     double dsv;
                     if (ReadDayStop(line, out dsv)) { if (first || fileDayStop == 0) fileDayStop = dsv; continue; }   // 0.6.19
@@ -3199,7 +3199,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (broken == null)
                 {
                     foreach (KeyValuePair<string, string> kv in tagPlans) PlanOfTag[kv.Key] = kv.Value;
-                    foreach (KeyValuePair<string, int> kv in tStops) TimeStopOf[kv.Key] = kv.Value;   // 0.6.28
+                    foreach (KeyValuePair<string, int> kv in tStops) TimeStopOf[kv.Key] = kv.Value;   // 0.7.0
                     foreach (KeyValuePair<string, double> kv in tFills) if (!TimeStopFill.ContainsKey(kv.Key)) TimeStopFill[kv.Key] = kv.Value;
                     foreach (string t in tDone) TimeStopDone.Add(t);
                     foreach (string t in carriedTags) Carried.Add(t);
@@ -3331,7 +3331,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             return tags;
         }
 
-        // 0.6.28: the day file's "#tstop<TAB><tag><TAB><seconds><TAB><opened UTC ms, 0 not yet>" and "#tstopDone<TAB><tag>" lines.
+        // 0.7.0: the day file's "#tstop<TAB><tag><TAB><seconds><TAB><opened UTC ms, 0 not yet>" and "#tstopDone<TAB><tag>" lines.
         internal const string TimeStopPrefix = "#tstop\t", TimeStopDonePrefix = "#tstopDone\t";
         private static bool ReadTimeStop(string line, out string tag, out int sec, out double fill)
         {
@@ -3411,7 +3411,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 HashSet<string> keep = new HashSet<string>(Trades.Keys.Concat(Expiry.Keys).Concat(Carried).Select(k => k.Length > 8 ? k.Substring(0, 8) : k));
                 foreach (KeyValuePair<string, string> kv in PlanOfTag) if (keep.Contains(kv.Key) && TagPlanWritable(kv.Value)) lines.Add(TagPlanPrefix + kv.Key + "\t" + kv.Value);
                 foreach (KeyValuePair<string, string> kv in SeatOfTag) if (keep.Contains(kv.Key) && PlainName(kv.Value)) lines.Add(SeatPrefix + kv.Key + "\t" + kv.Value);   // 0.6.0: each group seat's tag
-                foreach (KeyValuePair<string, int> kv in TimeStopOf)   // 0.6.28: the time stop of each entry still of today
+                foreach (KeyValuePair<string, int> kv in TimeStopOf)   // 0.7.0: the time stop of each entry still of today
                     if (keep.Contains(kv.Key))
                     {
                         double f;
@@ -3642,7 +3642,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             { "agentHello", new[] { "type", "name", "build" } },
             { "beat", new[] { "type" } },
             { "subscribe", new[] { "type", "root", "days", "tickHours", "sub" } },
-            { "plan", new[] { "type", "id", "root", "side", "kind", "price", "limitPrice", "qty", "stopTicks", "targetTicks", "expireSec", "riskDollars", "setup", "reason", "confidence", "seatsRev", "sizes", "dayStopDollars", "dayLossDollars", "firstTicks", "firstQty", "secondTicks", "secondQty", "beTicks", "timeStopSec" } },   // 0.6.0: seatsRev, sizes; 0.6.28: the managed exits and the time stop
+            { "plan", new[] { "type", "id", "root", "side", "kind", "price", "limitPrice", "qty", "stopTicks", "targetTicks", "expireSec", "riskDollars", "setup", "reason", "confidence", "seatsRev", "sizes", "dayStopDollars", "dayLossDollars", "firstTicks", "firstQty", "secondTicks", "secondQty", "beTicks", "timeStopSec" } },   // 0.6.0: seatsRev, sizes; 0.7.0: the managed exits and the time stop
             { "skip", new[] { "type", "id", "setup", "reason" } },
             { "withdraw", new[] { "type", "id", "reason" } },
             { "note", new[] { "type", "kind", "text" } },
@@ -3893,7 +3893,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (Whole(d, "targetTicks", out w) == 1) { p.TargetTicks = w; p.HasTarget = true; }
             if (Whole(d, "expireSec", out w) == 1) { p.ExpireSec = w; p.HasExpire = true; }
             if (p.HasExpire) p.ExpiresAt = p.At + p.ExpireSec * 1000.0;
-            // 0.6.28: the managed exits and the time stop, each optional; present, a whole number (0 is refused at check 4)
+            // 0.7.0: the managed exits and the time stop, each optional; present, a whole number (0 is refused at check 4)
             foreach (string k in new[] { "firstTicks", "firstQty", "secondTicks", "secondQty", "beTicks", "timeStopSec" })
             {
                 if (!d.ContainsKey(k)) continue;
@@ -3938,7 +3938,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 return "dayLossDollars must be dollars above 0, at most " + ChartBridgeAgents.DayStopMax.ToString("0", CultureInfo.InvariantCulture) + ", at most 2 decimals (the day's loss stop for the account; leave it out for none)";
             if (p.BadSizes) return "sizes must be whole numbers in seat order, like \"5,3,4\" (0: that seat sits this trade out)";   // 0.6.0
             if (p.BadSeatsRev) return "seatsRev must be a whole number (welcome.seatsRev)";
-            if (p.BadManaged != null) return p.BadManaged;   // 0.6.28
+            if (p.BadManaged != null) return p.BadManaged;   // 0.7.0
             return null;
         }
         private static readonly Regex SizesRx = new Regex("^(?:0|[1-9][0-9]{0,5})(?:,(?:0|[1-9][0-9]{0,5})){0,63}$");
@@ -3982,7 +3982,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             Notify();
         }
 
-        // 0.6.28: the managed exits and the time stop for the log (" first 1 at 8, then the rest at 16, others to their fills; time stop 600s").
+        // 0.7.0: the managed exits and the time stop for the log (" first 1 at 8, then the rest at 16, others to their fills; time stop 600s").
         private static string ManagedSaid(Plan p)
         {
             string t = "";
@@ -4094,7 +4094,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             Instrument inst = ChartBridgeServer.InstrumentFor(root);
             if (inst == null) return "instrument " + root + " is not served by ChartBridge";
             // 0.6.18: a market entry only when this trader's rules allow it (the Agent tab's rules; off by default)
-            if (p.Kind != "limit" && p.Kind != "stopLimit" && !(p.Kind == "market" && r.MarketEntry) && !(p.Kind == "stop" && r.StopEntry))   // 0.6.28: a stop entry only when its rules allow it
+            if (p.Kind != "limit" && p.Kind != "stopLimit" && !(p.Kind == "market" && r.MarketEntry) && !(p.Kind == "stop" && r.StopEntry))   // 0.7.0: a stop entry only when its rules allow it
                 return "an agent's entry is a limit or a stop-limit (" + (p.Kind ?? "(none)") + " refused)" + (p.Kind == "market" ? ": a market entry is not allowed by agent " + Id + "'s rules (Market entry, on the Agent tab)" : p.Kind == "stop" ? ": a stop entry is not allowed by agent " + Id + "'s rules (Stop entry, on the Agent tab)" : "");
             if (p.Kind == "stopLimit" && p.LimitText == null) return "a stopLimit plan needs a limitPrice";
             if (p.Kind != "stopLimit" && p.LimitText != null) return "limitPrice goes on a stopLimit plan only";
@@ -4117,7 +4117,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                        (r.NoTarget ? " (agent " + Id + "'s rules allow no target, targetTicks 0; a stop is always needed)" : p.StopTicks >= 1 && p.TargetTicks == 0 ? ": an entry with no target is not allowed by agent " + Id + "'s rules (No target, on the Agent tab)" : "");
             int mb = ChartBridgeOrders.AgentMaxBracketTicks;
             if (mb > 0 && (p.StopTicks > mb || p.TargetTicks > mb)) return "stopTicks and targetTicks must be at most " + mb + " (maxBracketTicks in config.txt)";
-            string mx = ManagedProblem(p, grp ? p.Sizes : new[] { p.Qty }, mb);   // 0.6.28: the managed exits and the time stop
+            string mx = ManagedProblem(p, grp ? p.Sizes : new[] { p.Qty }, mb);   // 0.7.0: the managed exits and the time stop
             if (mx != null) return mx;
             // 5. the risk in dollars (0.6.0, a group: the sum over its seats' sizes)
             double tick = inst.MasterInstrument.TickSize, pv = inst.MasterInstrument.PointValue;
@@ -4218,7 +4218,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             return null;
         }
 
-        // 0.6.28: part of check 4. The managed exits (the split and thirds, break-even alone) and the time stop, each checked against
+        // 0.7.0: part of check 4. The managed exits (the split and thirds, break-even alone) and the time stop, each checked against
         // the channel's limits; sizes: every seat's size (one account: its qty), each held to the split (ChartBridge never resizes).
         private string ManagedProblem(Plan p, int[] sizes, int maxBracket)
         {
@@ -4245,7 +4245,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             return null;
         }
 
-        // 0.6.28: the order message an agent entry is placed with: v2's bracket, or (managed exits) the agent's Order Strategy, its
+        // 0.7.0: the order message an agent entry is placed with: v2's bracket, or (managed exits) the agent's Order Strategy, its
         // targets by count in fill order (t1Qty, t2Qty; the last target takes the rest) and firstBe for the split, beAfter for
         // break-even. The strategy's stop is the plan's stopTicks; its last target the plan's targetTicks.
         private string OrderText(Plan p, string acct, string root, int qty)
@@ -4291,7 +4291,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 else
                 {
                     string root = p.Root.ToUpperInvariant();
-                    string text = OrderText(p, acct, root, p.Qty);   // 0.6.28: a bracket, or for managed exits the agent's Order Strategy
+                    string text = OrderText(p, acct, root, p.Qty);   // 0.7.0: a bracket, or for managed exits the agent's Order Strategy
                     why = ChartBridgeOrders.PlaceAgentEntry(Id, p.Id, text, out placed);
                     if (why != null) { placed = null; return why; }
                     string tag = ChartBridgeAgents.TagOf(placed.Name);
@@ -4301,7 +4301,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     {
                         Placed.Add(placed); MyTags.Add(tag); if (s != null) s.Sticky.Add(root); nPlaced++;
                         EntryOfPlan[p.Id] = new List<Order> { placed }; PlanOfTag[tag] = p.Id; Expiry[tag] = p.ExpiresAt;
-                        if (p.TimeStopSec > 0) TimeStopOf[tag] = p.TimeStopSec;   // 0.6.28: from this entry's first fill
+                        if (p.TimeStopSec > 0) TimeStopOf[tag] = p.TimeStopSec;   // 0.7.0: from this entry's first fill
                     }
                 }
             }
@@ -4338,7 +4338,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 Seat s = SeatFor(seat);
                 if (s != null) lock (Sync) { s.Out = p.Outs[i]; s.LastSize = p.Sizes[i]; s.LastRisk = Math.Round(p.StopTicks * tick * pv * p.Sizes[i], 2); s.LastPlanId = p.Id; }
                 if (p.Outs[i] != null) continue;
-                string text = OrderText(p, seat, root, p.Sizes[i]);   // 0.6.28: a bracket, or the agent's Order Strategy
+                string text = OrderText(p, seat, root, p.Sizes[i]);   // 0.7.0: a bracket, or the agent's Order Strategy
                 Order o = null;
                 string why;
                 try { why = ChartBridgeOrders.PlaceAgentEntry(Id, p.Id, text, out o); }
@@ -4361,7 +4361,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     if (!EntryOfPlan.TryGetValue(p.Id, out l)) EntryOfPlan[p.Id] = l = new List<Order>();
                     l.Add(o);
                     PlanOfTag[tag] = p.Id; SeatOfTag[tag] = seat; Expiry[tag] = p.ExpiresAt;
-                    if (p.TimeStopSec > 0) TimeStopOf[tag] = p.TimeStopSec;   // 0.6.28: from this seat's first fill
+                    if (p.TimeStopSec > 0) TimeStopOf[tag] = p.TimeStopSec;   // 0.7.0: from this seat's first fill
                 }
                 p.Results[i] = "placed"; p.Orders[i] = o; count++;
                 if (first == null) first = o;
@@ -4526,7 +4526,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         private static bool SeatSim(string acct) { Account a = FindAccount(acct); return a != null && ChartBridgeBot.IsSim(a); }
         // 0.6.0: the seat of a group entry's tag (its answers carry it as account), or null (one account: as before).
         private string SeatOfTagNow(string tag) { string s; lock (Sync) return tag != null && SeatOfTag.TryGetValue(tag, out s) ? s : null; }
-        internal string PlanOfTagNow(string tag) { string s; lock (Sync) return tag != null && PlanOfTag.TryGetValue(tag, out s) ? s : null; }   // 0.6.28
+        internal string PlanOfTagNow(string tag) { string s; lock (Sync) return tag != null && PlanOfTag.TryGetValue(tag, out s) ? s : null; }   // 0.7.0
 
         // Cancel an unfilled (or part-filled) entry of this agent: never a stop or a target; the filled part keeps its legs. True only
         // the first time (for the answer); while the order still works the cancel is sent again every 3 s (ResendCancels), with a
@@ -4801,7 +4801,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
             CheckDayStop(seats, roots);   // 0.6.19: the day's profit stop on each account it holds something on
             CheckDayLoss(seats, roots);   // 0.6.22: the day's loss stop, the same way
-            CheckTimeStops(seats, now);   // 0.6.28: a plan's time stop, this many seconds after its trade opened
+            CheckTimeStops(seats, now);   // 0.7.0: a plan's time stop, this many seconds after its trade opened
             if (flatHours) StartFlatten(AtFlatTime(r, etNow) ? FlatWords(r, etNow) : fromBefore && !FlatHours(r, etNow) ? Id + " held a position from an earlier session (its " + Hm(r.FlatAt) + " flatten did not finish): flattened by its rules" : Id + " held a position outside its trading hours (" + Hm(r.FlatAt) + " to " + Hm(r.EntryFrom) + (ChartBridgeCme.Closed(etNow) ? ", or the market closed" : "") + "): flattened by its rules", true, null, AtFlatTime(r, etNow));   // 0.6.3 (review MED 4): marked when it is the flat time
             foreach (Seat x in seats) x.StepFlatten(now);
             PruneSeats();   // 0.6.0: a seat that left the group, now flat with nothing of the agent's there, is dropped
@@ -5087,7 +5087,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             return hit;
         }
 
-        // 0.6.28: a plan's time stop. Each seat's open trade whose entry carries a timeStopSec is closed (the trader's own flatten on that
+        // 0.7.0: a plan's time stop. Each seat's open trade whose entry carries a timeStopSec is closed (the trader's own flatten on that
         // seat: its own orders cancelled, then a market close) once that many seconds have passed since the trade opened; once per
         // entry tag (#tstopDone in the day file). The flat time, the kill switch and every other exit still work as before.
         private void CheckTimeStops(List<Seat> seats, double now)
@@ -5790,7 +5790,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             bool flag;
             if (d.ContainsKey("marketEntry")) { if (!Bool(d, "marketEntry", out flag)) return "marketEntry must be true or false"; r.MarketEntry = flag; }
             if (d.ContainsKey("noTarget")) { if (!Bool(d, "noTarget", out flag)) return "noTarget must be true or false"; r.NoTarget = flag; }
-            if (d.ContainsKey("stopEntry")) { if (!Bool(d, "stopEntry", out flag)) return "stopEntry must be true or false"; r.StopEntry = flag; }   // 0.6.28: left out, off
+            if (d.ContainsKey("stopEntry")) { if (!Bool(d, "stopEntry", out flag)) return "stopEntry must be true or false"; r.StopEntry = flag; }   // 0.7.0: left out, off
             string bad = RulesProblem(r);
             if (bad != null) return bad;
             // 0.5.4 (Anthony 2026-10-10, DECISION ag: "I do not want to be locked out of changing the time ... during live trading"):
@@ -6081,7 +6081,7 @@ namespace NinjaTrader.NinjaScript.AddOns
              .Append(",\"maxTrades\":").Append(r.MaxTrades > 0 ? r.MaxTrades.ToString(CultureInfo.InvariantCulture) : "null")
              .Append(",\"maxLosses\":").Append(r.MaxLosses > 0 ? r.MaxLosses.ToString(CultureInfo.InvariantCulture) : "null")
              .Append(r.MarketEntry ? ",\"marketEntry\":true" : "").Append(r.NoTarget ? ",\"noTarget\":true" : "")   // 0.6.18: each only when on (left out: off), so the rules of a trader with neither read as in 0.6.17
-             .Append(r.StopEntry ? ",\"stopEntry\":true" : "");   // 0.6.28: the same
+             .Append(r.StopEntry ? ",\"stopEntry\":true" : "");   // 0.7.0: the same
             return b.Append('}').ToString();
         }
 
@@ -6093,7 +6093,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                    ",\"riskDollars\":" + Raw(p.RiskText) + ",\"setup\":" + Str(p.Setup) + ",\"reason\":" + Str(p.Reason) + ",\"confidence\":" + Raw(p.ConfText) + SeatFields(p) + ManagedFields(p);
         }
 
-        // 0.6.28: each managed field only when the plan has it, so a plan without them reads as in 0.6.27.
+        // 0.7.0: each managed field only when the plan has it, so a plan without them reads as in 0.6.27.
         private static string ManagedFields(Plan p)
         {
             StringBuilder b = new StringBuilder();

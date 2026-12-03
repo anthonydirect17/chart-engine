@@ -95,6 +95,15 @@ function cleanHide(v) {
   return out;
 }
 /** One panel, or null when its shape is bad. Position and size are whole cells; re-flow puts them inside the grid. */
+/* 1.66.0: a chart panel's own drawing layers ({ on: { NQ: {<layer>: bool}, ES: {...} }, draw }), cleaned by the drawings'
+   own rule (live/drawings.js, loaded before this file in the page; required in Node); absent when it is not usable */
+function cleanDrawLayers(v) {
+  if (v === undefined || v === null) return null;
+  let DD = null;
+  try { DD = typeof module === 'object' && module.exports ? require('./drawings.js') : (typeof self !== 'undefined' ? self.DeskDrawings : null); } catch (e) { DD = null; }
+  return DD && typeof DD.cleanView === 'function' ? DD.cleanView(v) : null;
+}
+
 function cleanPanel(p) {
   if (!p || typeof p !== 'object' || Array.isArray(p)) return null;
   if (!TYPES.includes(p.type)) return null;
@@ -108,6 +117,8 @@ function cleanPanel(p) {
     out.root = p.root; out.tf = p.tf;
     const r = parseRange(p.range);
     if (r !== null) out.range = r;
+    const dl = cleanDrawLayers(p.drawLayers);              // 1.66.0: the chart's own layers (live/drawings.js cleanView)
+    if (dl) out.drawLayers = dl;
   } else if (p.type === 'tape') out.root = p.root;
   else if (p.type === 'quotes') { const hide = cleanHide(p.hide); if (hide.length) out.hide = hide; }   // 1.16.0: absent = every row shown
   return Object.assign(out, { x, y, w, h });
@@ -2331,6 +2342,8 @@ function mountChart(v) {
     feed: hub, paneId: p.id, storagePrefix: PREFIX, toolbar: false, compact: true, trade: tradeHost,
     view: { root: p.root, tf: p.tf, range: p.tf === 'range' ? p.range : undefined },
     onView: nv => viewChanged(v, nv),
+    /* 1.66.0 (Anthony 2026-12-03): the layers this chart shows, its own, saved with the layout */
+    drawLayers: p.drawLayers, onDrawLayers: dl => { if (dl) p.drawLayers = dl; else delete p.drawLayers; save(); },
     onColors: () => { for (const o of chartViews()) if (o !== v) o.pane.refreshColors(); },
     onStatus: s => {
       v.state = s.state; syncConn();
@@ -2387,7 +2400,9 @@ function addPanel(type) {
   if (type === 'multi' && panels.some(q => q.type === type)) { note('This layout has its Multi-Account panel already', true); return; }
   const r = W.largestFree(panels);
   if (!r) { note('No free space: close or shrink a panel', true); return; }
-  const base = type === 'tape' ? { type: 'tape', root: 'MNQ' } : ['ticket', 'quotes', 'databox', 'accounts', 'tags', 'agents', 'multi'].includes(type) ? { type } : { type: 'chart', root: 'MNQ', tf: 'm1' };
+  /* 1.66.0 (Anthony 2026-12-03): a chart added now starts with only "My levels" on; he turns the other layers on per chart */
+  const base = type === 'tape' ? { type: 'tape', root: 'MNQ' } : ['ticket', 'quotes', 'databox', 'accounts', 'tags', 'agents', 'multi'].includes(type) ? { type }
+    : { type: 'chart', root: 'MNQ', tf: 'm1', drawLayers: { on: {}, start: 'default' } };
   const p = Object.assign({ id: W.newId() }, base, r);
   panels.push(p);
   addView(p);
@@ -3168,11 +3183,14 @@ $('wsQbRows').addEventListener('change', e => {
   save(); v.quotes.sync();
 });
 
-/* A chart's small menu: Reset view (1.15.0: the drawing tools moved to the ring, a middle-click on the chart). */
+/* A chart's small menu: Reset view (1.15.0: the drawing tools moved to the ring, a middle-click on the chart); 1.66.0: My
+   levels, this chart's list of the market's drawings and its own layer switches. */
 function openMore(v, anchor) {
   toggle($('wsMore'), anchor, () => {
     $('wsMore').dataset.id = v.panel.id;
     // 1.16.0: the bot's trades, faint, on this chart (live/bot.js); only while ChartBridge's bot switch is on
+    const lv = $('wsMore').querySelector('[data-do="levels"]');   // 1.66.0: this chart's My levels (The Desk's drawings)
+    lv.hidden = !(v.pane && v.pane.levelsOffered && v.pane.levelsOffered());
     const g = $('wsMore').querySelector('[data-do="ghost"]');
     g.hidden = !(botDesk && botDesk.ghostOffered());
     if (!g.hidden) g.textContent = 'Bot trades (faint): ' + (botDesk.ghostOn(v.panel.id) ? 'on' : 'off');
@@ -3183,12 +3201,14 @@ $('wsMore').addEventListener('click', e => {
   const b = e.target.closest('button'), v = views.get($('wsMore').dataset.id);
   if (!b || !v || !v.pane) return;
   if (b.dataset.do === 'reset') v.pane.chart.reset();
+  else if (b.dataset.do === 'levels' && v.pane.openLevels) v.pane.openLevels();
   else if (b.dataset.do === 'ghost' && botDesk) botDesk.setGhost(v.panel.id, !botDesk.ghostOn(v.panel.id));
   closePops();
 });
 
 /* ---------------- the drawing ring (1.15.0, Anthony): a middle-click (no modifier) on a chart's plot opens four tools around
-   the pointer: Trend line (top), Price line (right), Clear this chart (bottom), Zone (left). A click arms the tool on THAT
+   the pointer: Trend line (top), Price line (right), Clear this chart (bottom), Zone (left); 1.66.0: My levels in the middle
+   (this chart's list, styles and own layer switches). A click arms the tool on THAT
    chart; the armed tool draws one drawing, then is off. A click outside or Escape closes the ring; Escape also takes back
    an armed tool or a drawing half made, on any chart. The middle button never places, moves or cancels an order, and its
    press is kept from the browser over the charts (no Windows auto-scroll). The ring is fixed, never scrolls, stays inside
@@ -3212,6 +3232,7 @@ function openRing(v, x, y) {
   el.style.left = (cx - RING_HALF) + 'px'; el.style.top = (cy - RING_HALF) + 'px';
   const t = v.pane.chart.getTool();
   for (const b of el.querySelectorAll('[data-ring]')) b.setAttribute('aria-pressed', String(t === b.dataset.ring));
+  el.querySelector('[data-ring="levels"]').hidden = !(v.pane.levelsOffered && v.pane.levelsOffered());   // 1.66.0
   el.hidden = false;
   ring = { v };
 }
@@ -3225,9 +3246,13 @@ $('wsRing').addEventListener('click', e => {
   if (!b || !r || !views.has(r.v.panel.id)) { closeRing(); return; }
   const c = r.v.pane.chart, what = b.dataset.ring, name = r.v.panel.root + ' ' + W.tfLabel(r.v.panel.tf, r.v.panel.range);
   closeRing();
+  if (what === 'levels') { if (r.v.pane.openLevels) r.v.pane.openLevels(); return; }   // 1.66.0: this chart's My levels
   if (what === 'clear') {                                // 1.62.0: with The Desk's drawings, every layer turned off
-    if (r.v.pane.clearDrawings) r.v.pane.clearDrawings(); else c.clearDrawings();
-    note('Drawings cleared on ' + name + '.', false); return;
+    /* 1.66.0: on THIS chart only (its own layers, saved with the layout); no drawing is deleted, no other chart changes */
+    const how = r.v.pane.clearDrawings ? r.v.pane.clearDrawings() : (c.clearDrawings(), 'deleted');
+    note(how === 'layers' ? 'Every layer is off on ' + name + ' only; the drawings stay. My levels (the middle of the ring, or this chart\'s ... menu) turns them on again.'
+      : 'Drawings cleared on ' + name + '.', false, 8000);
+    return;
   }
   for (const o of chartViews()) if (o !== r.v && o.pane.chart.getTool()) o.pane.chart.setTool(null);   // one armed tool at a time
   c.setTool(what);

@@ -1,4 +1,4 @@
-# ChartBridge protocol (v1 market data and fills, v2 orders, v3 accounts, strategies, copier and bot, 0.5.0 agents, 0.5.1 accounts, 0.5.8 prop groups, 0.6.0 group trading, 0.6.1 a group's Type and default hero, 0.6.3 the audit fixes, 0.6.4 the no-trade-record alarm and Merge on an off follower, 0.6.8 the minute book, 0.6.10 the account lifecycle and the NQ tick file, 0.6.11 the bar trail and the narrower 1 second request, 0.6.12 the bar trail follow-ups, 0.6.13 the tick day's morning catch-up and the raw deleted once packed, 0.6.14 the tick day check's rule: short and holes, 0.6.15 the 1 second pull retired: the NQ tick file is the one source, 0.6.16 prop accounts: one Auto restore after a restart (Auto ends at 17:00 ET since 0.6.18), 0.6.17 Kill all for the prop accounts, 0.6.18 entry rules per trader: market entry and no target, 0.6.19 the day's profit stop: a dollar mark per account, 0.6.20 the roster served, 0.6.21 the pick and the day's profit side, 0.6.22 the lanes run themselves, the day's loss stop and the voice calls, 0.6.23 a hand move is the move, 0.6.24 release 1 (the personal bot, Cut half), 0.6.25 the go-live guards, Stop all and Flatten and turn off, the delta table and the floor fix, 0.6.28 plan fields for the spec runner: a stop entry, managed exits, a time stop, each fill by plan id)
+# ChartBridge protocol (v1 market data and fills, v2 orders, v3 accounts, strategies, copier and bot, 0.5.0 agents, 0.5.1 accounts, 0.5.8 prop groups, 0.6.0 group trading, 0.6.1 a group's Type and default hero, 0.6.3 the audit fixes, 0.6.4 the no-trade-record alarm and Merge on an off follower, 0.6.8 the minute book, 0.6.10 the account lifecycle and the NQ tick file, 0.6.11 the bar trail and the narrower 1 second request, 0.6.12 the bar trail follow-ups, 0.6.13 the tick day's morning catch-up and the raw deleted once packed, 0.6.14 the tick day check's rule: short and holes, 0.6.15 the 1 second pull retired: the NQ tick file is the one source, 0.6.16 prop accounts: one Auto restore after a restart (Auto ends at 17:00 ET since 0.6.18), 0.6.17 Kill all for the prop accounts, 0.6.18 entry rules per trader: market entry and no target, 0.6.19 the day's profit stop: a dollar mark per account, 0.6.20 the roster served, 0.6.21 the pick and the day's profit side, 0.6.22 the lanes run themselves, the day's loss stop and the voice calls, 0.6.23 a hand move is the move, 0.6.24 release 1 (the personal bot, Cut half), 0.6.25 the go-live guards, Stop all and Flatten and turn off, the delta table and the floor fix, 0.7.0 plan fields for the spec runner: a stop entry, managed exits, a time stop, each fill by plan id)
 
 ChartBridge is a NinjaTrader 8 add-on. It serves the live chart page at `http://localhost:8765/` and
 talks to it over one WebSocket at `ws://localhost:8765/ws`. Everything stays on the local machine.
@@ -1138,21 +1138,25 @@ NinjaTrader's and rebuilt from trades; null when not compared); and `accounts`: 
 `positionEvents` (events seen). Account names are in this local page; never copy them into reports.
 `copyGate` (0.6.27, plan step 5: what the PC updater, `nt8/update-pc.ps1`, asks before it copies a new ChartBridge into
 AddOns by itself; counts only, never a name; read only): `listed` (the accounts NinjaTrader lists, Backtest and Playback
-never counted), `notKnown` (listed accounts not Connected now, plus every account ChartBridge knows that NinjaTrader
-does not list now: seen Connected this run, ticked to trade in `accounts.txt`, a seat in `groups.txt` (a member, its own
-rules or a personal line), the personal pick; plus one for each of those files that exists and could not be read: their
-positions and orders cannot be seen, as when a connection never came up this run. Anthony 2026-12-03, "Ignore unticked
-accounts": an account unticked on the Accounts tab (off), or known only from `accounts-detail.txt`, never counts; an
-archived one never does), `positions` (Connected accounts with a position in any
+never counted), `notKnown` (every account ChartBridge knows as trading that is not listed and Connected now, listed or
+not: seen Connected this run, ticked to trade in `accounts.txt` (with `accountChecks` off: named in `tradeAccounts`), a
+seat in `groups.txt` (a member, its own rules or a personal line), the personal pick; plus one for each of those files
+that exists and could not be read: their positions and orders cannot be seen, as when a connection never came up this
+run, or is lost or still connecting. Anthony 2026-12-03, "Ignore unticked accounts": an account unticked on the Accounts
+tab (off), known only from `accounts-detail.txt`, or in no file at all, never counts, listed or not (0.6.28: until then a
+listed account that was not Connected always counted; WORK lists 100 old accounts that are not connected); an archived
+one never does), `positions` (Connected accounts, ticked or not, with a position in any
 contract, long, short or a quantity), `working` (Connected accounts with an order that may still fill: any state that is
 not done), `botArmed` (the personal bot in any mode but shadow), `agentsArmed` (agents in any mode but shadow, or about to
 get a saved Auto back), `editor` (`"open"`, `"closed"` or `"unknown"`: a NinjaScript Editor window of this NinjaTrader,
 read from inside it, its own window list on its UI thread for at most 1 s, by the window's type or title; `"unknown"` when
 the list cannot be read). The editor is read only when asked: `GET /diag?copyGate=1` (the PC updater's ask, and only the
 updater's); a plain `/diag`, such as the page's once a minute, never touches NinjaTrader's UI thread and says `"editor":
-"not asked"`. A failure reads `{"error": "..."}`. The updater copies only with `listed` 1 or more, every count 0, `botArmed`
+"not asked"`. 0.6.28: when asked, the editor is read first and said whatever the accounts answer, so a failure reads
+`{"error": "...", "editor": "..."}`. The updater copies only with `listed` 1 or more, every count 0, `botArmed`
 false and `editor` exactly `"closed"` (and no window of NinjaTrader titled NinjaScript Editor, which it reads itself from
-outside as a second check); anything missing or not read makes it wait.
+outside as a second check); anything missing or not read makes it wait. Its `status` and `check` (chart 1.65.0) name the
+editor's state, open, closed or unknown, beside the accounts' answer, whatever that answer is.
 `sides` (0.3.4, see Trade side): one entry per instrument with `live` (null before its first quote or trade:
 `trades`, `aggressor`, `bidAsk`, `tickRule`, `none` counts since the start, `liveTieChanged` (trades the other tie rule,
 a quote at the trade's own time counts, would call differently), `quoteAfterTrade` (trades whose latest-arrived
@@ -3456,7 +3460,7 @@ not even the window. A change is saved, logged and sent to the agent in a new `w
 | `agentHello` | `name` (1 to 40), `build` (1 to 40) | first message |
 | `beat` | none | |
 | `subscribe` | `root`, `days`, `tickHours`, `sub` (as the page's) | answered as for a page: `history`, `ticks`, `ready`, then live `tick` for that root (the agent gets live `tick` for every served root anyway) |
-| `plan` | `id` (1 to 40, unique per agent per trading day), `root`, `side` (`buy`/`sell`), `kind` (`limit`/`stopLimit`; 0.6.18 `market`, 0.6.28 `stop`, each by the trader's rules), `price`, `limitPrice` (stopLimit only, and then required), `qty`, `stopTicks`, `targetTicks`, `expireSec`, `riskDollars`, `setup` (1 to 40), `reason` (1 to 200), `confidence` (0 to 1); 0.6.0: `seatsRev` and `sizes` ("Group trading (0.6.0)"); 0.6.19: `dayStopDollars` (optional: "The day's profit stop (0.6.19)"), `dayLossDollars` (optional: "The day's loss stop (0.6.22)"); 0.6.28: `firstTicks`, `firstQty`, `secondTicks`, `secondQty`, `beTicks`, `timeStopSec` (each optional: "Plan fields for the spec runner (0.6.28)") | one entry plan; checked, then by mode: logged, proposed or placed |
+| `plan` | `id` (1 to 40, unique per agent per trading day), `root`, `side` (`buy`/`sell`), `kind` (`limit`/`stopLimit`; 0.6.18 `market`, 0.7.0 `stop`, each by the trader's rules), `price`, `limitPrice` (stopLimit only, and then required), `qty`, `stopTicks`, `targetTicks`, `expireSec`, `riskDollars`, `setup` (1 to 40), `reason` (1 to 200), `confidence` (0 to 1); 0.6.0: `seatsRev` and `sizes` ("Group trading (0.6.0)"); 0.6.19: `dayStopDollars` (optional: "The day's profit stop (0.6.19)"), `dayLossDollars` (optional: "The day's loss stop (0.6.22)"); 0.7.0: `firstTicks`, `firstQty`, `secondTicks`, `secondQty`, `beTicks`, `timeStopSec` (each optional: "Plan fields for the spec runner (0.7.0)") | one entry plan; checked, then by mode: logged, proposed or placed |
 | `skip` | `id`, `setup` (optional), `reason` | a decision not to trade; logged and shown |
 | `withdraw` | `id`, `reason` | expires an open proposal, cancels an unfilled entry |
 | `note` | `kind` (`look`, `thinking`, `lesson`, `notebook`, `status`), `text` (1 to 1,000) | display only, never the order path; the last 200 per agent are kept for pages that sign in later |
@@ -3478,8 +3482,8 @@ not even the window. A change is saved, logged and sent to the agent in a new `w
 
 1. Strict message; `id` new today for this agent.
 2. Not killed, not stood down, the account file and rules file readable, the account tradable now (gate 2, Connected). 0.6.2: and no stand-down of its build on its group, `agent-standdowns.txt` readable, and a league seat's account Sim ("Group stand-downs and league seats (0.6.2)").
-3. `root` in `roots`; `kind` `limit` or `stopLimit` (`market`, `stop`, `mit` refused; 0.6.18: `market` when the trader's rules allow it; 0.6.28: `stop` the same).
-4. `qty` a whole number from 1 to `maxQty.<root>`; `stopTicks` and `targetTicks` whole numbers of 1 or more. 0.6.28: the managed exits and the time stop ("Plan fields for the spec runner (0.6.28)").
+3. `root` in `roots`; `kind` `limit` or `stopLimit` (`market`, `stop`, `mit` refused; 0.6.18: `market` when the trader's rules allow it; 0.7.0: `stop` the same).
+4. `qty` a whole number from 1 to `maxQty.<root>`; `stopTicks` and `targetTicks` whole numbers of 1 or more. 0.7.0: the managed exits and the time stop ("Plan fields for the spec runner (0.7.0)").
 5. `riskDollars` equals `stopTicks` x tick x point value x `qty` within $0.01.
 6. `expireSec` from 60 to `maxExpireSec`.
 7. The market open (0.5.2: not the 17:00 to 18:00 break, Friday 17:00 to Sunday 18:00, a CME holiday, or after the halt on an
@@ -4557,13 +4561,13 @@ The order path asks the same rules (`ChartBridgeAgents.MayMarket`, `MayNoTarget`
 trader whose rules file cannot be read is allowed neither. Checked in `check/AgentHarness.cs` (`EntryRules`) and
 `test/nt8-record.test.js` (the file differs from 0.6.17 in exactly those two lines).
 
-### Plan fields for the spec runner (0.6.28)
+### Plan fields for the spec runner (0.7.0)
 
 Bot-Lab's spec runner trades a build live only where ChartBridge can place exactly what the backtest does (Bot-Lab law 9.2,
 "What trades live"); its round 2 found most builds need a stop entry, a split exit, break-even or a time stop. ChartBridge places
 and runs each one itself, inside the trader's rules: the runner sends plans only (law 9A.5, no AI in the order path), never
 flattens and never moves a stop. Nothing about sizing changes (ChartBridge never resizes a plan), and Kill all is untouched.
-A runner sends these fields only to a ChartBridge whose `welcome.version` is 0.6.28 or later (an older one refuses a plan with
+A runner sends these fields only to a ChartBridge whose `welcome.version` is 0.7.0 or later (an older one refuses a plan with
 a key it does not know, or a `stop` kind), and refuses the piece by name otherwise.
 
 **A stop entry.** `"kind": "stop"`: a stop market at `price`, `TimeInForce.Day`, named as every agent entry
@@ -4614,7 +4618,7 @@ The time stop is the trader's own flatten on that seat (`StartFlatten`, its own 
 close, the job's every rule as at the flat time), once per entry tag, from the pass after the moment: "Agent <id>: the time
 stop of plan <plan id> (<n> s after its fill) on <account>: flattened by its rules". The day file keeps each entry's time stop,
 `#tstop<TAB><tag><TAB><seconds><TAB><opened UTC ms, 0 until its first fill>`, and `#tstopDone<TAB><tag>` once it fired
-(comments to a ChartBridge before 0.6.28), so a restart keeps the clock and never fires it twice. Every agent flatten (the flat
+(comments to a ChartBridge before 0.7.0), so a restart keeps the clock and never fires it twice. Every agent flatten (the flat
 time, its own flatten, Kill all, the day stops, the time stop) now stops the managed entries' moves on that contract before it
 cancels their legs, as a page Flatten does.
 
@@ -5427,6 +5431,17 @@ group member or copier follower ChartBridge does not list, with Remove from grou
 accounts in `notListed` (folded), each with Hide and, with a prop account, Blown and Promoted. The Multi-Account panel's chip of such
 a member says "not in NinjaTrader now" (not "set its type on The Desk first"), offers no bench move and has Remove (out of the group);
 it sits out every entry, so the trading lane's count and dollars at risk leave it out.
+
+**Undo from the page (chart 1.65.0, Anthony 2026-12-03; ChartBridge unchanged).** Beside a Blown or Promoted mark the Account page
+has Undo (asked first, in the page). It sends The Desk's `PUT /api/accounts/{account}/outcome` with `{"outcome": null}`, then the
+existing messages only: `accountUnarchive` once while the account is hidden, and `accountTrade` with `on` `true` once, only when
+the account was ticked before the mark (the page keeps that record in its own browser when it marks; a mark with no record, from
+another PC, from The Desk or from before 1.65.0, is shown and left unticked; a mark taken away on The Desk drops the record, and
+only the record of the mark The Desk shows now is read). An Undo acts only in its own run, after its own confirm: once done, or
+once the account is marked again, it sends nothing more. It sends no group, copier or order message: the
+Undo line names the group it was in and offers the Group list's own join (which asks the highest close), and names a copier
+follower to add on the Copier tab. Once a window has seen a marked account hidden, its lifecycle never hides it again in that
+page load (a Show by hand stays; out of its group and the copier still follow while it is marked).
 
 **ChartBridge 0.6.10: remove-only for an account NinjaTrader no longer lists** (never a join):
 

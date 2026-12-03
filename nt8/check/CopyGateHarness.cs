@@ -1,13 +1,17 @@
-// ChartBridge 0.6.27 on Mono (inside check:orders): /diag copyGate, what the PC updater (nt8/update-pc.ps1) asks before it
+// ChartBridge 0.6.27 and 0.6.28 on Mono (inside check:orders): /diag copyGate, what the PC updater (nt8/update-pc.ps1) asks before it
 // copies a new ChartBridge into AddOns by itself (plan step 5). Counts only, never a name; read only (no order is placed,
 // changed or cancelled by asking). Made-up accounts only (EVAL-A, FUNDED-B, Sim101, Playback101, and the saved-only ones
 // FUNDED-C, EVAL-E, PA-F, LIVE-G, OLD-D); nothing reaches a broker. Review 2: every account ChartBridge knows from its saved
 // files and NinjaTrader does not list is not known (item 1); the NinjaScript Editor read from inside NinjaTrader (item 3).
+// 0.6.28 (WORK 2026-12-03: 112 accounts listed, 100 old ones not connected): an account listed but not Connected is not known
+// only when ChartBridge knows it as trading, as one not listed (Anthony 2026-12-03, "Ignore unticked accounts"); the editor
+// is read and said whatever the accounts answer (made-up OLD-001 to OLD-100 and CONN-01 to CONN-09).
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text;
 using NinjaTrader.Cbi;
 using NinjaTrader.NinjaScript.AddOns;
 
@@ -125,6 +129,7 @@ public static class CopyGateHarness
             Account.All.Remove(null);
 
             SavedFiles(evalA, fundedB, sim);
+            ListedNotConnected(evalA, fundedB, sim);
         }
         catch (Exception ex) { Check(false, "copy gate harness threw: " + ex); }
         finally
@@ -187,6 +192,100 @@ public static class CopyGateHarness
         Files(three + "trade\t" + t + "\tFUNDED-C\n", null, null, null); Start();
         Check(!Gate().Contains("FUNDED") && !Gate().Contains("EVAL"), "copyGate names no account, a saved one neither");
         Files(null, null, null, null); Start();
+    }
+
+    // 0.6.28 (WORK 2026-12-03): NinjaTrader lists 112 accounts, 100 of them old ones not connected. Anthony 2026-12-03 ("Ignore
+    // unticked accounts": "An account unticked on ChartBridge's Accounts tab (off, not trading) never holds the copy; only ticked
+    // ones it can't see do."), now for a listed account that is not Connected as well: it holds the copy only when it is ticked
+    // to trade, a group seat, the personal pick, or was seen Connected this run. A Connected account counts for its positions
+    // and orders, ticked or not. The editor is read and said whatever the accounts answer.
+    static void ListedNotConnected(Account evalA, Account fundedB, Account sim)
+    {
+        ChartBridgeSwitches.Note("accountChecks", "on");
+        long t = Ms();
+        string three = "trade\t" + t + "\tEVAL-A\noff\t" + t + "\tFUNDED-B\ntrade\t" + t + "\tSim101\n";
+        StringBuilder offHalf = new StringBuilder();
+        List<Account> old = new List<Account>(), conn = new List<Account>();
+        for (int i = 1; i <= 100; i++)
+        {
+            string n = "OLD-" + i.ToString("000");
+            old.Add(NewAccount(n, i % 3 == 0 ? ConnectionStatus.ConnectionLost : ConnectionStatus.Disconnected));
+            if (i <= 50) offHalf.Append("off\t").Append(t).Append('\t').Append(n).Append('\n');   // unticked on the Accounts tab; the other 50 in no file at all
+        }
+        for (int i = 1; i <= 9; i++) conn.Add(NewAccount("CONN-0" + i, ConnectionStatus.Connected));   // with EVAL-A, FUNDED-B and Sim101: 12 connected, flat
+        try
+        {
+            Files(three + offHalf, null, null, null); Start();
+            Want(Flat(112, 0), "WORK: 100 listed unticked accounts not connected and 12 connected flat ones: nothing not known, the gate says yes (the editor closed, no bot armed)");
+            Check(!Gate().Contains("OLD-") && !Gate().Contains("CONN-"), "copyGate names no account");
+
+            Files(three + offHalf + "trade\t" + t + "\tOLD-077\n", null, null, null); Start();
+            Want(Flat(112, 1), "a ticked account listed but not connected (in no file before): not known, it waits");
+            Files(three + offHalf.ToString().Replace("off\t" + t + "\tOLD-007\n", "trade\t" + t + "\tOLD-007\n"), null, null, null); Start();
+            Want(Flat(112, 1), "an unticked account ticked again, listed but not connected: not known");
+            Files(three + offHalf, null, null, null); Start();
+            Want(Flat(112, 0), "unticked again: it never holds the copy");
+
+            ChartBridgeServer.EditorWindowsHook = () => new List<string[]>(ClosedWindows) { new[] { "NinjaTrader.Gui.NinjaScript.Editor.EditorView", "NinjaScript Editor" } };
+            Files(three + offHalf + "trade\t" + t + "\tOLD-077\n", null, null, null); Start();
+            Want("{\"listed\":112,\"notKnown\":1,\"positions\":0,\"working\":0,\"botArmed\":false,\"agentsArmed\":0,\"editor\":\"open\"}", "the editor read and said open while the accounts say wait");
+            ChartBridgeServer.EditorWindowsHook = () => null;
+            Want("{\"listed\":112,\"notKnown\":1,\"positions\":0,\"working\":0,\"botArmed\":false,\"agentsArmed\":0,\"editor\":\"unknown\"}", "the editor not readable is said unknown while the accounts say wait");
+            ChartBridgeServer.EditorWindowsHook = () => new List<string[]>(ClosedWindows);
+            Check(Gate().EndsWith(",\"notKnown\":1,\"positions\":0,\"working\":0,\"botArmed\":false,\"agentsArmed\":0,\"editor\":\"closed\"}"), "and closed: " + Gate());
+            string plain = ChartBridgeServer.CopyGateJson(false);
+            Check(plain.EndsWith(",\"notKnown\":1,\"positions\":0,\"working\":0,\"botArmed\":false,\"agentsArmed\":0,\"editor\":\"not asked\"}"), "not asked for: still not read: " + plain);
+            List<Position> was = conn[0].Positions;
+            conn[0].Positions = null;   // NinjaTrader's list not readable: the whole answer is an error, the editor said with it
+            string err = Gate();
+            Check(err.StartsWith("{\"error\":") && err.EndsWith(",\"editor\":\"closed\"}") && !err.Contains("CONN-"), "an error still says the editor: " + err);
+            ChartBridgeServer.EditorWindowsHook = () => new List<string[]>(ClosedWindows) { new[] { "NinjaTrader.Gui.Tools.NTWindow", "NinjaScript Editor - ChartBridge" } };
+            Check(Gate().StartsWith("{\"error\":") && Gate().EndsWith(",\"editor\":\"open\"}"), "an error and the editor open: " + Gate());
+            Check(ChartBridgeServer.CopyGateJson(false).EndsWith(",\"editor\":\"not asked\"}"), "an error, not asked for: not read");
+            conn[0].Positions = was;
+            ChartBridgeServer.EditorWindowsHook = () => new List<string[]>(ClosedWindows);
+
+            Files(three + offHalf, null, ChartBridgeGroups.Header + "\n#\ngroup\tg1\tLucid\ton\t-\t2000\teod\t-\t50000\t-\nmember\tOLD-042\tg1\nmember\tEVAL-A\tg1\n", null); Start();
+            Want(Flat(112, 1), "a group seat listed but not connected (unticked in accounts.txt): not known");
+            Files(three + offHalf, null, null, null);
+            ChartBridgeFiles.SavePersonalAccount(Path.Combine(folder, "personal-account.txt"), "OLD-099"); Start();
+            Want(Flat(112, 1), "the personal pick listed but not connected (in no file else): not known");
+            Files(three + offHalf, null, null, null); Start();
+            Want(Flat(112, 0), "no seat and no pick: nothing not known");
+
+            old[10].Connection.Status = ConnectionStatus.Connected;
+            ChartBridgeAccounts.SeenConnected(old[10]);
+            Want(Flat(112, 0), "an unticked old account that connects: counted for its positions and orders (flat)");
+            old[10].Positions.Add(new Position { Instrument = new Instrument { FullName = "NQ 12-26" }, MarketPosition = MarketPosition.Long, Quantity = 1 });
+            Want("{\"listed\":112,\"notKnown\":0,\"positions\":1,\"working\":0,\"botArmed\":false,\"agentsArmed\":0,\"editor\":\"closed\"}", "a position on a connected unticked account still holds the copy");
+            old[10].Positions.Clear();
+            conn[3].Orders.Add(new Order { Account = conn[3], Instrument = new Instrument { FullName = "NQ 12-26" }, OrderState = OrderState.Working });
+            Want("{\"listed\":112,\"notKnown\":0,\"positions\":0,\"working\":1,\"botArmed\":false,\"agentsArmed\":0,\"editor\":\"closed\"}", "a working order on a connected account in no file still holds the copy");
+            conn[3].Orders.Clear();
+            old[10].Connection.Status = ConnectionStatus.ConnectionLost;
+            Want(Flat(112, 1), "seen Connected this run, then lost (unticked): not known (its positions and orders cannot be seen now)");
+            Account.All.Remove(old[10]);
+            Want(Flat(111, 1), "and no longer listed: not known, once");
+            Account.All.Add(old[10]);
+            old[10].Connection.Status = ConnectionStatus.Disconnected;
+            ChartBridgeAccounts.Clear(); Start();
+            Want(Flat(112, 0), "a new run (F5): not seen Connected this run, unticked: never holds the copy");
+
+            ChartBridgeSwitches.Note("accountChecks", "off");   // gate 2 is tradeAccounts in config.txt then
+            ChartBridgeAccounts.Clear(); Start();
+            Want(Flat(112, 0), "accountChecks off, no tradeAccounts: nothing not known");
+            ChartBridgeOrders.TradeAccounts.Add("OLD-055");
+            try { Want(Flat(112, 1), "accountChecks off: an account named in tradeAccounts, listed but not connected: not known"); }
+            finally { ChartBridgeOrders.TradeAccounts.Remove("OLD-055"); }
+            ChartBridgeSwitches.Note("accountChecks", "on");
+        }
+        finally
+        {
+            foreach (Account a in old) Account.All.Remove(a);
+            foreach (Account a in conn) Account.All.Remove(a);
+            ChartBridgeServer.EditorWindowsHook = () => new List<string[]>(ClosedWindows);
+            Files(null, null, null, null); ChartBridgeAccounts.Clear(); Start();
+        }
     }
 
     // Review 2 item 3: the NinjaScript Editor, read from inside NinjaTrader (its own window list): by its type or its title.

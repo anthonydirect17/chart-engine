@@ -359,6 +359,9 @@ body.ws-busy[data-edge="nw"], body.ws-busy[data-edge="se"], body.ws-busy[data-ed
 .ws-ring .ring-top { left: 42px; top: 2px; } .ws-ring .ring-bottom { left: 42px; bottom: 2px; }
 .ws-ring .ring-left { left: 2px; top: 42px; } .ws-ring .ring-right { right: 2px; top: 42px; }
 .ws-ring .ring-dot { position: absolute; left: 55px; top: 55px; width: 6px; height: 6px; border-radius: 50%; background: var(--ws-accent); }
+/* 1.66.0: My levels in the ring's middle (the four tools keep their places) */
+.ws-ring .ring-mid { left: 45px; top: 45px; width: 26px; height: 26px; }
+.ws-ring .ring-mid svg { width: 14px; height: 14px; }
 
 /* ---------------- shared by the Account page and the Quote board (1.15.0): rows as small grids. Wide, one line a row; on a
    narrow panel (.gr-narrow, workspace.js fitPanel) each pair (.pr) stacks in one cell, so nothing is cut at 1366 px */

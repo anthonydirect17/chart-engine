@@ -158,7 +158,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (o.OrderType == OrderType.StopLimit && (OrderTypesOn || StrategiesOn)) b.Append(",\"limitPrice\":").Append(o.LimitPrice > 0 ? CbJson.Num(o.LimitPrice) : "null");
             string name = o.Name ?? "";
             if (!StrategiesOn) return b.ToString();   // switched off: the 0.3.8 order message
-            bool agents = ChartBridgeAgents.AgentOfTag(TagOf(name)) != null || ChartBridgeAgents.IsManagedName(name);   // 0.6.28: an agent's managed entry is the agent's
+            bool agents = ChartBridgeAgents.AgentOfTag(TagOf(name)) != null || ChartBridgeAgents.IsManagedName(name);   // 0.7.0: an agent's managed entry is the agent's
             if (IsStrategyName(name)) { if (!agents) b.Append(",\"by\":\"strategy\""); }
             else
             {
@@ -179,7 +179,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         private static readonly Regex StrategyNameRx = new Regex("^CB#([0-9a-f]{8})( atm)? sg(?: s([1-9][0-9]{0,8}))?(?: (?:sl|mit)){0,1}$");   // fix1 (F5): " s20", the stop ticks
         private static readonly Regex TagRx = new Regex("^CB#([0-9a-f]{8}) ");
 
-        // 0.6.28: an agent's entry with managed exits, "CB#1a2b3c4d ag:manrae s8 t16 mx" (ChartBridgeAgents.EntryRx with " mx"), is an
+        // 0.7.0: an agent's entry with managed exits, "CB#1a2b3c4d ag:manrae s8 t16 mx" (ChartBridgeAgents.EntryRx with " mx"), is an
         // Order Strategy entry: its legs by bucket, its record in managed.txt, its restart by RecoverStrategy.
         private static bool IsStrategyName(string name) { return name != null && (StrategyNameRx.IsMatch(name) || ChartBridgeAgents.IsManagedName(name)); }
 
@@ -191,7 +191,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             Match m = StrategyNameRx.Match(name ?? "");
             int t;
-            if (!m.Success && ChartBridgeAgents.IsManagedName(name)) { Match a = ChartBridgeAgents.EntryRx.Match(name); return int.TryParse(a.Groups[3].Value, NumberStyles.None, CultureInfo.InvariantCulture, out t) && t > 0 ? t : 0; }   // 0.6.28
+            if (!m.Success && ChartBridgeAgents.IsManagedName(name)) { Match a = ChartBridgeAgents.EntryRx.Match(name); return int.TryParse(a.Groups[3].Value, NumberStyles.None, CultureInfo.InvariantCulture, out t) && t > 0 ? t : 0; }   // 0.7.0
             return m.Success && m.Groups[3].Success && int.TryParse(m.Groups[3].Value, NumberStyles.None, CultureInfo.InvariantCulture, out t) ? t : 0;
         }
 
@@ -210,7 +210,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             public int BarSize = 1, BarTrailStart;    // BarTrailStart: the open profit (ticks, as trailAfter) before it starts; 0 at once
             public string BarKey { get { return BarType + "|" + BarSize; } }
             public string Json;                       // the flat object, as sent (keys in the protocol's order)
-            // 0.6.28 (an agent's plan only, never the page's): Counts, the contracts of each target but the last in fill order (the
+            // 0.7.0 (an agent's plan only, never the page's): Counts, the contracts of each target but the last in fill order (the
             // first Counts[0] contracts filled go to t1, the next Counts[1] to t2, the rest to the last target), in place of shares;
             // FirstBe, once a bucket 1 target fills, every other pair's stop moves to its own fill price (the split's rule).
             public int[] Counts;
@@ -219,7 +219,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             public int MaxTarget { get { return T.Length == 0 ? 0 : T.Max(); } }
         }
 
-        private static readonly string[] StrategyKeys = { "name", "stop", "stopLimit", "t1", "t2", "t3", "t1Share", "t2Share", "t3Share", "beAfter", "bePlus", "trailAfter", "trailBy", "trailStep", "barTrail", "barTrailOffset", "barTrailType", "barTrailSize", "barTrailStart", "t1Qty", "t2Qty", "firstBe" };   // 0.6.28: t1Qty, t2Qty, firstBe (an agent's plan only: PlaceOrderLocked refuses them from the page)
+        private static readonly string[] StrategyKeys = { "name", "stop", "stopLimit", "t1", "t2", "t3", "t1Share", "t2Share", "t3Share", "beAfter", "bePlus", "trailAfter", "trailBy", "trailStep", "barTrail", "barTrailOffset", "barTrailType", "barTrailSize", "barTrailStart", "t1Qty", "t2Qty", "firstBe" };   // 0.7.0: t1Qty, t2Qty, firstBe (an agent's plan only: PlaceOrderLocked refuses them from the page)
         public const int BarTrailMax = 50, BarTrailOffsetMax = 100, BarRangeMax = 400, BarStartMax = 2000;
         // minute bars: sizes that divide the hour, so a bar's edges are the same from the clock and from the 18:00 ET session open
         // (NinjaTrader aligns minute bars to the session's start); other sizes are a question for Anthony
@@ -242,7 +242,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             return null;
         }
 
-        // 0.6.28: "true" or "false" for a key holding exactly that literal, else null.
+        // 0.7.0: "true" or "false" for a key holding exactly that literal, else null.
         private static string BoolText(string body, string key)
         {
             Match m = Regex.Match(body, "\"" + Regex.Escape(key) + "\"\\s*:\\s*(true|false)\\s*[,}]");
@@ -297,7 +297,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
             else if (h == -1) return "stopLimit must be a whole number of ticks, 0 or more, or null";
             // t1..t3 in order (t2 needs t1, t3 needs t2), each with its share; the shares add up to exactly 100
-            // 0.6.28 (an agent's plan): or by count, t1Qty (and t2Qty) for every target but the last, which takes the rest; never both
+            // 0.7.0 (an agent's plan): or by count, t1Qty (and t2Qty) for every target but the last, which takes the rest; never both
             bool counts = Has(t, "t1Qty") || Has(t, "t2Qty");
             List<int> ts = new List<int>(), shares = new List<int>(), qtys = new List<int>();
             for (int k = 1; k <= 3; k++)
@@ -352,7 +352,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (why != null) return why;
             if (hasA != hasP) return "beAfter and bePlus go together (both or neither)";
             if (hasA && r.BePlus >= r.BeAfter) return "bePlus must be below beAfter";
-            if (hasA && r.FirstBe) return "beAfter and firstBe are refused together: one break-even rule";   // 0.6.28
+            if (hasA && r.FirstBe) return "beAfter and firstBe are refused together: one break-even rule";   // 0.7.0
             // trailing: all three or none, each 1 or more
             bool ha, hb, hc;
             why = Ticks(t, "trailAfter", 1, false, out r.TrailAfter, out ha);
@@ -400,9 +400,9 @@ namespace NinjaTrader.NinjaScript.AddOns
             {
                 b.Append(",\"t").Append(k + 1).Append("\":").Append(s.T[k]);
                 if (s.Counts == null) b.Append(",\"t").Append(k + 1).Append("Share\":").Append(s.Share[k]);
-                else if (k < s.Counts.Length) b.Append(",\"t").Append(k + 1).Append("Qty\":").Append(s.Counts[k]);   // 0.6.28
+                else if (k < s.Counts.Length) b.Append(",\"t").Append(k + 1).Append("Qty\":").Append(s.Counts[k]);   // 0.7.0
             }
-            if (s.FirstBe) b.Append(",\"firstBe\":true");   // 0.6.28
+            if (s.FirstBe) b.Append(",\"firstBe\":true");   // 0.7.0
             if (s.BeAfter > 0) b.Append(",\"beAfter\":").Append(s.BeAfter).Append(",\"bePlus\":").Append(s.BePlus);
             if (s.TrailAfter > 0) b.Append(",\"trailAfter\":").Append(s.TrailAfter).Append(",\"trailBy\":").Append(s.TrailBy).Append(",\"trailStep\":").Append(s.TrailStep);
             if (s.BarTrail > 0)
@@ -448,7 +448,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             return got;
         }
 
-        // 0.6.28 (an agent's split): the contracts of this increment by count in fill order. The first `counts[0]` contracts the entry
+        // 0.7.0 (an agent's split): the contracts of this increment by count in fill order. The first `counts[0]` contracts the entry
         // fills go to bucket 1, the next `counts[1]` to bucket 2, every contract after them to the last bucket. What earlier increments
         // already gave each bucket is read from the legs' names (every leg of the tag the account lists, done or working, one per fill
         // mark and bucket), so a part fill, a restart in between, or a stop that had already traded never gives a bucket more.
@@ -499,7 +499,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             public long Session;                  // the session (SessionDay) the entry first filled in, 0 when not known; saved in managed.txt ("session:<day>")
             public bool SessionGuessed;           // 1.42: Session is the clock's or the latest trade's (no execution listed at the fill): its execution may correct it
             public string BarSaid;                // the bar trail's state the pages were last told (BarStateLocked's literal)
-            public bool FirstOff;                 // 0.6.28 (firstBe): a bucket 1 target filled: every other pair's stop goes to its own fill
+            public bool FirstOff;                 // 0.7.0 (firstBe): a bucket 1 target filled: every other pair's stop goes to its own fill
         }
 
         // StratLock guards the records and managed.txt's memory. It is a leaf: nothing else is locked and nothing is sent
@@ -582,7 +582,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 else if (tag != null && ManagedLines.TryGetValue(tag, out line)) json = line.Json;
             }
             if (s == null && json != null && json.Length >= 2 && ParseStrategy(json.Substring(1, json.Length - 2), out s) != null) s = null;
-            if (s == null || s.Counts != null) return null;   // 0.6.28: an agent's targets by count have no shares: Merge refuses, never a guess
+            if (s == null || s.Counts != null) return null;   // 0.7.0: an agent's targets by count have no shares: Merge refuses, never a guess
             int[] shares = new int[3];
             for (int k = 0; k < s.T.Length && k < 3; k++) shares[k] = s.Share[k];
             return shares;
@@ -617,7 +617,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         // Integration: the one v3 handshake (ChartBridgeV3.TellLanes) for a page that signed in before its client message.
         internal static void SendManagedAfterClient(ChartBridgeClient client) { SendManagedTo(client); }
 
-        // 0.6.28: the agent channel's flatten (the flat time, its own flatten, the time stop) stops the moves of its managed entries there
+        // 0.7.0: the agent channel's flatten (the flat time, its own flatten, the time stop) stops the moves of its managed entries there
         // before it cancels their legs, as a page Flatten does.
         internal static void AgentStopManaging(Account account, Instrument inst) { if (account != null && inst != null) StopManaging(account, inst); }
         internal static bool AgentStrategiesOn { get { return StrategiesOn; } }
@@ -1305,7 +1305,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             bool have = false;
             if (s.FirstBe && m.FirstOff && p.K != 1 && !p.Be)
             {
-                // 0.6.28 (an agent's split): the first target filled: this pair's stop to its own fill price (never loosened, never at or
+                // 0.7.0 (an agent's split): the first target filled: this pair's stop to its own fill price (never loosened, never at or
                 // through the last trade: the checks below)
                 double be = Snap(p.Fill, tick, m.Buy);
                 if (Tighter(m.Buy, be, stopNow)) { level = be; have = true; }
@@ -1424,7 +1424,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             {
                 foreach (MPair p in m.Pairs)
                 {
-                    if (p.Target == o && p.K == 1 && m.S != null && m.S.FirstBe && !m.FirstOff && o.OrderState == OrderState.Filled) { m.FirstOff = true; firstOff = true; saveDirty = true; }   // 0.6.28
+                    if (p.Target == o && p.K == 1 && m.S != null && m.S.FirstBe && !m.FirstOff && o.OrderState == OrderState.Filled) { m.FirstOff = true; firstOff = true; saveDirty = true; }   // 0.7.0
                     if (p.Stop == o && p.Pending != 0)
                     {
                         if (e.Error != ErrorCode.NoError || o.OrderState == OrderState.Rejected) { failed = true; pendingTo = p.Pending; }
@@ -1440,14 +1440,14 @@ namespace NinjaTrader.NinjaScript.AddOns
                 }
                 if (o == m.Entry) changed = true;
             }
-            if (firstOff) FirstOffMoves(m);   // 0.6.28: the move goes out now, from the last trade (a later trade tries again)
+            if (firstOff) FirstOffMoves(m);   // 0.7.0: the move goes out now, from the last trade (a later trade tries again)
             if (failed) { MoveFailed(o, pendingTo, "NinjaTrader: " + (e.Error != ErrorCode.NoError ? e.Error.ToString() : "rejected")); return; }
             // An entry cancelled or rejected with no fill is done at once; the rest waits for the 2 s check (CheckDone).
             if (o == m.Entry && o.Filled == 0 && IsDone(o.OrderState)) { CheckDone(m); SaveManagedSoon(true); return; }
             if (changed) ManagedChanged(m, false);
         }
 
-        // 0.6.28 (firstBe): the first target filled: every other pair's stop due now, by MoveDue's rules against the last trade.
+        // 0.7.0 (firstBe): the first target filled: every other pair's stop due now, by MoveDue's rules against the last trade.
         private static void FirstOffMoves(MEntry m)
         {
             ChartBridgeServer.Log("strategy entry CB#" + m.Tag + ": its first target filled: the other stops go to their fills");
@@ -1475,7 +1475,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             StratParams s = m.S;
             if (s == null || p.Stop == null) return;
             double tick = m.Instrument.MasterInstrument.TickSize, stop = p.Stop.StopPrice;
-            if (s.BeAfter > 0 || (s.FirstBe && m.FirstOff && p.K != 1))   // 0.6.28: firstBe's move is a break-even too
+            if (s.BeAfter > 0 || (s.FirstBe && m.FirstOff && p.K != 1))   // 0.7.0: firstBe's move is a break-even too
             {
                 double be = Snap(m.Buy ? p.Fill + s.BePlus * tick : p.Fill - s.BePlus * tick, tick, m.Buy);
                 if (!Tighter(m.Buy, be, stop)) p.Be = true;
@@ -1667,7 +1667,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 }
                 if (l.Role == "stop") p.Stop = l.Order; else p.Target = l.Order;
             }
-            if (s != null && s.FirstBe && legs.Any(l => l.Role == "target" && l.K == 1 && l.Order != null && l.Order.OrderState == OrderState.Filled)) m.FirstOff = true;   // 0.6.28
+            if (s != null && s.FirstBe && legs.Any(l => l.Role == "target" && l.K == 1 && l.Order != null && l.Order.OrderState == OrderState.Filled)) m.FirstOff = true;   // 0.7.0
             foreach (MPair p in m.Pairs) NoteFlags(m, p);
             // Kept even with nothing working: a fill from while ChartBridge was stopped still comes to PlaceStrategyLegs; the
             // 2 second check says done once every fill is handled and no leg works.

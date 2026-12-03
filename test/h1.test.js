@@ -538,3 +538,34 @@ test('1.39.2 (review): the gap drag stops at the room drawn (80% of the plot), s
   assert.equal(S.chart.room().px, got[0]);
   assert.ok(cap < 600, 'the case that matters: the cap under the 600 px most (' + cap + ')');
 });
+
+test('1.66.0: setDrawings with keep (another chart\'s change): the selection, a drag under way and a half made drawing stay', () => {
+  const S = stub();
+  const sent = []; S.chart.on('drawings', l => sent.push(l));
+  S.chart.setTool('zone');
+  S.click(300, 200); S.click(600, 350);
+  const z = S.chart.getDrawings()[0];
+  assert.equal(S.chart.drawingBusy(), false);
+  S.down(450, 275);                                          // inside the box: picked up
+  S.move(470, 290);
+  assert.equal(S.chart.drawingBusy(), true, 'a drag under way');
+  const moved = { ...z, a: { t: z.a.t, p: z.a.p - 50 }, b: { t: z.b.t, p: z.b.p - 50 } };
+  S.chart.setDrawings([moved, { id: 'h', type: 'hline', price: 100 }], { keep: true });
+  S.move(480, 300); S.up(480, 300);
+  const after = S.chart.getDrawings();
+  assert.deepEqual(after.map(d => d.id).sort(), [z.id, 'h'].sort(), 'the other chart\'s line came in');
+  const mine = after.find(d => d.id === z.id);
+  assert.notEqual(mine.a.p, moved.a.p, 'the drag here wins over the change that came in during it');
+  assert.equal(S.chart.selectedDrawing().id, z.id, 'still selected');
+  assert.equal(S.chart.drawingBusy(), false);
+  assert.ok(sent[sent.length - 1].some(d => d.id === z.id && d.a.p === mine.a.p), 'the move is told on release');
+  S.chart.setDrawings([{ id: 'h', type: 'hline', price: 101 }], { keep: true });
+  assert.equal(S.chart.selectedDrawing(), null, 'a selection whose drawing went is cleared');
+  S.chart.setTool('trend'); S.click(300, 200);               // a trend line half made
+  S.chart.setDrawings([{ id: 'h', type: 'hline', price: 102 }], { keep: true });
+  assert.equal(S.chart.drawingBusy(), true, 'still half made');
+  S.click(500, 300);
+  assert.equal(S.chart.getDrawings().length, 2, 'and finished');
+  S.chart.setDrawings([{ id: 'h', type: 'hline', price: 103 }]);
+  assert.equal(S.chart.drawingBusy(), false, 'without keep: as before');
+});

@@ -1647,8 +1647,63 @@ Test 'ChartBridge copies itself: not flat, a working order, the personal bot or 
   $script:FakeGateDoc = New-Gate $null
   [void](Get-Said)
   [void](Invoke-Status)
-  Assert ((Get-Said) -match 'copy gate:\s+yes: every account flat') 'status reads the gate now'
+  Assert ((Get-Said) -match 'copy gate:\s+yes: every account flat[^\n]*; the NinjaScript Editor: closed \(inside NinjaTrader \(ChartBridge\): closed; from outside: stub: no NinjaScript Editor window\)') 'status reads the gate now, the editor named'
   Assert ((Get-AddOnsPrint) -eq $before) 'AddOns unchanged'
+}
+# chart 1.65.0 (WORK 2026-12-03: 112 accounts listed, 100 old ones not connected, so the gate waited and the editor was never
+# read): ChartBridge 0.6.28 counts a listed account that is not Connected only when it is ticked, a seat, the pick or seen this
+# run (CopyGateHarness); the updater reads the editor both ways at every ask, and status and check name it beside the
+# accounts' answer, whatever that is. The code is still the first part that says wait.
+Test 'the copy gate (chart 1.65.0): 112 listed with none not known says yes; status and check name the NinjaScript Editor (open, closed, unknown) whatever the accounts say' {
+  $before = Get-AddOnsPrint
+  $closedOut = @{ known = $true; open = $false; detail = 'stub: no NinjaScript Editor window' }
+  $script:FakeEditor = $closedOut
+  $script:FakeGateDoc = New-Gate @{ listed = 112 }
+  [void](Get-Said)
+  [void](Invoke-Status)
+  Assert ((Get-Said) -match 'copy gate:\s+yes: every account flat with no working order \(112 listed\), no bot armed, the NinjaScript Editor closed; the NinjaScript Editor: closed ') 'WORK with 0.6.28: 112 listed, none not known: yes'
+  $cases = @(
+    @{ inside = 'open'; out = $closedOut; word = 'open' },
+    @{ inside = 'closed'; out = @{ known = $true; open = $true; detail = 'stub: 1 of NinjaTrader''s 4 titled windows is the NinjaScript Editor' }; word = 'open' },
+    @{ inside = 'closed'; out = $closedOut; word = 'closed' },
+    @{ inside = 'unknown'; out = $closedOut; word = 'unknown' },
+    @{ inside = 'not asked'; out = $closedOut; word = 'unknown' },
+    @{ inside = 'closed'; out = @{ known = $false; open = $false; detail = 'stub: NinjaTrader''s windows could not be read' }; word = 'unknown' })
+  foreach ($c in $cases) {
+    $script:FakeGateDoc = New-Gate @{ listed = 112; notKnown = 100; editor = $c.inside }
+    $script:FakeEditor = $c.out
+    $want = "waits \(unknown\): could not tell: 100 account\(s\) not connected now[^\n]*; the NinjaScript Editor: $($c.word) \(inside NinjaTrader \(ChartBridge\): $([regex]::Escape($c.inside)); from outside: $([regex]::Escape($c.out.detail))\)"
+    [void](Get-Said)
+    [void](Invoke-Status)
+    $said = Get-Said
+    Assert ($said -match "copy gate:\s+$want") "status, the accounts wait, the editor $($c.word) (inside $($c.inside)): $said"
+    [void](Invoke-Update -DryRun)
+    $said = Get-Said
+    Assert ($said -match "copy gate now \(read only\): $want") "check, the accounts wait, the editor $($c.word) (inside $($c.inside)): $said"
+  }
+  # the accounts not readable (copyGate's error): ChartBridge 0.6.28 still says the editor
+  $script:FakeGateDoc = @{ version = $script:FakeDiag; copyGate = @{ error = 'stub: accounts not readable'; editor = 'open' } }
+  $script:FakeEditor = $closedOut
+  [void](Get-Said)
+  [void](Invoke-Status)
+  $said = Get-Said
+  Assert ($said -match 'copy gate:\s+waits \(unknown\): could not tell: ChartBridge could not read its accounts \(stub: accounts not readable\); the NinjaScript Editor: open \(inside NinjaTrader \(ChartBridge\): open; ') "an error: the editor still named: $said"
+  # ChartBridge not answering: the inside read is missing, the outside one is still read and named
+  $script:FakeGateDoc = $null
+  $script:FakeEditor = @{ known = $true; open = $true; detail = 'stub: 1 of NinjaTrader''s 2 titled windows is the NinjaScript Editor' }
+  [void](Invoke-Status)
+  $said = Get-Said
+  Assert ($said -match 'copy gate:\s+waits \(unknown\): could not tell: stub: ChartBridge not running; the NinjaScript Editor: open \(inside NinjaTrader \(ChartBridge\): missing; from outside: stub: 1 of') "no /diag: the editor from outside named: $said"
+  # the gate's own answer: any part that says wait, waits, and the code is the first part's (the accounts before the editor)
+  $script:FakeGateDoc = New-Gate @{ notKnown = 1; editor = 'open' }
+  $g = Get-CopyGate
+  Assert ((-not $g.ok) -and $g.code -eq 'unknown' -and $g.editor -eq 'open' -and $g.why -match '1 account\(s\) not connected now') "accounts first, the editor said: $(ConvertTo-Json $g -Compress)"
+  $script:FakeGateDoc = New-Gate $null
+  $script:FakeEditor = $closedOut
+  $g = Get-CopyGate
+  Assert ($g.ok -and $g.editor -eq 'closed') "yes, the editor closed: $(ConvertTo-Json $g -Compress)"
+  Assert ($script:GateReadsPlain -eq 0) "every copy gate read asked with ?copyGate=1 ($($script:GateReadsPlain) without)"
+  Assert ((Get-AddOnsPrint) -eq $before) 'AddOns unchanged by status and check'
 }
 Test 'ChartBridge copies itself: the gate asked again just before the first replace says no: nothing replaced, no temporary file, no kept set, it waits' {
   $before = Get-AddOnsPrint; $kept = Get-PrevAddOnsCount

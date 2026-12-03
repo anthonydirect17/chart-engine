@@ -212,7 +212,7 @@ public static class AgentHarness
             GroupTrading();   // 0.6.0: one agent trades a whole prop group (seats)
             StandDownsAndLeague();   // 0.6.2 (SPEC CE-2): a hero stood down on a group (agent-standdowns.txt) and league seats (Sim only)
             EntryRules();     // 0.6.18: a trader's rules may allow a market entry and an entry with no target (both off by default)
-            PlanFields028();  // 0.6.28: the spec runner's plan fields: a stop entry, managed exits, a time stop, each fill's plan id and commission
+            PlanFields028();  // 0.7.0: the spec runner's plan fields: a stop entry, managed exits, a time stop, each fill's plan id and commission
             Pick();           // 0.6.21: the roster file a trader's runner runs, picked on the page; accountState's profit side
             DayStop();        // 0.6.19: the day's profit stop: the plan's dollar value, and the consistency mark on an account that is not funded
             DayLoss();        // 0.6.22: the day's loss stop: the plan's dollar value only (answers 31)
@@ -5562,7 +5562,7 @@ public static class AgentHarness
         });
     }
 
-    // 0.6.28: the spec runner's plan fields (Bot-Lab law 9.2, the live pieces 3): a stop entry, managed exits (the split, thirds,
+    // 0.7.0: the spec runner's plan fields (Bot-Lab law 9.2, the live pieces 3): a stop entry, managed exits (the split, thirds,
     // break-even alone), a time stop, and each fill to the agent with its plan id and commission. Every check refuses in plain words,
     // the order path refuses what the plan checks would, and nothing about sizing or Kill all changes.
     static string MxPlan(string id, int qty, int stop, int target, string extra, string kind = "limit", string price = "24999") { return Plan(id, "MNQ", "buy", kind, price, qty, stop, target, 600, extra); }
@@ -5585,7 +5585,7 @@ public static class AgentHarness
     }
     static void PlanFields028Parts()
     {
-        Part("0.6.28 stop entry: off by default; set on the page; told to the trader; kept through a restart", () =>
+        Part("0.7.0 stop entry: off by default; set on the page; told to the trader; kept through a restart", () =>
         {
             Fresh();
             int calls = sime.Calls.Count;
@@ -5604,7 +5604,7 @@ public static class AgentHarness
             P(RulesWith(""));
             Check(!Last(agentOut, "welcome").Contains("stopEntry") && !FileText("agent-manrae-rules.txt").Contains("stopEntry"), "stop entry: a page that does not send it (an older page) turns it off");
         });
-        Part("0.6.28 stop entry: a stop market at the price, legs from its fill; refused when the market is already through it", () =>
+        Part("0.7.0 stop entry: a stop market at the price, legs from its fill; refused when the market is already through it", () =>
         {
             Fresh();
             P(RulesWith(",\"stopEntry\":true"));
@@ -5627,7 +5627,7 @@ public static class AgentHarness
                   "stop entry: filled at 25001.5: its stop 8 ticks under and its target 16 ticks over that fill: " + string.Join(" | ", legs.Select(o => o.Name)));
             Settle(sime);
         });
-        Part("0.6.28 managed exits: every refusal, in plain words, before anything is sent", () =>
+        Part("0.7.0 managed exits: every refusal, in plain words, before anything is sent", () =>
         {
             Fresh();
             Last2();
@@ -5659,7 +5659,7 @@ public static class AgentHarness
             why = ChartBridgeOrders.PlaceAgentEntry("manrae", "{\"type\":\"order\",\"account\":\"SIM-E\",\"root\":\"MNQ\",\"side\":\"buy\",\"kind\":\"limit\",\"qty\":2,\"price\":24999,\"strategy\":{\"name\":\"x\",\"stop\":8,\"t1\":8,\"t1Qty\":1,\"t2\":16,\"trailAfter\":4,\"trailBy\":2,\"trailStep\":1}}", out none);
             Check(why != null && why.Contains("the split, thirds and break-even only") && none == null && sime.Calls.Count == calls, "managed: never a trail on an agent's entry: " + why);
         });
-        Part("0.6.28 the split: the first contract's target at firstTicks, the rest at targetTicks; the first fills: the other stop to its fill", () =>
+        Part("0.7.0 the split: the first contract's target at firstTicks, the rest at targetTicks; the first fills: the other stop to its fill", () =>
         {
             Fresh();
             Last2();
@@ -5688,7 +5688,7 @@ public static class AgentHarness
             }
             finally { ChartBridgeOrders.StrategyInline = false; }
         });
-        Part("0.6.28 thirds: first 1 at firstTicks, second 1 at secondTicks, the rest at targetTicks; a part fill counts in fill order", () =>
+        Part("0.7.0 thirds: first 1 at firstTicks, second 1 at secondTicks, the rest at targetTicks; a part fill counts in fill order", () =>
         {
             Fresh();
             Last2();
@@ -5714,7 +5714,7 @@ public static class AgentHarness
             }
             finally { ChartBridgeOrders.StrategyInline = false; }
         });
-        Part("0.6.28 break-even alone: the stop to its fill once a trade is beTicks in the trade's favour, never through the last trade", () =>
+        Part("0.7.0 break-even alone: the stop to its fill once a trade is beTicks in the trade's favour, never through the last trade", () =>
         {
             Fresh();
             Last2();
@@ -5738,7 +5738,7 @@ public static class AgentHarness
             }
             finally { ChartBridgeOrders.StrategyInline = false; }
         });
-        Part("0.6.28 the time stop: the plan's position closed that long after its fill, once; the day file keeps the clock", () =>
+        Part("0.7.0 the time stop: the plan's position closed that long after its fill, once; the day file keeps the clock", () =>
         {
             Fresh();
             Last2();
@@ -5767,7 +5767,7 @@ public static class AgentHarness
             Advance(1000);
             Settle(sime);
         });
-        Part("0.6.28 the time stop on a split: every leg of both contracts cancelled, then one close for the two", () =>
+        Part("0.7.0 the time stop on a split: every leg of both contracts cancelled, then one close for the two", () =>
         {
             Fresh();
             Last2();
@@ -5788,7 +5788,7 @@ public static class AgentHarness
             Advance(1000);
             Settle(sime);
         });
-        Part("0.6.28 each fill to the agent: its plan id and its commission", () =>
+        Part("0.7.0 each fill to the agent: its plan id and its commission", () =>
         {
             Fresh();
             Last2();
@@ -5814,7 +5814,7 @@ public static class AgentHarness
             Check(!Last(agentOut, "exec").Contains("ELSEWHERE") || Last(agentOut, "exec").Contains("\"planId\":null"), "exec: a fill on no plan's trade carries planId null");
             Settle(sime);
         });
-        Part("0.6.28 the agent channel restarts with a managed entry open: the moves and the time stop go on", () =>
+        Part("0.7.0 the agent channel restarts with a managed entry open: the moves and the time stop go on", () =>
         {
             Fresh();
             Last2();

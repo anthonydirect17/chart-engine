@@ -890,7 +890,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (side != "buy" && side != "sell") return "side must be buy or sell";
             if (kind != "market" && kind != "limit" && kind != "stop" && !(OrderTypesOn && NewKind(kind))) return "kind must be market, limit or stop";   // 0.4.0 B1: stopLimit, mit
             if (bot && (NewKind(kind) || strategyBody != null)) return "the bot places market, limit and stop entries with a plain stop and target only";   // 0.4.0 bot: (integration) never a new kind or an Order Strategy
-            if (agent != null && ((kind != "limit" && kind != "stopLimit" && !(kind == "market" && ChartBridgeAgents.MayMarket(agent)) && !(kind == "stop" && ChartBridgeAgents.MayStop(agent))) || (strategyBody == null) == (bracketBody == null))) return "an agent's entry is a limit or a stop-limit with a stop and a target";   // 0.5.0 agents: never MIT; 0.6.18: market only when its rules allow it; 0.6.28: a stop only when its rules allow it, and a bracket or (managed exits, ChartBridge's own) a strategy, never both and never neither
+            if (agent != null && ((kind != "limit" && kind != "stopLimit" && !(kind == "market" && ChartBridgeAgents.MayMarket(agent)) && !(kind == "stop" && ChartBridgeAgents.MayStop(agent))) || (strategyBody == null) == (bracketBody == null))) return "an agent's entry is a limit or a stop-limit with a stop and a target";   // 0.5.0 agents: never MIT; 0.6.18: market only when its rules allow it; 0.7.0: a stop only when its rules allow it, and a bracket or (managed exits, ChartBridge's own) a strategy, never both and never neither
             int qty;
             if (Int(top, "qty", out qty) != 1 || qty < 1) return "qty must be a whole number of 1 or more";
             bool isBuy = side == "buy";
@@ -948,8 +948,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (off != null) return off;
                 string bad = ParseStrategy(strategyBody, out strat);
                 if (bad != null) return bad;
-                if (strat.AgentOnly && agent == null) return "t1Qty, t2Qty and firstBe go on an agent's plan only (send t1Share and the other shares)";   // 0.6.28
-                if (agent != null && (strat.TrailAfter > 0 || strat.BarTrail > 0 || strat.StopLimit >= 0)) return "an agent's managed exits are the split, thirds and break-even only";   // 0.6.28: never a trail or a stop-limit stop
+                if (strat.AgentOnly && agent == null) return "t1Qty, t2Qty and firstBe go on an agent's plan only (send t1Share and the other shares)";   // 0.7.0
+                if (agent != null && (strat.TrailAfter > 0 || strat.BarTrail > 0 || strat.StopLimit >= 0)) return "an agent's managed exits are the split, thirds and break-even only";   // 0.7.0: never a trail or a stop-limit stop
                 bad = BarTrailPlaceProblem(root, strat, tick);   // next build: the bar trail's bars made now, or the plain reason they cannot be
                 if (bad != null) return bad;
                 stopTicks = strat.Stop + Math.Max(0, strat.StopLimit); targetTicks = strat.MaxTarget;   // for the leg-at-or-below-zero check
@@ -991,7 +991,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             string tag = Guid.NewGuid().ToString("N").Substring(0, 8);
             // 0.3.8: a resting entry is named "atm": its ticks can change before the fill (plan), and travel with it when moved.
             string name = "CB#" + tag + (bot ? " bot" : kind == "market" ? "" : " atm") + (strat != null ? StrategyNamePart(strat) : " s" + stopTicks + " t" + targetTicks) + KindSuffix(kind);   // 0.4.0 bot: "bot" names a bot entry   // 0.4.0 B1: sg, sl, mit   // 0.4.0 fix1 (F5): "sg s20", the stop ticks in the name
-            if (agent != null) { name = "CB#" + tag + " ag:" + agent + " s" + stopTicks + " t" + targetTicks + (strat != null ? " mx" : ""); ChartBridgeAgents.NotePlan(tag, agentPlan); }   // 0.5.0 agents: "CB#1a2b3c4d ag:manrae s8 t16" (any kind; recovery reads it as a v2 entry); its plan id for "planId"; 0.6.28: " mx" with managed exits (an Order Strategy entry: its record in managed.txt)
+            if (agent != null) { name = "CB#" + tag + " ag:" + agent + " s" + stopTicks + " t" + targetTicks + (strat != null ? " mx" : ""); ChartBridgeAgents.NotePlan(tag, agentPlan); }   // 0.5.0 agents: "CB#1a2b3c4d ag:manrae s8 t16" (any kind; recovery reads it as a v2 entry); its plan id for "planId"; 0.7.0: " mx" with managed exits (an Order Strategy entry: its record in managed.txt)
             if (kind != "market" && strat == null) { SetPlan(tag, stopTicks, targetTicks); planTag = tag; }   // in memory now; PlaceOrder writes the file after PlaceLock
             // 0.6.10: the Placing mark. NinjaTrader reports a new order the moment CreateOrder makes it, before the Sync block below
             // registers its bracket and strategy; the restart recovery leaves an entry this run is still placing alone (IsPlacing).

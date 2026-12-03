@@ -1612,8 +1612,8 @@ function create(o) {
     /* ChartBridge 0.6.18: Market entry and No target, shown only to a ChartBridge that knows them */
     const flags = AC.atLeast(S.version, '0.6.18');
     for (const [k, r] of [['rMarket', 'marketEntry'], ['rNoTarget', 'noTarget']]) { q('[data-k="' + k + '"]').hidden = !flags; q('[data-r="' + r + '"]').checked = flags && f[r] === true; }
-    /* ChartBridge 0.6.28: Stop entry, shown only to a ChartBridge that knows it */
-    const stopFlag = AC.atLeast(S.version, '0.6.28');
+    /* ChartBridge 0.7.0: Stop entry, shown only to a ChartBridge that knows it */
+    const stopFlag = AC.atLeast(S.version, '0.7.0');
     q('[data-k="rStop"]').hidden = !stopFlag; q('[data-r="stopEntry"]').checked = stopFlag && f.stopEntry === true;
     /* the window alone (0.5.4, in a trade): every other input shows its value, closed */
     const wo = AC.rulesEditable(a, ctxNow(a)).windowOnly;
@@ -1628,7 +1628,7 @@ function create(o) {
     const form = { roots: [...q('[data-k="rRoots"]').querySelectorAll('input[data-root]')].filter(x => x.checked).map(x => x.dataset.root), maxQty: {} };
     for (const x of q('[data-k="rRoots"]').querySelectorAll('input[data-qty]')) form.maxQty[x.dataset.qty] = x.value;
     for (const k of ['entryFrom', 'entryUntil', 'flatAt', 'maxExpireSec', 'maxTrades', 'maxLosses']) form[k] = q('[data-r="' + k + '"]').value;
-    for (const k of ['marketEntry', 'noTarget', 'stopEntry']) form[k] = q('[data-r="' + k + '"]').checked;   // ChartBridge 0.6.18; 0.6.28: stopEntry
+    for (const k of ['marketEntry', 'noTarget', 'stopEntry']) form[k] = q('[data-r="' + k + '"]').checked;   // ChartBridge 0.6.18; 0.7.0: stopEntry
     const r = AC.rulesChange(a, form, ctxNow(a));
     if (r.error) { rulesWhy(r.error); return; }
     if (r.ask) { S.rulesAsk = r; renderPanel(); const y = q('[data-act="rulesNo"]'); if (y) y.focus(); return; }   // asked once, in the page

@@ -148,7 +148,7 @@ function parseRules(r) {
     maxExpireSec: isInt(r.maxExpireSec) ? r.maxExpireSec : null, maxTrades: noneOrInt(r.maxTrades), maxLosses: noneOrInt(r.maxLosses),
     /* ChartBridge 0.6.18: what this trader's entries may be (each key is sent only when on) */
     marketEntry: r.marketEntry === true, noTarget: r.noTarget === true,
-    /* ChartBridge 0.6.28: a stop entry (sent only when on) */
+    /* ChartBridge 0.7.0: a stop entry (sent only when on) */
     stopEntry: r.stopEntry === true,
   };
 }
@@ -256,9 +256,9 @@ function rulesChange(agent, form, ctx, cid) {
   /* ChartBridge 0.6.18: Market entry and No target (an older ChartBridge refuses the keys, so they are sent only to one that knows them) */
   const me = f.marketEntry === true, nt = f.noTarget === true, knows = atLeast(c.version, '0.6.18');
   if ((me || nt) && !knows) return { error: 'Market entry and No target need ChartBridge 0.6.18 or later: nothing was sent.' };
-  /* ChartBridge 0.6.28: Stop entry, the same way (an older ChartBridge refuses the key) */
-  const se = f.stopEntry === true, knowsStop = atLeast(c.version, '0.6.28');
-  if (se && !knowsStop) return { error: 'Stop entry needs ChartBridge 0.6.28 or later: nothing was sent.' };
+  /* ChartBridge 0.7.0: Stop entry, the same way (an older ChartBridge refuses the key) */
+  const se = f.stopEntry === true, knowsStop = atLeast(c.version, '0.7.0');
+  if (se && !knowsStop) return { error: 'Stop entry needs ChartBridge 0.7.0 or later: nothing was sent.' };
   const sameRest = !!cur && cur.roots.join(',') === roots.join(',') && roots.every(x => cur.maxQty[x] === qty[x]) && cur.maxExpireSec === exp && (cur.maxTrades || 0) === tr && (cur.maxLosses || 0) === lo && cur.marketEntry === me && cur.noTarget === nt && cur.stopEntry === se;
   if (sameRest && cur.entryFrom === from && cur.entryUntil === until && cur.flatAt === flat) return { error: 'Nothing to change.' };
   if (can.windowOnly && !sameRest) return { error: can.why.replace(/\.$/, '') + ': the other rules wait until it is flat. Nothing was sent.' };

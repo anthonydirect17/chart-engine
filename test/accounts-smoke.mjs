@@ -12,6 +12,8 @@
 //   3. ChartBridge 0.3.8 (no v3): the page says what it needs, opens no connection of its own; the Quote board NQ and ES only
 //   6. 1.40.0: Blown in the drawer (an in-page confirm, The Desk's PUT, out of its group, hidden), a refused step shown, and the
 //      accounts NinjaTrader does not list (Not in NinjaTrader now: Remove from group, the follower off and removed)
+//   1.65.0: Hidden is one line, Hidden (N), closed until opened (remembered on this PC); Undo Blown from the Hidden list (asked in
+//      the page, The Desk's PUT with no outcome, Show and the tick as before the mark, Put back in its group offered, never sent)
 // Screenshots in test/out/accounts-*.png.
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
@@ -133,9 +135,17 @@ try {
   await page.click(`${AP} button[data-act="archive"][data-id="EVAL-B"]`);
   await page.click(`${AP} button[data-act="archive-yes"]`);
   await until(async () => (await v3(PORT)).accounts.archived.some(a => a.name === 'EVAL-B'), 'EVAL-B archived through ChartBridge');
+  /* 1.65.0 (Anthony 2026-12-03): Hidden is one line, Hidden (N), closed until opened; opened, the list as before, remembered on this PC */
+  const hidLine = await until(() => page.$eval(`${AP} .apg-arch-g [data-k="hid-head"]`, e => e.textContent).catch(() => null), 'the Hidden line');
+  check(/^Hidden \(1\)\s*Open$/.test(hidLine || '') && !(await page.$(`${AP} .apg-arch-g [data-k="a|EVAL-B"]`)) && !(await page.$(`${AP} .apg-h`)),
+    '1.65.0: Hidden closed by default: the one line "Hidden (1)" with Open, no account rows under it: ' + JSON.stringify(hidLine));
+  await page.locator(AP).screenshot({ path: path.join(out, 'accounts-1c-hidden-closed.png') });
+  await page.click(`${AP} button[data-act="hidden-toggle"]`);
+  check(await page.evaluate(() => JSON.parse(localStorage.getItem('live-acc-open-v1') || '{}').hidden === true), '1.65.0: the Hidden section open is remembered on this PC (live-acc-open-v1 hidden)');
   await until(async () => (await page.$(`${AP} .apg-arch-g [data-k="a|EVAL-B"] button[data-act="unarchive"]`)) && !(await page.$(`${AP} [data-k="g|EVAL-B"]`)), 'EVAL-B out of every list, under Hidden with a Show button');
   check(true, 'Hide after the confirm: accountArchive with confirm true; EVAL-B leaves the lists');
   await page.screenshot({ path: path.join(out, 'accounts-1b-hidden.png') });
+  await page.locator(AP).screenshot({ path: path.join(out, 'accounts-1d-hidden-open.png') });
   await page.click(`${AP} button[data-act="unarchive"][data-id="EVAL-B"]`);
   await until(async () => { const a = (await v3(PORT)).accounts; return !a.archived.length && a.list.some(x => x.name === 'EVAL-B' && x.trade === false); }, 'Show: EVAL-B back through ChartBridge, unchecked');
   await until(async () => !(await page.$(`${AP} .apg-arch-g`)) && (await page.$(`${AP} [data-k="g|EVAL-B"], ${AP} .apg-acc-g [data-k="EVAL-B"]`)), 'Show: EVAL-B listed again, the Hidden list gone');
@@ -495,9 +505,43 @@ try {
   const leave = await until(async () => ((await control(LC_PORT, 'received')).groupMsgs || []).slice(g0).find(m => m.type === 'accountGroup' && m.account === 'SIM-B'), 'SIM-B out of Lucid');
   check(leave && leave.group === null, '1.40.0: then out of its group (accountGroup with no group): ' + JSON.stringify(leave));
   const hid = await until(async () => (await v3(LC_PORT)).accounts.archived.some(a => a.name === 'SIM-B') ? true : null, 'SIM-B hidden');
+  await until(() => p6.$(`${AP} button[data-act="hidden-toggle"]`), 'the Hidden line');
+  check(!(await p6.$(`${AP} .apg-arch-g [data-k="a|SIM-B"]`)), '1.65.0: a new PC (this context): Hidden closed');
+  await p6.click(`${AP} button[data-act="hidden-toggle"]`);
   /* the page re-renders after ChartBridge's accounts message: wait for it (review: checked at once, this was flaky) */
   const shown = hid && await until(async () => !(await rows(p6, '.apg-acc-g')).some(r => r.k === 'SIM-B') && !!(await p6.$(`${AP} .apg-arch-g [data-k="a|SIM-B"]`)), 'SIM-B out of the rows and under Hidden');
   check(!!shown, '1.40.0: then hidden: out of the rows, under Hidden');
+  /* 1.65.0 (Anthony 2026-12-03: "there should be a way to undo a blown mark"): Undo beside the mark in Hidden, asked in the page;
+     The Desk's mark goes, SIM-B is shown and ticked again (it was ticked before the mark), Put back in Lucid offered, never sent by itself */
+  {
+    const undoBtn = await until(() => p6.$(`${AP} .apg-arch-g [data-k="a|SIM-B"] button[data-act="outcome-undo"]`), 'Undo Blown beside SIM-B in Hidden');
+    check(!!undoBtn && /BLOWN/.test(await p6.$eval(`${AP} .apg-arch-g [data-k="a|SIM-B"]`, e => e.textContent)), '1.65.0: SIM-B under Hidden with its BLOWN mark and Undo Blown');
+    const pu = puts.length, r0 = (await control(LC_PORT, 'received')).types, g1 = ((await control(LC_PORT, 'received')).groupMsgs || []).length;
+    await p6.click(`${AP} button[data-act="outcome-undo"][data-id="SIM-B"]`);
+    const uask = await until(() => p6.$eval(`${AP} .gr-row[data-k="undo|SIM-B"]`, e => e.textContent).catch(() => null), 'the Undo question');
+    check(/^Undo Blown on SIM-B\? The Desk's Blown mark is taken away, SIM-B comes out of Hidden, and it is ticked to trade again, as it was before the mark\. It was in Lucid: it does not rejoin by itself/.test(uask || '') && /No order is placed, changed or cancelled\./.test(uask) && puts.length === pu && (await p6.$('dialog[open]')) === null,
+      '1.65.0: Undo asks first, in the page; nothing sent yet: ' + uask);
+    await p6.$eval(`${AP} .gr-row[data-k="undo|SIM-B"]`, e => e.scrollIntoView({ block: 'end' }));
+    await p6.screenshot({ path: path.join(out, 'accounts-18-undo-ask-1366.png') });
+    await p6.click(`${AP} button[data-act="undo-yes"][data-id="SIM-B"]`);
+    await until(() => puts.length === pu + 1, 'the Undo PUT');
+    check(puts[pu] && puts[pu].name === 'SIM-B' && JSON.stringify(puts[pu].body) === '{"outcome":null}', '1.65.0: Undo: PUT /api/accounts/SIM-B/outcome {"outcome":null}: ' + JSON.stringify(puts[pu]));
+    const back = await until(async () => { const a = (await v3(LC_PORT)).accounts; return !a.archived.some(x => x.name === 'SIM-B') && a.list.some(x => x.name === 'SIM-B' && x.trade === true) ? a : null; }, 'SIM-B shown and ticked again on ChartBridge');
+    check(!!back, '1.65.0: then Show and the tick, as before the mark (accountUnarchive, then accountTrade on)');
+    const offer = await until(async () => (await rows(p6, '.apg-acc-g')).some(r => r.k === 'SIM-B') && await p6.$(`${AP} .apg-undo button[data-act="undo-join"][data-id="SIM-B"]`), 'SIM-B back in the rows, Put back in Lucid offered');
+    await until(() => p6.$eval(`${AP} input[data-act="trade"][data-id="SIM-B"]`, e => e.checked).catch(() => false), 'SIM-B ticked on the page');
+    const r1 = (await control(LC_PORT, 'received')).types, g2 = ((await control(LC_PORT, 'received')).groupMsgs || []).slice(g1);
+    const orderish = ['order', 'change', 'plan', 'cancel', 'flatten', 'merge', 'copierFollower', 'copierSet', 'copierFollowerRemove', 'accountArchive'];
+    check(!!offer && orderish.every(t => (r1[t] || 0) === (r0[t] || 0)) && !g2.some(m => m.account === 'SIM-B') && (r1.accountUnarchive || 0) === (r0.accountUnarchive || 0) + 1 && (r1.accountTrade || 0) === (r0.accountTrade || 0) + 1,
+      '1.65.0: Undo sent one Show and one tick, no order, no copier, no group message; Put back in Lucid is offered, not sent: ' + JSON.stringify(g2));
+    await p6.screenshot({ path: path.join(out, 'accounts-19-undone-1366.png') });
+    await p6.click(`${AP} button[data-act="undo-join"][data-id="SIM-B"]`);
+    const jrow = await until(() => p6.$(`${AP} .gr-row[data-k^="join|SIM-B|"]`), 'Put back in Lucid: the Group list\'s own join step');
+    check(!!jrow && !((await control(LC_PORT, 'received')).groupMsgs || []).slice(g1).some(m => m.account === 'SIM-B'), '1.65.0: Put back in Lucid opens the join step (the highest close asked), nothing sent until Put in');
+    await p6.click(`${AP} button[data-act="join-no"][data-id="SIM-B"]`);
+    await p6.click(`${AP} button[data-act="undo-close"][data-id="SIM-B"]`);
+    await until(async () => !(await p6.$(`${AP} .apg-undo`)), 'the Undo line closed');
+  }
   // a step ChartBridge would refuse (EVAL-A holds a position): shown, nothing sent
   const a0 = ((await control(LC_PORT, 'received')).types.accountArchive || 0);
   await p6.click(`${AP} button[data-act="drawer"][data-id="EVAL-A"]`);
