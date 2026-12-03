@@ -310,7 +310,7 @@ test('1.66.0: the panel names the default layer "This chart only" and flags a pl
   const fs = require('node:fs'), path = require('node:path');
   const js = fs.readFileSync(path.join(__dirname, '..', 'live/drawings.js'), 'utf8');
   assert.match(js, /const PLAIN_WORDS = 'This chart only';/);
-  assert.match(js, /set\(\{ layer: layerOfWords\(layer\.value\) \}\)/, 'typing This chart only moves a drawing back');
+  assert.match(js, /const L = layerOfWords\(layer\.value\); set\(L === DEFAULT_LAYER && env\.tf \? \{ layer: L, tf: env\.tf\(\) \} : \{ layer: L \}\);/, 'typing This chart only moves a drawing back (1.66.1: to this chart)');
   assert.match(js, /'none: every chart'/);
   const live = fs.readFileSync(path.join(__dirname, '..', 'live/live.js'), 'utf8');
   assert.match(live, /tf: \(\) => drawTf\(\),/); assert.match(live, /const viewChanged = \(\) => \{ if \(DW\) DW\.retf\(\);/);
@@ -451,4 +451,28 @@ test('1.66.1: the Sets checklist: every set for THIS chart, ticked where on; a t
   assert.equal(a.at('z1'), undefined, 'HTF zones off here'); assert.ok(b.at('z1'), 'still on the other chart');
   assert.equal(desk.calls.filter(c => c[1] === '/api/chart-layers').length, 0, 'nothing sent: a chart\'s own switch');
   doc.fire('keydown', { key: 'Escape' }); assert.equal(sets.isOpen(), false);
+});
+
+test('1.66.1: My levels\' Layer box matches the chip: "This chart only" ties the drawing to the chart the panel is open on', async () => {
+  const SET = Object.assign({}, ZONE, { id: 'z5', label: 'HTF pivot zone', layer: 'HTF zones', tf: 'h1' });
+  const desk = fakeDesk([SET]);
+  const hub = DW.createHub({ fetch: desk.fetch });
+  const m1 = pane(hub, { tf: () => 'range40' }), h1 = pane(hub, { tf: () => 'h1' });
+  await m1.st.load('NQ'); await h1.st.load('NQ');
+  const doc = fakeDom(), host = doc.createElement('div');
+  const chart = chartOn(m1.st, m1.shown);
+  const panel = DW.mountPanel({ doc, host, chart, store: m1.st, layerNow: () => m1.st.drawLayer(), setLayerNow: () => {}, tf: () => 'range40', title: () => 'NQ Range 40' });
+  chart.select('z5'); panel.select('z5'); panel.open();
+  const box = host.children[0].all().find(e => e.tagName === 'INPUT' && /^Layer/.test(e.attrs['aria-label'] || ''));
+  assert.equal(box.value, 'HTF zones');
+  box.value = 'This chart only'; box.fire('change');
+  await new Promise(r => setTimeout(r, 0));
+  const d = desk.drawings.find(x => x.id === 'z5');
+  assert.deepEqual([d.layer, d.tf], ['My levels', 'range40'], 'this chart\'s Range size, not the 1 hour it was drawn on');
+  assert.ok(m1.at('z5'), 'still on this chart'); assert.equal(h1.at('z5'), undefined, 'off the 1 hour chart');
+  box.value = 'HTF zones'; box.fire('change');
+  await new Promise(r => setTimeout(r, 0));
+  assert.deepEqual([desk.drawings.find(x => x.id === 'z5').layer, desk.drawings.find(x => x.id === 'z5').tf], ['HTF zones', 'range40'], 'a named set keeps the recorded timeframe');
+  const fs = require('node:fs'), path = require('node:path');
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'live/live.js'), 'utf8'), /setLayerNow: n => DW\.setDraw\(n\), tf: drawTf, title:/);
 });

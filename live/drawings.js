@@ -428,7 +428,7 @@
     : fmt(Math.min(e.a.p, e.b.p)) + (e.type === 'zone' ? ' to ' : ', ') + fmt(Math.max(e.a.p, e.b.p));
 
   let panels = 0;
-  /** env: { doc, host (an element), chart, store, layerNow(), setLayerNow(name), fmt(price), title() (this chart's name, as
+  /** env: { doc, host (an element), chart, store, layerNow(), setLayerNow(name), tf() (1.66.1: this chart's timeframe), fmt(price), title() (this chart's name, as
    *  "MNQ 1m") }. Returns { open(), close(), toggle(), select(id), refresh(), isOpen(), destroy() }. Every change is the
    *  chart's own (updateDrawing) or the store's. 1.66.0: the layer switches are this chart's own. */
   function mountPanel(env) {
@@ -451,7 +451,8 @@
       const dash = el(doc, 'select', { 'aria-label': 'Line type' }, Object.keys(DASH_WORDS).map(k => el(doc, 'option', { value: k, selected: (e.dash || 'solid') === k }, DASH_WORDS[k])));
       dash.addEventListener('change', () => set({ dash: dash.value === 'solid' ? undefined : dash.value }));
       const layer = el(doc, 'input', { type: 'text', maxlength: '24', value: layerWords(e.layer), 'aria-label': 'Layer: This chart only, or a named set to share it', list: listId });
-      layer.addEventListener('change', () => set({ layer: layerOfWords(layer.value) }));
+      /* 1.66.1: "This chart only" ties the drawing to the chart this panel is open on (its timeframe or Range size), as the chip */
+      layer.addEventListener('change', () => { const L = layerOfWords(layer.value); set(L === DEFAULT_LAYER && env.tf ? { layer: L, tf: env.tf() } : { layer: L }); });
       const zone = e.type !== 'zone' ? [] : [
         el(doc, 'label', null, 'Fill ', (() => { const r = el(doc, 'input', { type: 'range', min: '0', max: '1', step: '0.05', value: String(typeof e.fill === 'number' ? e.fill : 0.1), 'aria-label': 'Fill strength' }); r.addEventListener('change', () => set({ fill: Number(r.value) })); return r; })()),
         el(doc, 'label', null, (() => { const c = el(doc, 'input', { type: 'checkbox', checked: e.border !== false }); c.addEventListener('change', () => set({ border: c.checked ? undefined : false })); return c; })(), ' Border'),

@@ -4042,7 +4042,7 @@ function mount(container, options) {
   $('clearDraw').addEventListener('click', clearDrawings);
   if (DWC && DW) {
     dwPanel = DWC.mountPanel({ doc: document, host: rootEl, chart, store: DW, fmt: p => Number(p).toFixed(precisionOf()),
-      layerNow: drawLayerNow, setLayerNow: n => DW.setDraw(n), title: () => D.root + ' ' + (S.tf === 'range' ? 'Range ' + ranges[S.root] : TF[S.tf] ? TF[S.tf].label : '') });
+      layerNow: drawLayerNow, setLayerNow: n => DW.setDraw(n), tf: drawTf, title:() => D.root + ' ' + (S.tf === 'range' ? 'Range ' + ranges[S.root] : TF[S.tf] ? TF[S.tf].label : '') });
     $('levelsBtn').addEventListener('click', () => dwPanel.toggle());
     /* 1.66.0: every chart mounts without its toolbar (the Levels button's home), so My levels is also in the chart's own
        Indicators menu, which every host shows; a host that must not show it (the Markup Studio's blind charts) passes

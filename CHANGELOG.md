@@ -74,7 +74,9 @@ layers as we want / need"): the rule is 1.66.0's; the two everyday actions no lo
   chip appears beside it, naming its set: "This chart only" or the set's name. Click it: a short list of "This chart only",
   every set of the market, and one "New set" box (type a name, Enter). A pick moves the drawing there at once (sent to The
   Desk) and shows it on this chart; other charts show it once that set is on there. "This chart only" from the chip ties the
-  drawing to THIS chart's timeframe. Escape or a click away closes the list. Nothing else is in it.
+  drawing to THIS chart's timeframe (or Range size); "This chart only" typed in My levels' Layer box now does the same for
+  the chart that panel is open on (in 1.66.0 it kept the timeframe the drawing was drawn on). Escape or a click away closes
+  the list. Nothing else is in it.
 - **Sets** (`mountSets`): one checklist of every set for THIS chart, ticked where it is on; a tick switches it on that chart
   only, as 1.66.0's layer switches. In each workspace pane's "..." menu, and in the middle of the drawing ring (where My
   levels was; My levels stays in the "..." menu and the Indicators menu for the full list, styles and retiring). The ring's
