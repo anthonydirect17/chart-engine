@@ -242,6 +242,194 @@ test('1.65.0: once a window has seen a marked account hidden, a Show by hand is 
   } finally { global.WebSocket = G; F.feed.stop(); }
 });
 
+/* ---------------- review of 1.65.0: an Undo acts only in its own run; the record never goes stale; out of a group and the copier
+   still follow a Show by hand; the question reads the record Undo uses; Hidden rows carry only the mark and Undo */
+const NEVER_AGAIN = ['accountTrade', 'accountUnarchive'];
+const live = x => Object.assign({ sim: false, connection: 'connected', state: 'active', canHide: true, trade: true, positions: [] }, x);
+/* The Desk's own change (its Prop screen, or the next minute's read): the rows the next read gives and the row this window has now */
+function deskSays(F, marks, name, outcome) { marks[name] = outcome; const row = F.feed.S.desk.get(name); if (row) row.outcome = outcome; }
+async function deliverAll(F, s, list, archived) { s.deliver({ type: 'accounts', list, archived: archived || [], notListed: [] }); await F.settle(); await F.settle(); }
+
+test('review 1 (A): an Undo that found the account ticked and not hidden is finished: an untick, a Hide or a Gone and back by hand later are never undone by the page', async () => {
+  const marks = { 'EVAL-A': null };
+  const F = await loadFeed(() => Object.keys(marks).map(n => ({ account: n, accountType: TYPE, outcome: marks[n] })), memStore());
+  const G = global.WebSocket; global.WebSocket = F.FakeSocket;
+  try {
+    const s = await up(F);
+    s.deliver({ type: 'groups', list: [] });
+    s.deliver({ type: 'copier', canRemove: true, armed: false, leader: null, followers: [] });
+    await deliverAll(F, s, [live({ name: 'EVAL-A' })]);
+    marks['EVAL-A'] = 'blown';
+    assert.deepEqual(await F.feed.setOutcome('EVAL-A', 'blown'), { ok: true });
+    await F.settle();
+    marks['EVAL-A'] = null;   // Undo before ChartBridge hid it: still ticked, still listed
+    assert.equal((await F.feed.undoOutcome('EVAL-A')).ok, true);
+    await F.settle(); await F.settle();
+    const n = F.sent.length, after = () => F.sent.slice(n).filter(m => NEVER_AGAIN.includes(m.type));
+    assert.equal(F.feed.S.undo.get('EVAL-A').step, 'done');
+    assert.equal(F.feed.S.undo.get('EVAL-A').final, true);
+    await deliverAll(F, s, [live({ name: 'EVAL-A', trade: false })]);   // Anthony unticks it by hand
+    assert.deepEqual(after(), [], 'an untick by hand is never undone: ' + JSON.stringify(after()));
+    await deliverAll(F, s, [], [{ name: 'EVAL-A', at: 2 }]);   // Anthony hides it by hand
+    assert.deepEqual(after(), [], 'a Hide by hand is never undone');
+    await deliverAll(F, s, [live({ name: 'EVAL-A', trade: false, state: 'gone' })]);   // gone, then back, unticked
+    await deliverAll(F, s, [live({ name: 'EVAL-A', trade: false })]);
+    assert.deepEqual(after(), [], 'Gone and back: never ticked by the finished Undo');
+  } finally { global.WebSocket = G; F.feed.stop(); }
+});
+
+test('review 1 (B): a finished Undo never acts on a later mark and its Undo on The Desk', async () => {
+  const marks = { 'EVAL-B': null };
+  const F = await loadFeed(() => Object.keys(marks).map(n => ({ account: n, accountType: TYPE, outcome: marks[n] })), memStore());
+  const G = global.WebSocket; global.WebSocket = F.FakeSocket;
+  try {
+    const s = await up(F);
+    s.deliver({ type: 'groups', list: [] });
+    s.deliver({ type: 'copier', canRemove: true, armed: false, leader: null, followers: [] });
+    await deliverAll(F, s, [live({ name: 'EVAL-B' })]);
+    marks['EVAL-B'] = 'blown';
+    await F.feed.setOutcome('EVAL-B', 'blown');
+    await F.settle();
+    marks['EVAL-B'] = null;
+    await F.feed.undoOutcome('EVAL-B');
+    await F.settle(); await F.settle();
+    assert.equal(F.feed.S.undo.get('EVAL-B').step, 'done', 'found ticked and listed: done, nothing sent');
+    const n = F.sent.length, after = () => F.sent.slice(n).filter(m => NEVER_AGAIN.includes(m.type));
+    // marked again on The Desk (not from this page): the lifecycle hides it
+    deskSays(F, marks, 'EVAL-B', 'blown');
+    await deliverAll(F, s, [live({ name: 'EVAL-B' })]);
+    assert.ok(F.sent.slice(n).some(m => m.type === 'accountArchive'), 'the lifecycle hides it');
+    await deliverAll(F, s, [], [{ name: 'EVAL-B', at: 3 }]);
+    // Anthony takes that mark away on The Desk: the page sends nothing he did not confirm
+    deskSays(F, marks, 'EVAL-B', null);
+    await deliverAll(F, s, [], [{ name: 'EVAL-B', at: 3 }]);
+    await deliverAll(F, s, [live({ name: 'EVAL-B', trade: false })]);
+    assert.deepEqual(after(), [], 'no Show and no tick with no confirm: ' + JSON.stringify(after()));
+  } finally { global.WebSocket = G; F.feed.stop(); }
+});
+
+test('review 2 (C): an Undo on The Desk drops this browser\'s record, so a later mark\'s Undo never ticks by an old record', async () => {
+  const marks = { 'EVAL-C': null };
+  const store = memStore();
+  const F = await loadFeed(() => Object.keys(marks).map(n => ({ account: n, accountType: TYPE, outcome: marks[n] })), store);
+  const G = global.WebSocket; global.WebSocket = F.FakeSocket;
+  try {
+    const s = await up(F);
+    s.deliver({ type: 'groups', list: [] });
+    s.deliver({ type: 'copier', canRemove: true, armed: false, leader: null, followers: [] });
+    await deliverAll(F, s, [live({ name: 'EVAL-C' })]);
+    marks['EVAL-C'] = 'blown';
+    await F.feed.setOutcome('EVAL-C', 'blown');   // the record: ticked
+    await F.settle();
+    assert.equal(JSON.parse(store.getItem(AC.PRIOR_KEY))['EVAL-C'].ticked, true);
+    await deliverAll(F, s, [], [{ name: 'EVAL-C', at: 1 }]);
+    deskSays(F, marks, 'EVAL-C', null);   // Anthony undoes it on The Desk
+    await deliverAll(F, s, [], [{ name: 'EVAL-C', at: 1 }]);
+    assert.equal(JSON.parse(store.getItem(AC.PRIOR_KEY))['EVAL-C'], undefined, 'the record goes with The Desk\'s Undo');
+    assert.equal(F.feed.priorOf('EVAL-C'), null);
+    await deliverAll(F, s, [live({ name: 'EVAL-C', trade: false })]);   // shown by hand, left unticked on purpose
+    deskSays(F, marks, 'EVAL-C', 'blown');   // marked again on The Desk
+    await deliverAll(F, s, [live({ name: 'EVAL-C', trade: false })]);
+    await deliverAll(F, s, [], [{ name: 'EVAL-C', at: 2 }]);
+    marks['EVAL-C'] = null;
+    const r = await F.feed.undoOutcome('EVAL-C');
+    assert.equal(r.ok, true); assert.equal(r.prior, null, 'no record: it stays unticked');
+    await F.settle();
+    await deliverAll(F, s, [live({ name: 'EVAL-C', trade: false })]);
+    assert.equal(F.sent.filter(m => m.type === 'accountTrade').length, 0, 'never ticked by the old record');
+    assert.equal(F.feed.S.undo.get('EVAL-C').step, 'done');
+  } finally { global.WebSocket = G; F.feed.stop(); }
+});
+
+test('review 2: two windows on one browser: each reads the records again before it writes, so neither loses the other\'s', async () => {
+  const marks = { 'EVAL-X': null, 'EVAL-Y': null };
+  const store = memStore();
+  const rows = () => Object.keys(marks).map(n => ({ account: n, accountType: TYPE, outcome: marks[n] }));
+  const A = await loadFeed(rows, store), B = await loadFeed(rows, store);
+  const G = global.WebSocket;
+  try {
+    const go = async W => {
+      global.WebSocket = W.FakeSocket;
+      const s = await up(W);
+      s.deliver({ type: 'groups', list: [] });
+      s.deliver({ type: 'copier', canRemove: true, armed: false, leader: null, followers: [] });
+      await deliverAll(W, s, [live({ name: 'EVAL-X' }), live({ name: 'EVAL-Y', trade: false })]);
+      return s;
+    };
+    await go(A); await go(B);   // both windows read the (empty) records at start
+    marks['EVAL-X'] = 'blown';
+    assert.deepEqual(await A.feed.setOutcome('EVAL-X', 'blown'), { ok: true });
+    marks['EVAL-Y'] = 'promoted';
+    assert.deepEqual(await B.feed.setOutcome('EVAL-Y', 'promoted'), { ok: true });
+    await B.settle(); await B.settle();
+    const kept = JSON.parse(store.getItem(AC.PRIOR_KEY));
+    assert.equal(kept['EVAL-X'] && kept['EVAL-X'].ticked, true, 'window B kept window A\'s record');
+    assert.equal(kept['EVAL-Y'] && kept['EVAL-Y'].ticked, false);
+    marks['EVAL-X'] = null;
+    const r = await B.feed.undoOutcome('EVAL-X');   // Undo in window B of window A's mark
+    assert.equal(r.ok, true); assert.equal(r.prior && r.prior.ticked, true, 'window B reads window A\'s record');
+    assert.equal(JSON.parse(store.getItem(AC.PRIOR_KEY))['EVAL-X'], undefined);
+    assert.equal(JSON.parse(store.getItem(AC.PRIOR_KEY))['EVAL-Y'].outcome, 'promoted', 'the other record stays');
+  } finally { global.WebSocket = G; A.feed.stop(); B.feed.stop(); }
+});
+
+test('review 3 (D): a marked account shown by hand is never hidden again, but out of its group and the copier still follow', async () => {
+  const F = await loadFeed(() => [{ account: 'EVAL-D', accountType: TYPE, outcome: 'blown' }], null);
+  const G = global.WebSocket; global.WebSocket = F.FakeSocket;
+  try {
+    const s = await up(F);
+    s.deliver({ type: 'groups', list: [] });
+    s.deliver({ type: 'copier', canRemove: true, armed: false, leader: null, followers: [] });
+    await deliverAll(F, s, [], [{ name: 'EVAL-D', at: 1 }]);
+    assert.equal(F.feed.S.lifecycle.get('EVAL-D').step, 'done');
+    await deliverAll(F, s, [live({ name: 'EVAL-D', trade: false })]);   // shown by hand
+    assert.equal(F.feed.S.lifecycle.get('EVAL-D').step, 'shown');
+    s.deliver({ type: 'groups', list: [{ id: 'g2', name: 'Apex', members: ['EVAL-D'] }] });   // put in a group by hand, still marked
+    await deliverAll(F, s, [live({ name: 'EVAL-D', trade: false, group: 'g2' })]);
+    assert.deepEqual(F.sent.filter(m => m.type === 'accountGroup').map(m => ({ account: m.account, group: m.group })), [{ account: 'EVAL-D', group: null }], 'it leaves the group');
+    s.deliver({ type: 'groups', list: [{ id: 'g2', name: 'Apex', members: [] }] });
+    s.deliver({ type: 'copier', canRemove: true, armed: false, leader: null, followers: [{ account: 'EVAL-D', on: true, qty: 1, size: 'micro', lossLimit: null }] });   // made a follower by hand
+    await deliverAll(F, s, [live({ name: 'EVAL-D', trade: false })]);
+    assert.ok(F.sent.some(m => m.type === 'copierFollower' && m.account === 'EVAL-D' && m.on === false), 'its follower turned off');
+    s.deliver({ type: 'copier', canRemove: true, armed: false, leader: null, followers: [{ account: 'EVAL-D', on: false, qty: 1, size: 'micro', lossLimit: null }] });
+    await deliverAll(F, s, [live({ name: 'EVAL-D', trade: false })]);
+    assert.ok(F.sent.some(m => m.type === 'copierFollowerRemove' && m.account === 'EVAL-D'), 'its follower removed');
+    s.deliver({ type: 'copier', canRemove: true, armed: false, leader: null, followers: [] });
+    await deliverAll(F, s, [live({ name: 'EVAL-D', trade: false })]);
+    assert.equal(F.sent.filter(m => m.type === 'accountArchive').length, 0, 'never hidden again');
+    assert.equal(F.feed.S.lifecycle.get('EVAL-D').step, 'shown');
+  } finally { global.WebSocket = G; F.feed.stop(); }
+});
+
+test('review 4: the question reads the record Undo will use: a record of another mark is not promised', async () => {
+  const marks = { 'EVAL-E': null };
+  const F = await loadFeed(() => Object.keys(marks).map(n => ({ account: n, accountType: TYPE, outcome: marks[n] })), memStore());
+  const G = global.WebSocket; global.WebSocket = F.FakeSocket;
+  try {
+    const s = await up(F);
+    s.deliver({ type: 'groups', list: [] });
+    s.deliver({ type: 'copier', canRemove: true, armed: false, leader: null, followers: [] });
+    await deliverAll(F, s, [live({ name: 'EVAL-E' })]);
+    marks['EVAL-E'] = 'promoted';
+    await F.feed.setOutcome('EVAL-E', 'promoted');   // the record: ticked, for Promoted
+    assert.equal(F.feed.priorOf('EVAL-E').ticked, true);
+    deskSays(F, marks, 'EVAL-E', 'blown');   // The Desk changes it to Blown itself
+    assert.equal(F.feed.priorOf('EVAL-E'), null, 'the Promoted record is not the Blown mark\'s');
+    assert.match(AC.undoWords('EVAL-E', 'blown', F.feed.priorOf('EVAL-E')), /it stays unticked: this PC kept no record/);
+    marks['EVAL-E'] = null;
+    assert.equal((await F.feed.undoOutcome('EVAL-E')).prior, null, 'and Undo agrees');
+  } finally { global.WebSocket = G; F.feed.stop(); }
+});
+
+test('review 5: a Hidden row carries the mark and Undo only, never Blown or Promoted (their question is not shown there)', () => {
+  const js = read('live/accounts.js');
+  assert.match(js, /const outcomeCell = \(name, markOnly\) => \{/);
+  const cell = js.slice(js.indexOf('const outcomeCell = (name, markOnly)'), js.indexOf('const askOutcome = name'));
+  assert.ok(cell.indexOf("if (markOnly) return '';") > cell.indexOf('if (d.outcome) return') && cell.indexOf("if (markOnly) return '';") < cell.indexOf('AC.OUTCOMES.map('), 'after the mark and Undo, before Blown and Promoted');
+  assert.match(js, /S\.archived\.map\(a => row\('a\|' \+ a\.name, [^\n]*\$\{outcomeCell\(a\.name, true\)\}/, 'the Hidden rows ask for the mark only');
+  assert.ok(!/S\.archived\.map\(a => row\('a\|' \+ a\.name, [^\n]*\$\{outcomeCell\(a\.name\)\}/.test(js));
+});
+
 /* ---------------- the panel's source: the Hidden section and Undo's controls */
 test('1.65.0: the Hidden section is one line, Hidden (N), closed unless opened on this PC; Undo asks in the page; no browser dialog', () => {
   const js = read('live/accounts.js'), css = read('live/accounts.css');
