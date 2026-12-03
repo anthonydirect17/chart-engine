@@ -606,9 +606,11 @@ test('0.7.0 the spec runner\'s plan fields: a stop entry by the trader\'s rules,
   const place = bodies(ocode, 'PlaceOrderLocked');
   assert.match(place, /if \(strat\.AgentOnly && agent == null\) return "t1Qty, t2Qty, firstBe, stopAt and the R levels go on an agent's plan only/, 'the page can never send them');
   assert.match(place, /if \(agent != null && \(strat\.TrailAfter > 0 \|\| strat\.BarTrail > 0 \|\| strat\.StopLimit >= 0\)\) return "an agent's managed exits are the split, thirds and break-even only";/);
-  // the time stop: once per entry tag, the trader's own flatten on that seat (its own orders only), kept in the day file
+  // the time stop: once per trade, the trader's own flatten on that seat (its own orders only), kept in the day file; done
+  // only once its flatten started or the trade closed (the review, S2)
   const ts = bodies(acode, 'CheckTimeStops');
-  assert.match(ts, /TimeStopDone\.Add\(t8\);/);
+  assert.match(ts, /if \(n > 0 \|\| flat\) TimeStopDone\.Add\(open\);/);
+  assert.ok(!/TimeStopDone\.Add\(t8\)/.test(ts), 'never per entry tag');
   assert.match(ts, /StartFlatten\("Agent " \+ Id \+ ": the time stop of plan "[^\n]*, true, x\.Name, false, true\);/);
   assert.ok(!/\.Submit\s*\(|\.CreateOrder\s*\(|\.Cancel\s*\(/.test(ts), 'it places and cancels nothing itself: the flatten job does');
   assert.match(acode, /internal const string TimeStopPrefix = "#tstop\\t", TimeStopDonePrefix = "#tstopDone\\t";/, 'comments to an older ChartBridge');

@@ -102,8 +102,11 @@ stays 0.6.2).
   backtest's stop goes out on its next trade. A plan with `stopPrice` is a managed entry (Order Strategies on).
 - **A time stop** (`timeStopSec`, 60 to 82800): the plan's position on each seat is closed this many seconds after that
   seat's trade opened (its first fill), by the trader's own flatten on that seat (its own orders cancelled, then a market
-  close), once per entry. The day file keeps it (`#tstop`, `#tstopDone`: comments to an older ChartBridge), so a restart
-  keeps the clock and never fires it twice. The flat time, the kill switch and every other exit work as before; every
+  close), once per trade, its clock the opening execution's own time (a restart's replay never starts it late), a trade
+  reopened on the same entry its own clock, and done only once its flatten started or the trade closed (a flatten that
+  starts nothing is tried again). The day file keeps it (`#tstop`, `#tstopFill`, `#tstopDone`: comments to an older
+  ChartBridge), so a restart keeps the clock and never fires it twice. The agent's `welcome` says `strategies` (Order
+  Strategies on or off), so a runner knows before it sends a managed plan. The flat time, the kill switch and every other exit work as before; every
   agent flatten now stops the managed entries' moves on that contract before it cancels their legs.
 - **Each fill to the agent** carries `planId` (the plan of the trade ChartBridge booked the fill to, a close made by hand on
   that trade included; null for a fill on no plan's trade) and `commission` (NinjaTrader's, null when not known). The

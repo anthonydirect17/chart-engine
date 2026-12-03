@@ -6528,6 +6528,13 @@ namespace NinjaTrader.NinjaScript.AddOns
         [ThreadStatic] private static double execCommission;
         [ThreadStatic] private static bool execCommissionSet;
         internal static double ExecCommission { get { return execCommissionSet ? execCommission : double.NaN; } }
+        [ThreadStatic] private static double execUtcMs;   // 0.7.0 (the review): the execution's own time (UTC ms) while it is delivered
+        [ThreadStatic] private static bool execUtcSet;
+        internal static double ExecUtcMs { get { return execUtcSet ? execUtcMs : double.NaN; } }
+        private static void ExecTimeIs(DateTime time)
+        {
+            try { execUtcMs = ChartBridgeTime.UtcMs(ChartBridgeTime.ToUtc(time)); execUtcSet = true; } catch (Exception) { execUtcSet = false; }   // not read: now
+        }
 
         private static void Deliver(string account, Instrument inst, MarketPosition side, int qty, double price, DateTime time, string id, string orderId,
                                     List<string> deskBatch)
@@ -6556,7 +6563,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                     if (!FirstTime(ExecKey(a.Name, x.ExecutionId, x.Time, x.Price, x.Quantity, x.OrderId))) continue;
                     execOrder = x.Order;   // 0.5.0: for the fills "by"
                     execCommission = x.Commission; execCommissionSet = true;   // 0.7.0: for the agent channel's exec
-                    try { Deliver(a.Name, x.Instrument, x.MarketPosition, x.Quantity, x.Price, x.Time, x.ExecutionId, x.OrderId, batch); } finally { execOrder = null; execCommissionSet = false; }
+                    ExecTimeIs(x.Time);   // 0.7.0 (the review): the time stop's clock from the execution's own time
+                    try { Deliver(a.Name, x.Instrument, x.MarketPosition, x.Quantity, x.Price, x.Time, x.ExecutionId, x.OrderId, batch); } finally { execOrder = null; execCommissionSet = false; execUtcSet = false; }
                     n++;
                 }
                 lock (Replayed) Replayed.Add(a.Name);   // 0.5.0 agents: read through without an error (an agent's stale records wait for it)
@@ -7016,7 +7024,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                 execOrder = e.Execution != null ? e.Execution.Order : null;   // 0.5.0: for the fills "by"
                 ChartBridgeVoice.OnFill(a, execOrder, e.MarketPosition);   // 0.6.22: a call queued (never waits; never throws)
                 if (e.Execution != null) { execCommission = e.Execution.Commission; execCommissionSet = true; }   // 0.7.0: for the agent channel's exec
-                try { Deliver(name, inst, e.MarketPosition, e.Quantity, e.Price, e.Time, e.ExecutionId, e.OrderId, null); } finally { execOrder = null; execCommissionSet = false; }
+                ExecTimeIs(e.Time);   // 0.7.0 (the review): the time stop's clock from the execution's own time
+                try { Deliver(name, inst, e.MarketPosition, e.Quantity, e.Price, e.Time, e.ExecutionId, e.OrderId, null); } finally { execOrder = null; execCommissionSet = false; execUtcSet = false; }
                 ChartBridgeDesk.Flush();
             }
             catch (Exception ex) { Log("fill error: " + ex.Message); }

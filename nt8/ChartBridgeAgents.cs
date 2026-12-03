@@ -1636,7 +1636,10 @@ namespace NinjaTrader.NinjaScript.AddOns
                     if (opened != null)
                     {
                         string o8 = opened.Length > 8 ? opened.Substring(0, 8) : opened;
-                        if (ag.TimeStopOf.ContainsKey(o8) && !ag.TimeStopFill.ContainsKey(o8)) ag.TimeStopFill[o8] = Now();
+                        // the review: from the execution's own time (a restart's replay never starts the clock late), never later than now;
+                        // keyed by the trade (a reopened part fill, "<tag>-2", has a clock of its own)
+                        double at = ChartBridgeServer.ExecUtcMs, now = Now();
+                        if (ag.TimeStopOf.ContainsKey(o8) && !ag.TimeStopFill.ContainsKey(opened)) ag.TimeStopFill[opened] = !double.IsNaN(at) && at > 0 && at <= now ? at : now;
                     }
                 }
                 // 0.7.0: the fill's plan (the plan of the trade ChartBridge booked it to; null when none) and its commission (NinjaTrader's
@@ -2258,7 +2261,8 @@ namespace NinjaTrader.NinjaScript.AddOns
         // and "#tstopDone<TAB><tag>" (comments to a ChartBridge before 0.7.0), so a restart keeps the clock and never fires twice.
         internal readonly Dictionary<string, int> TimeStopOf = new Dictionary<string, int>();
         internal readonly Dictionary<string, double> TimeStopFill = new Dictionary<string, double>();
-        internal readonly HashSet<string> TimeStopDone = new HashSet<string>();
+        internal readonly HashSet<string> TimeStopDone = new HashSet<string>();   // per trade key ("<tag>", "<tag>-2")
+        private readonly HashSet<string> TimeStopTried = new HashSet<string>();   // a flatten that started nothing, said once
         private readonly List<Order> Placed = new List<Order>();
         private class CancelTry { public double FirstMs, LastMs; public int Tries; public string Why; public bool GaveUp; }
         private readonly Dictionary<Order, CancelTry> CancelSent = new Dictionary<Order, CancelTry>();   // cancels sent, until the order is done
@@ -3103,7 +3107,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                     if (ReadSeatLine(line, out seatTag, out seatAcct)) { if (first || !tagSeats.ContainsKey(seatTag)) tagSeats[seatTag] = seatAcct; continue; }   // 0.6.0: #seat<TAB><tag><TAB><account>
                     int tsec; double tfill;
                     if (ReadTimeStop(line, out seatTag, out tsec, out tfill)) { if (first || !tStops.ContainsKey(seatTag)) { tStops[seatTag] = tsec; if (tfill > 0) tFills[seatTag] = tfill; } continue; }   // 0.7.0
-                    if (line.StartsWith(TimeStopDonePrefix, StringComparison.Ordinal) && EntryTagRx.IsMatch(line.Substring(TimeStopDonePrefix.Length))) { tDone.Add(line.Substring(TimeStopDonePrefix.Length)); continue; }
+                    if (line.StartsWith(TimeStopDonePrefix, StringComparison.Ordinal) && TradeKeyRx.IsMatch(line.Substring(TimeStopDonePrefix.Length))) { tDone.Add(line.Substring(TimeStopDonePrefix.Length)); continue; }
+                    string fKey; double fMs;
+                    if (ReadTimeStopFill(line, out fKey, out fMs)) { if (first || !tFills.ContainsKey(fKey)) tFills[fKey] = fMs; continue; }   // the review: a reopened trade's clock
                     double dsv;
                     if (ReadDayStop(line, out dsv)) { if (first || fileDayStop == 0) fileDayStop = dsv; continue; }   // 0.6.19
                     if (ReadDayMoney(line, DayLossPrefix, out dsv)) { if (first || fileDayLoss == 0) fileDayLoss = dsv; continue; }   // 0.6.22
@@ -3343,6 +3349,20 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         // 0.7.0: the day file's "#tstop<TAB><tag><TAB><seconds><TAB><opened UTC ms, 0 not yet>" and "#tstopDone<TAB><tag>" lines.
         internal const string TimeStopPrefix = "#tstop\t", TimeStopDonePrefix = "#tstopDone\t";
+        // the review: "#tstopFill<TAB><tag>-<n><TAB><opened UTC ms>", the clock of a trade reopened on the same entry (its first trade's
+        // is on its #tstop line)
+        internal const string TimeStopFillPrefix = "#tstopFill\t";
+        private static readonly Regex TradeKeyRx = new Regex("^[0-9a-f]{8}(-[0-9]{1,4}){0,1}$");
+        private static bool ReadTimeStopFill(string line, out string key, out double ms)
+        {
+            key = null; ms = 0;
+            if (!line.StartsWith(TimeStopFillPrefix, StringComparison.Ordinal)) return false;
+            string[] p = line.Substring(TimeStopFillPrefix.Length).Split('\t');
+            if (p.Length != 2 || !TradeKeyRx.IsMatch(p[0]) || !Regex.IsMatch(p[1], "^[1-9][0-9]{0,14}$")) return false;
+            key = p[0]; ms = double.Parse(p[1], CultureInfo.InvariantCulture);
+            return true;
+        }
+
         private static bool ReadTimeStop(string line, out string tag, out int sec, out double fill)
         {
             tag = null; sec = 0; fill = 0;
@@ -3426,7 +3446,10 @@ namespace NinjaTrader.NinjaScript.AddOns
                     {
                         double f;
                         lines.Add(TimeStopPrefix + kv.Key + "\t" + kv.Value.ToString(CultureInfo.InvariantCulture) + "\t" + (TimeStopFill.TryGetValue(kv.Key, out f) ? f.ToString("0", CultureInfo.InvariantCulture) : "0"));
-                        if (TimeStopDone.Contains(kv.Key)) lines.Add(TimeStopDonePrefix + kv.Key);
+                        foreach (KeyValuePair<string, double> tf in TimeStopFill)   // the review: each trade reopened on this entry
+                            if (tf.Key.StartsWith(kv.Key + "-", StringComparison.Ordinal) && TradeKeyRx.IsMatch(tf.Key)) lines.Add(TimeStopFillPrefix + tf.Key + "\t" + tf.Value.ToString("0", CultureInfo.InvariantCulture));
+                        foreach (string d in TimeStopDone)
+                            if ((d == kv.Key || d.StartsWith(kv.Key + "-", StringComparison.Ordinal)) && TradeKeyRx.IsMatch(d)) lines.Add(TimeStopDonePrefix + d);
                     }
             }
             try { TryIo(delegate { WriteWhole(DayFile, lines); }); }
@@ -5142,18 +5165,23 @@ namespace NinjaTrader.NinjaScript.AddOns
                 string t8, pid;
                 int sec;
                 double since;
+                string open;
                 lock (Sync)
                 {
-                    string open = x.openTag;
+                    open = x.openTag;
                     if (open == null) continue;
                     t8 = open.Length > 8 ? open.Substring(0, 8) : open;
-                    if (TimeStopDone.Contains(t8) || !TimeStopOf.TryGetValue(t8, out sec) || !TimeStopFill.TryGetValue(t8, out since) || now < since + sec * 1000.0) continue;
-                    TimeStopDone.Add(t8);
+                    // the review: per trade (a reopened part fill, "<tag>-2", is a trade of its own)
+                    if (TimeStopDone.Contains(open) || !TimeStopOf.TryGetValue(t8, out sec) || !TimeStopFill.TryGetValue(open, out since) || now < since + sec * 1000.0) continue;
                     PlanOfTag.TryGetValue(t8, out pid);
                 }
-                SaveDay();
                 int n = StartFlatten("Agent " + Id + ": the time stop of plan " + (pid ?? t8) + " (" + sec + " s after its fill) on " + x.Name + ": flattened by its rules", true, x.Name, false, true);
-                AgentLog("time stop of plan " + (pid ?? t8) + " on " + x.Name + ": " + (n > 0 ? "its flatten started" : "nothing left to flatten"));
+                bool flat;
+                // the review: done only once its flatten started or the trade is closed; a flatten that started nothing is tried
+                // again on the next pass (said once)
+                lock (Sync) { flat = x.openTag != open; if (n > 0 || flat) TimeStopDone.Add(open); }
+                if (n > 0 || flat) { SaveDay(); AgentLog("time stop of plan " + (pid ?? t8) + " on " + x.Name + ": " + (n > 0 ? "its flatten started" : "its trade is closed")); }
+                else if (TimeStopTried.Add(open)) AgentLog("time stop of plan " + (pid ?? t8) + " on " + x.Name + ": its flatten started nothing yet; tried again on every pass");
             }
         }
 
@@ -6213,7 +6241,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
             ins.Append(']');
             return "{\"type\":\"welcome\",\"version\":" + CbJson.Str(ChartBridgeServer.Version) + ",\"agent\":" + CbJson.Str(Id) + ",\"mode\":" + CbJson.Str(m) + ",\"account\":" + ChartBridgeBranches.Json(Account) +
-                   ",\"sim\":" + (SimNow() ? "true" : "false") + ",\"league\":" + (League ? "true" : "false") + ",\"killed\":" + (Killed ? "true" : "false") + ",\"rules\":" + NoteWelcomeRules(EnforcedRulesJson(r)) + ",\"instruments\":" + ins + SeatsWelcomeFields() + PickWelcomeField() + "}";   // 0.6.21: pick, only when one is picked
+                   ",\"sim\":" + (SimNow() ? "true" : "false") + ",\"league\":" + (League ? "true" : "false") + ",\"killed\":" + (Killed ? "true" : "false") + ",\"rules\":" + NoteWelcomeRules(EnforcedRulesJson(r)) + ",\"instruments\":" + ins + SeatsWelcomeFields() + PickWelcomeField() +
+                   ",\"strategies\":" + (ChartBridgeOrders.AgentStrategiesOn ? "true" : "false") + "}";   // 0.6.21: pick, only when one is picked; 0.7.0 (the review, N2): Order Strategies on or off (managed exits and a stop at a price need them)
         }
 
         // 0.6.0: welcome's group ({id, name} or null), seats (the member accounts in seat order, null for one account) and seatsRev.

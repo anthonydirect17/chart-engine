@@ -629,7 +629,7 @@ test('agents: agentHello first, welcome then agentState; every start in shadow; 
   assert.equal(d.say({ type: 'agentHello', name: 'Demo Agent', build: 'sample-build-1' }), null);
   const [w, st] = d.agentTake();
   assert.equal(w.type, 'welcome'); assert.equal(st.type, 'agentState');
-  assert.deepEqual(Object.keys(w), ['type', 'version', 'agent', 'mode', 'account', 'sim', 'rules', 'instruments']);
+  assert.deepEqual(Object.keys(w), ['type', 'version', 'agent', 'mode', 'account', 'sim', 'strategies', 'rules', 'instruments']);
   assert.equal(w.agent, 'demo'); assert.equal(w.mode, 'shadow'); assert.equal(w.account, 'SIM-AG1'); assert.equal(w.sim, true);
   assert.deepEqual(w.rules, { roots: ['NQ', 'MNQ'], maxQty: { NQ: 2, MNQ: 20 }, entryFrom: '09:45', entryUntil: '15:00', flatAt: '15:55', maxExpireSec: 1800, maxTrades: null, maxLosses: null, maxBracketTicks: null, maxTicksAway: null },
     'roots a list; the caps enforced, config.txt\'s distance limits null when not set (as built, 4d4a81f)');

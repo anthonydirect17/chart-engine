@@ -1444,7 +1444,7 @@ Object.assign(OrderDeskV3.prototype, {
   },
   agentWelcome(a) {
     const rules = this.agentEnforcedRules(a); a.welcomeRules = JSON.stringify(rules);
-    return { type: 'welcome', version: '0.5.0', agent: a.id, mode: a.mode, account: a.account, sim: this.agentSim(a), rules,
+    return { type: 'welcome', version: '0.5.0', agent: a.id, mode: a.mode, account: a.account, sim: this.agentSim(a), strategies: this.sw.strategies !== false, rules,
       instruments: this.agentServed(a).map(r => ({ root: r, name: this.instruments[r].name, tick: this.instruments[r].tick, pointValue: this.instruments[r].pointValue })) };
   },
   agentNotify(a) { this.broadcastV3(this.agentMsg(a)); this.agentSendState(a); },

@@ -3468,7 +3468,7 @@ not even the window. A change is saved, logged and sent to the agent in a new `w
 
 | ChartBridge to the agent | fields | when |
 |---|---|---|
-| `welcome` | `version`, `agent`, `mode`, `account`, `sim`, `rules` (`{roots: [..], maxQty: {ROOT: n}, entryFrom, entryUntil, flatAt, maxExpireSec, maxTrades, maxLosses, maxBracketTicks, maxTicksAway}`, null for none; `maxQty` per root is the cap really enforced: the smallest of the agent's rule, the hard ceiling and `config.txt`'s gate 3 cap for that root, its default of 1 included (0.5.3: for MNQ always the agents' own 20, never `maxQty.MNQ`); `maxBracketTicks` and `maxTicksAway` are `config.txt`'s, null when not set), `instruments` (`[{root, name, tick, pointValue}]` of its roots ChartBridge serves now) | after `agentHello`; again after any rules, account or mode change, and whenever an enforced cap changes |
+| `welcome` | `version`, `agent`, `mode`, `account`, `sim`, 0.7.0: `strategies` (*bool*: Order Strategies on, which managed exits and a stop at a price need), `rules` (`{roots: [..], maxQty: {ROOT: n}, entryFrom, entryUntil, flatAt, maxExpireSec, maxTrades, maxLosses, maxBracketTicks, maxTicksAway}`, null for none; `maxQty` per root is the cap really enforced: the smallest of the agent's rule, the hard ceiling and `config.txt`'s gate 3 cap for that root, its default of 1 included (0.5.3: for MNQ always the agents' own 20, never `maxQty.MNQ`); `maxBracketTicks` and `maxTicksAway` are `config.txt`'s, null when not set), `instruments` (`[{root, name, tick, pointValue}]` of its roots ChartBridge serves now) | after `agentHello`; again after any rules, account or mode change, and whenever an enforced cap changes |
 | `agentState` | `mode`, `killed`, `standDown` (null or why), `trades`, `losses`, `pnlToday`, `owns`, `session` (`yyyy-MM-dd`, ChartBridge's 18:00 ET session date; compare counters only within one session) | after `agentHello`, and again whenever any field changes (`owns` recomputed on every order and position change of its account and roots) |
 | `accountState` | the agent's account in real numbers: `account`, `sim`, `kind`, `group`, `groupId`, `groupSide`, `noHedge`, `rules`, `balance`, `pnlToday`, `realizedToday`, `unrealized`, `floor`, `roomFloor`, `roomDaily`, `targetLeft`, `src`, `why`, `session`, `at` (0.5.8: "Prop groups and account state") | after the snapshot on every `agentHello`; again when any field but `at` changes, and at once on an account, group or rules change |
 | `tick`, `history`, `ticks`, `ready` | as the page's | |
@@ -4615,10 +4615,14 @@ are the split, thirds and break-even only"). v3 pages see these orders `by: "age
 Strategy: the entry is a plain bracket entry.
 
 The time stop is the trader's own flatten on that seat (`StartFlatten`, its own orders only: its legs cancelled, then a market
-close, the job's every rule as at the flat time), once per entry tag, from the pass after the moment: "Agent <id>: the time
-stop of plan <plan id> (<n> s after its fill) on <account>: flattened by its rules". The day file keeps each entry's time stop,
-`#tstop<TAB><tag><TAB><seconds><TAB><opened UTC ms, 0 until its first fill>`, and `#tstopDone<TAB><tag>` once it fired
-(comments to a ChartBridge before 0.7.0), so a restart keeps the clock and never fires it twice. Every agent flatten (the flat
+close, the job's every rule as at the flat time), once per trade, from the pass after the moment: "Agent <id>: the time
+stop of plan <plan id> (<n> s after its fill) on <account>: flattened by its rules". Its clock is the opening execution's own
+time (NinjaTrader's `Execution.Time`, never later than now), so a restart that replays the fill never starts it late; a trade
+reopened on the same entry after a part fill was closed (`<tag>-2`) has a clock of its own; and it is done only once its flatten
+started or the trade is closed: a flatten that starts nothing (one already on its way for the contract) is tried again on the
+next pass. The day file keeps each entry's time stop, `#tstop<TAB><tag><TAB><seconds><TAB><its first trade's opened UTC ms, 0
+until its first fill>`, each reopened trade's `#tstopFill<TAB><tag>-<n><TAB><opened UTC ms>`, and `#tstopDone<TAB><trade>` once
+it fired (comments to a ChartBridge before 0.7.0), so a restart keeps the clock and never fires it twice. Every agent flatten (the flat
 time, its own flatten, Kill all, the day stops, the time stop) now stops the managed entries' moves on that contract before it
 cancels their legs, as a page Flatten does.
 

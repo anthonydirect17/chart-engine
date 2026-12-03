@@ -5862,6 +5862,83 @@ public static class AgentHarness
             Advance(1000);
             Settle(sime);
         });
+        Part("0.7.0 the time stop (the review, S2): from the execution's own time; each reopened trade its own clock; done only once its flatten starts", () =>
+        {
+            // (a) a fill whose execution came 100 s before ChartBridge booked it (a restart's replay): the clock runs from the execution
+            Fresh();
+            Last2();
+            string id = NewId();
+            Order e = PlacedOn(sime, MxPlan(id, 1, 8, 16, ",\"timeStopSec\":120"));
+            if (e == null) { Check(false, "time stop (a): not placed: " + AgentReject()); return; }
+            e.OrderId = "NTA" + Guid.NewGuid().ToString("N").Substring(0, 6);
+            e.Filled = 1; e.AverageFillPrice = 24999; e.OrderState = OrderState.Filled; Update(e);
+            DateTime ntTime = TimeZoneInfo.ConvertTimeFromUtc(new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMilliseconds(clock - 100000), NinjaTrader.Core.Globals.GeneralOptions.TimeZoneInfo);
+            typeof(ChartBridgeServer).GetMethod("ExecTimeIs", PS).Invoke(null, new object[] { ntTime });   // as NinjaTrader's execution event sets it
+            try { typeof(ChartBridgeServer).GetMethod("Deliver", PS).Invoke(null, new object[] { "SIM-E", mnq, MarketPosition.Long, 1, 24999.0, ntTime, "x" + Guid.NewGuid().ToString("N"), e.OrderId, null }); }
+            finally { typeof(ChartBridgeServer).GetField("execUtcSet", PS).SetValue(null, false); }
+            SetPos(sime, mnq, 1);
+            Advance(500);
+            Check(FileText("agent-manrae-day.txt").Contains("#tstop\t" + Tag(e) + "\t120\t" + (clock - 100500).ToString("0", CultureInfo.InvariantCulture)), "time stop (a): its clock is the execution's own time, 100 s before the booking: " + FileText("agent-manrae-day.txt"));
+            Advance(18000);
+            Check(!Logged("the time stop of plan " + id), "time stop (a): 118.5 s after the execution: nothing");
+            Advance(3000);
+            Last2();
+            Advance(1500);
+            Check(Logged("the time stop of plan " + id + " (120 s after its fill)"), "time stop (a): 120 s after the execution (20 s after the booking), not 120 s after the booking");
+            Settle(sime);
+            Advance(1000);
+            // (b) a part fill closed by hand, then the rest of the entry fills: a trade of its own ("<tag>-2"), its own clock
+            Fresh();
+            Last2();
+            string id2 = NewId();
+            Order e2 = PlacedOn(sime, MxPlan(id2, 2, 8, 16, ",\"timeStopSec\":60"));
+            if (e2 == null) { Check(false, "time stop (b): not placed: " + AgentReject()); return; }
+            Fill(e2, 1, 24999);
+            Advance(10000);
+            Deliver("SIM-E", mnq, MarketPosition.Short, 1, 24999.5, "HAND" + Guid.NewGuid().ToString("N").Substring(0, 6));
+            SetPos(sime, mnq, 0);
+            Advance(30000);
+            Fill(e2, 2, 24999);
+            Advance(500);
+            Check(Regex.IsMatch(FileText("agent-manrae-day.txt"), "#tstopFill\t" + Tag(e2) + "-2\t[1-9][0-9]*"), "time stop (b): the reopened trade's clock kept in the day file: " + FileText("agent-manrae-day.txt"));
+            Advance(25000);
+            Check(!Logged("the time stop of plan " + id2), "time stop (b): 65 s after the first fill, 25 s after the reopened one: nothing (the first trade's clock is not this trade's)");
+            Advance(35000);
+            Last2();
+            Advance(1500);
+            Check(Logged("the time stop of plan " + id2), "time stop (b): 60 s after the reopened trade's own fill: flattened");
+            Settle(sime);
+            Advance(1000);
+            // (c) its flatten starts nothing (a flatten already on its way for the contract): not done; tried again on the next pass
+            Fresh();
+            Last2();
+            string id3 = NewId();
+            Order e3 = PlacedOn(sime, MxPlan(id3, 1, 8, 16, ",\"timeStopSec\":60"));
+            if (e3 == null) { Check(false, "time stop (c): not placed: " + AgentReject()); return; }
+            Fill(e3, 1, 24999);
+            Advance(500);
+            Type jt = typeof(ChartBridgeAgent).GetNestedType("FlatJob", BindingFlags.NonPublic);
+            object seatE = SeatObj(M, "SIM-E");
+            System.Collections.IDictionary flats = (System.Collections.IDictionary)seatE.GetType().GetField("Flats").GetValue(seatE);
+            object sync = typeof(ChartBridgeAgent).GetField("Sync", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(M);
+            Advance(58000);
+            for (int i = 0; i < 4; i++)
+            {
+                object job = Activator.CreateInstance(jt, true);
+                jt.GetField("Root").SetValue(job, "MNQ"); jt.GetField("Inst").SetValue(job, mnq); jt.GetField("Owned").SetValue(job, true); jt.GetField("StartMs").SetValue(job, clock);
+                lock (sync) flats[mnq.FullName] = job;
+                Advance(1000);
+            }
+            Check(!Logged("the time stop of plan " + id3) && !FileText("agent-manrae-day.txt").Contains("#tstopDone\t" + Tag(e3)), "time stop (c): due while a flatten is already on its way: it starts nothing and is not marked done: " + FileText("agent-manrae-day.txt"));
+            lock (sync) flats.Remove(mnq.FullName);
+            Last2();
+            Advance(1500);
+            Check(Logged("the time stop of plan " + id3) && FileText("agent-manrae-day.txt").Contains("#tstopDone\t" + Tag(e3)), "time stop (c): tried again on the next pass: its flatten starts, then it is done");
+            Settle(sime);
+            Advance(1000);
+            // N2: welcome says whether Order Strategies are on
+            Check(Last(agentOut, "welcome").Contains("\"strategies\":true"), "welcome: Order Strategies on (managed exits and a stop at a price need them): " + Last(agentOut, "welcome"));
+        });
         Part("0.7.0 the time stop on a split: every leg of both contracts cancelled, then one close for the two", () =>
         {
             Fresh();
