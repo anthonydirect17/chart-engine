@@ -196,7 +196,9 @@ test('1.66.0: a chart that has not read The Desk keeps what it draws on; the vie
   assert.deepEqual(DW.cleanView({ on: { NQ: { ok: true, ' padded': true, bad: 'yes', ['x'.repeat(25)]: true } }, draw: '  HTF   zones ' }),
     { on: { NQ: { ok: true } }, draw: 'HTF zones' });
   const many = {}; for (let i = 0; i < 80; i++) many['L' + i] = true;
-  assert.equal(Object.keys(DW.cleanView({ on: { ES: many } }).on.ES).length, 60);
+  assert.equal(Object.keys(DW.cleanView({ on: { ES: many } }).on.ES).length, 80, '1.66.1: any number of sets (up to 1000 kept a chart)');
+  const lots = {}; for (let i = 0; i < 1200; i++) lots['L' + i] = true;
+  assert.equal(Object.keys(DW.cleanView({ on: { ES: lots } }).on.ES).length, DW.MAX_VIEW_LAYERS);
 });
 
 test('1.66.0: the ring\'s Clear switches every layer off on THAT chart only: no drawing deleted, nothing sent, the other charts unchanged', async () => {
@@ -219,7 +221,7 @@ test('1.66.0: the ring\'s Clear switches every layer off on THAT chart only: no 
   assert.match(fn, /for \(const n of names\) DW\.setLayer\(n, false\);/);
   assert.match(fn, /My levels \(Indicators menu\) turns them on again/, 'says where to turn them on, a place every host shows');
   const ws = fs.readFileSync(path.join(__dirname, '..', 'live/workspace.js'), 'utf8');
-  assert.match(ws, /only; the drawings stay\. My levels \(the middle of the ring, or this chart\\'s \.\.\. menu\) turns them on again\./);
+  assert.match(ws, /only; the drawings stay\. Sets \(the middle of the ring, or this chart\\'s \.\.\. menu\) turns them on again\./);
 });
 
 test('1.66.0: My levels is reachable from every chart: the Indicators menu (every host), the workspace\'s ring and ... menu; not on the blind Markup charts', () => {
@@ -308,7 +310,7 @@ test('1.66.0: the panel names the default layer "This chart only" and flags a pl
   const fs = require('node:fs'), path = require('node:path');
   const js = fs.readFileSync(path.join(__dirname, '..', 'live/drawings.js'), 'utf8');
   assert.match(js, /const PLAIN_WORDS = 'This chart only';/);
-  assert.match(js, /set\(\{ layer: layerOfWords\(layer\.value\) \}\)/, 'typing This chart only moves a drawing back');
+  assert.match(js, /const L = layerOfWords\(layer\.value\); set\(L === DEFAULT_LAYER && env\.tf \? \{ layer: L, tf: env\.tf\(\) \} : \{ layer: L \}\);/, 'typing This chart only moves a drawing back (1.66.1: to this chart)');
   assert.match(js, /'none: every chart'/);
   const live = fs.readFileSync(path.join(__dirname, '..', 'live/live.js'), 'utf8');
   assert.match(live, /tf: \(\) => drawTf\(\),/); assert.match(live, /const viewChanged = \(\) => \{ if \(DW\) DW\.retf\(\);/);
@@ -337,4 +339,140 @@ test('1.66.0: a Range chart\'s size is part of its timeframe: Range 20 and Range
   assert.equal((live.match(/tf: drawTf\(\)/g) || []).length, 2, 'every drawing sent records it');
   assert.match(live, /if \(DW && root === S\.root && S\.tf === 'range'\) DW\.retf\(\);/, 'a new Range size switches the plain drawings');
   assert.match(fs.readFileSync(path.join(__dirname, '..', 'live/drawings.js'), 'utf8'), /'range: every Range chart'/, 'flagged in My levels');
+});
+
+/* ---------------- 1.66.1 (Anthony 2026-12-03: "If I make a drawing to a chart and want to add it to a layer group, we have a
+   simple and easy way to do that, not a million menu's or options. Then we have the option to turn that layer on whatever
+   chart we want, we can make as many layers as we want / need"): the set chip and the Sets checklist, on a small made-up DOM */
+function fakeDom() {
+  const docL = {};
+  const mk = tag => {
+    const e = { nodeType: 1, tagName: tag.toUpperCase(), children: [], parent: null, attrs: {}, style: {}, dataset: {}, hidden: false, L: {}, value: '', checked: false, type: '',
+      set textContent(v) { this._t = String(v); this.children = []; }, get textContent() { return this._t !== undefined && !this.children.length ? this._t : this.children.map(c => c.textContent).join(''); },
+      setAttribute(k, v) { this.attrs[k] = v; if (k === 'type') this.type = v; if (k === 'value') this.value = v; if (k === 'checked') this.checked = true; if (k === 'hidden') this.hidden = true; },
+      getAttribute(k) { return this.attrs[k]; },
+      addEventListener(t, f) { (this.L[t] = this.L[t] || []).push(f); }, removeEventListener() {},
+      append(...k) { for (const c of k) { if (c && typeof c === 'object') { c.parent = this; this.children.push(c); } else if (c != null) this.children.push({ textContent: String(c), children: [] }); } },
+      replaceChildren(...k) { this.children = []; this.append(...k.filter(x => x != null)); },
+      contains(t) { return t === this || this.children.some(c => c.contains && c.contains(t)); },
+      remove() {}, focus() { doc.activeElement = this; },
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 600, height: 400 }),
+      fire(t, ev) { for (const f of this.L[t] || []) f(Object.assign({ target: this, preventDefault() {}, stopPropagation() {} }, ev || {})); },
+      all() { return [this].concat(...this.children.filter(c => c.all).map(c => c.all())); },
+    };
+    Object.defineProperty(e, 'className', { set(v) { this.attrs.class = v; }, get() { return this.attrs.class || ''; } });
+    return e;
+  };
+  const doc = { createElement: mk, createTextNode: t => ({ textContent: t, children: [], nodeType: 3 }), activeElement: null,
+    addEventListener(t, f) { (docL[t] = docL[t] || []).push(f); }, fire(t, ev) { for (const f of docL[t] || []) f(Object.assign({ stopPropagation() {} }, ev)); } };
+  return doc;
+}
+function chartOn(st, drawings) {
+  const L = {};
+  let sel = null;
+  const c = {
+    list: drawings, on(ev, f) { (L[ev] = L[ev] || []).push(f); return () => {}; },
+    selectedDrawing: () => (sel ? Object.assign({}, c.list.find(d => d.id === sel)) : null),
+    select(id) { sel = id; for (const f of L.drawingSelect || []) f(id); },
+    updateDrawing(id, patch) {
+      c.list = c.list.map(d => (d.id === id ? Object.assign({}, d, patch) : d));
+      st.changed(c.list, { layer: st.drawLayer(), tf: 'm1' });
+      for (const f of L.drawings || []) f(c.list);
+      return true;
+    },
+  };
+  return c;
+}
+
+test('1.66.1: the set chip: a selected drawing names its set; its list moves it to a set, a new set, or This chart only (this chart\'s timeframe)', async () => {
+  const MINE = { id: 'e1', kind: 'hline', layer: 'My levels', label: 'my entry line', tf: 'm1', price: 27600, style: {} };
+  const SET = Object.assign({}, ZONE, { label: 'HTF pivot zone', layer: 'HTF zones', tf: 'h1' });
+  const desk = fakeDesk([MINE, SET]);
+  const hub = DW.createHub({ fetch: desk.fetch });
+  const m1 = pane(hub, { tf: () => 'm1' }), h1 = pane(hub, { tf: () => 'h1', root: 'NQ' });
+  await m1.st.load('MNQ'); await h1.st.load('NQ');
+  const doc = fakeDom(), host = doc.createElement('div'), canvas = doc.createElement('canvas');
+  const chart = chartOn(m1.st, m1.shown);
+  const chip = DW.mountChip({ doc, host, canvas, chart, store: m1.st, tf: () => 'm1' });
+  assert.equal(chip.shown(), false, 'nothing selected: no chip');
+  canvas.fire('pointerdown', { button: 0, clientX: 200, clientY: 150 });
+  chart.select('e1');
+  assert.equal(chip.shown(), true); assert.equal(chip.text(), 'This chart only');
+  const btn = host.children.find(c => c.className === 'dw-chip'), list = host.children.find(c => c.className === 'dw-chip-list');
+  assert.deepEqual([btn.style.left, btn.style.top], ['214px', '120px'], 'beside the drawing where it was clicked');
+  btn.fire('click');
+  assert.equal(chip.isOpen(), true);
+  const opts = () => list.children.filter(c => c.tagName === 'BUTTON').map(c => c.textContent);
+  assert.deepEqual(opts(), ['This chart only', 'HTF zones'], 'This chart only and every set; nothing else but the New set box');
+  assert.equal(list.children.filter(c => c.tagName === 'INPUT').length, 1);
+  // a new set, typed: the drawing moves there at once, still on this chart, and off on the others until switched on there
+  const box = list.children.find(c => c.tagName === 'INPUT');
+  box.value = 'Execution levels'; box.fire('keydown', { key: 'Enter' });
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(chip.isOpen(), false); assert.equal(chip.text(), 'Execution levels');
+  assert.equal(desk.drawings.find(d => d.id === 'e1').layer, 'Execution levels', 'sent to The Desk');
+  assert.ok(m1.at('e1'), 'on the chart it was moved on'); assert.equal(h1.at('e1'), undefined, 'not yet on NQ 1 hour');
+  // an existing set from the list
+  btn.fire('click');
+  list.children.find(c => c.textContent === 'HTF zones').fire('click');
+  assert.equal(chip.text(), 'HTF zones');
+  assert.ok(h1.at('e1'), 'in HTF zones, which NQ 1 hour shows');
+  // back to This chart only: tied to THIS chart's timeframe
+  btn.fire('click');
+  list.children.find(c => c.textContent === 'This chart only').fire('click');
+  await new Promise(r => setTimeout(r, 0));
+  const back = desk.drawings.find(d => d.id === 'e1');
+  assert.deepEqual([back.layer, back.tf], ['My levels', 'm1']);
+  assert.equal(h1.at('e1'), undefined);
+  // Escape and a click away close the list; no selection, no chip
+  btn.fire('click'); doc.fire('keydown', { key: 'Escape' }); assert.equal(chip.isOpen(), false);
+  btn.fire('click'); doc.fire('pointerdown', { target: canvas }); assert.equal(chip.isOpen(), false);
+  chart.select(null); assert.equal(chip.shown(), false);
+});
+
+test('1.66.1: the Sets checklist: every set for THIS chart, ticked where on; a tick switches it on this chart only', async () => {
+  const desk = fakeDesk([Object.assign({}, ZONE, { label: 'HTF pivot zone', layer: 'HTF zones' }), Object.assign({}, LINE, { label: '4h supply', layer: '4h supply' })]);
+  const hub = DW.createHub({ fetch: desk.fetch });
+  const a = pane(hub, { tf: () => 'm1' }), b = pane(hub, { tf: () => 'h1' });
+  await a.st.load('NQ'); await b.st.load('NQ');
+  await a.st.setLayer('4h supply', false);
+  const doc = fakeDom(), host = doc.createElement('div');
+  const sets = DW.mountSets({ doc, host, store: a.st });
+  sets.open();
+  const box = host.children[0];
+  const rows = () => box.all().filter(e => e.attrs.class === 'dw-sets-row').map(r => r.children[0].checked + ' ' + r.textContent.trim());
+  assert.deepEqual(rows(), ['true This chart only', 'true HTF zones', 'false 4h supply']);
+  assert.ok(!/null/.test(box.textContent), 'nothing stray in the list');
+  const tick = box.all().filter(e => e.attrs.class === 'dw-sets-row')[2].children[0];
+  tick.checked = true; tick.fire('change');
+  assert.ok(a.at('h1'), '4h supply on this chart'); assert.ok(b.at('h1'));
+  const off = box.all().filter(e => e.attrs.class === 'dw-sets-row')[1].children[0];
+  off.checked = false; off.fire('change');
+  assert.equal(a.at('z1'), undefined, 'HTF zones off here'); assert.ok(b.at('z1'), 'still on the other chart');
+  assert.equal(desk.calls.filter(c => c[1] === '/api/chart-layers').length, 0, 'nothing sent: a chart\'s own switch');
+  doc.fire('keydown', { key: 'Escape' }); assert.equal(sets.isOpen(), false);
+});
+
+test('1.66.1: My levels\' Layer box matches the chip: "This chart only" ties the drawing to the chart the panel is open on', async () => {
+  const SET = Object.assign({}, ZONE, { id: 'z5', label: 'HTF pivot zone', layer: 'HTF zones', tf: 'h1' });
+  const desk = fakeDesk([SET]);
+  const hub = DW.createHub({ fetch: desk.fetch });
+  const m1 = pane(hub, { tf: () => 'range40' }), h1 = pane(hub, { tf: () => 'h1' });
+  await m1.st.load('NQ'); await h1.st.load('NQ');
+  const doc = fakeDom(), host = doc.createElement('div');
+  const chart = chartOn(m1.st, m1.shown);
+  const panel = DW.mountPanel({ doc, host, chart, store: m1.st, layerNow: () => m1.st.drawLayer(), setLayerNow: () => {}, tf: () => 'range40', title: () => 'NQ Range 40' });
+  chart.select('z5'); panel.select('z5'); panel.open();
+  const box = host.children[0].all().find(e => e.tagName === 'INPUT' && /^Layer/.test(e.attrs['aria-label'] || ''));
+  assert.equal(box.value, 'HTF zones');
+  box.value = 'This chart only'; box.fire('change');
+  await new Promise(r => setTimeout(r, 0));
+  const d = desk.drawings.find(x => x.id === 'z5');
+  assert.deepEqual([d.layer, d.tf], ['My levels', 'range40'], 'this chart\'s Range size, not the 1 hour it was drawn on');
+  assert.ok(m1.at('z5'), 'still on this chart'); assert.equal(h1.at('z5'), undefined, 'off the 1 hour chart');
+  box.value = 'HTF zones'; box.fire('change');
+  await new Promise(r => setTimeout(r, 0));
+  assert.deepEqual([desk.drawings.find(x => x.id === 'z5').layer, desk.drawings.find(x => x.id === 'z5').tf], ['HTF zones', 'range40'], 'a named set keeps the recorded timeframe');
+  const fs = require('node:fs'), path = require('node:path');
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'live/live.js'), 'utf8'), /setLayerNow: n => DW\.setDraw\(n\), tf: drawTf, title:/);
 });
