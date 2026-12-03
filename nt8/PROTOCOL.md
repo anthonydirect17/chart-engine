@@ -1,4 +1,4 @@
-# ChartBridge protocol (v1 market data and fills, v2 orders, v3 accounts, strategies, copier and bot, 0.5.0 agents, 0.5.1 accounts, 0.5.8 prop groups, 0.6.0 group trading, 0.6.1 a group's Type and default hero, 0.6.3 the audit fixes, 0.6.4 the no-trade-record alarm and Merge on an off follower, 0.6.8 the minute book, 0.6.10 the account lifecycle and the NQ tick file, 0.6.11 the bar trail and the narrower 1 second request, 0.6.12 the bar trail follow-ups, 0.6.13 the tick day's morning catch-up and the raw deleted once packed, 0.6.14 the tick day check's rule: short and holes, 0.6.15 the 1 second pull retired: the NQ tick file is the one source, 0.6.16 prop accounts: one Auto restore after a restart (Auto ends at 17:00 ET since 0.6.18), 0.6.17 Kill all for the prop accounts, 0.6.18 entry rules per trader: market entry and no target, 0.6.19 the day's profit stop: a dollar mark per account, 0.6.20 the roster served, 0.6.21 the pick and the day's profit side, 0.6.22 the lanes run themselves, the day's loss stop and the voice calls, 0.6.23 a hand move is the move, 0.6.24 release 1 (the personal bot, Cut half), 0.6.25 the go-live guards, Stop all and Flatten and turn off, the delta table and the floor fix)
+# ChartBridge protocol (v1 market data and fills, v2 orders, v3 accounts, strategies, copier and bot, 0.5.0 agents, 0.5.1 accounts, 0.5.8 prop groups, 0.6.0 group trading, 0.6.1 a group's Type and default hero, 0.6.3 the audit fixes, 0.6.4 the no-trade-record alarm and Merge on an off follower, 0.6.8 the minute book, 0.6.10 the account lifecycle and the NQ tick file, 0.6.11 the bar trail and the narrower 1 second request, 0.6.12 the bar trail follow-ups, 0.6.13 the tick day's morning catch-up and the raw deleted once packed, 0.6.14 the tick day check's rule: short and holes, 0.6.15 the 1 second pull retired: the NQ tick file is the one source, 0.6.16 prop accounts: one Auto restore after a restart (Auto ends at 17:00 ET since 0.6.18), 0.6.17 Kill all for the prop accounts, 0.6.18 entry rules per trader: market entry and no target, 0.6.19 the day's profit stop: a dollar mark per account, 0.6.20 the roster served, 0.6.21 the pick and the day's profit side, 0.6.22 the lanes run themselves, the day's loss stop and the voice calls, 0.6.23 a hand move is the move, 0.6.24 release 1 (the personal bot, Cut half), 0.6.25 the go-live guards, Stop all and Flatten and turn off, the delta table and the floor fix, 0.6.28 plan fields for the spec runner: a stop entry, managed exits, a time stop, each fill by plan id)
 
 ChartBridge is a NinjaTrader 8 add-on. It serves the live chart page at `http://localhost:8765/` and
 talks to it over one WebSocket at `ws://localhost:8765/ws`. Everything stays on the local machine.
@@ -3456,7 +3456,7 @@ not even the window. A change is saved, logged and sent to the agent in a new `w
 | `agentHello` | `name` (1 to 40), `build` (1 to 40) | first message |
 | `beat` | none | |
 | `subscribe` | `root`, `days`, `tickHours`, `sub` (as the page's) | answered as for a page: `history`, `ticks`, `ready`, then live `tick` for that root (the agent gets live `tick` for every served root anyway) |
-| `plan` | `id` (1 to 40, unique per agent per trading day), `root`, `side` (`buy`/`sell`), `kind` (`limit`/`stopLimit`), `price`, `limitPrice` (stopLimit only, and then required), `qty`, `stopTicks`, `targetTicks`, `expireSec`, `riskDollars`, `setup` (1 to 40), `reason` (1 to 200), `confidence` (0 to 1); 0.6.0: `seatsRev` and `sizes` ("Group trading (0.6.0)"); 0.6.19: `dayStopDollars` (optional: "The day's profit stop (0.6.19)"), `dayLossDollars` (optional: "The day's loss stop (0.6.22)") | one entry plan; checked, then by mode: logged, proposed or placed |
+| `plan` | `id` (1 to 40, unique per agent per trading day), `root`, `side` (`buy`/`sell`), `kind` (`limit`/`stopLimit`; 0.6.18 `market`, 0.6.28 `stop`, each by the trader's rules), `price`, `limitPrice` (stopLimit only, and then required), `qty`, `stopTicks`, `targetTicks`, `expireSec`, `riskDollars`, `setup` (1 to 40), `reason` (1 to 200), `confidence` (0 to 1); 0.6.0: `seatsRev` and `sizes` ("Group trading (0.6.0)"); 0.6.19: `dayStopDollars` (optional: "The day's profit stop (0.6.19)"), `dayLossDollars` (optional: "The day's loss stop (0.6.22)"); 0.6.28: `firstTicks`, `firstQty`, `secondTicks`, `secondQty`, `beTicks`, `timeStopSec` (each optional: "Plan fields for the spec runner (0.6.28)") | one entry plan; checked, then by mode: logged, proposed or placed |
 | `skip` | `id`, `setup` (optional), `reason` | a decision not to trade; logged and shown |
 | `withdraw` | `id`, `reason` | expires an open proposal, cancels an unfilled entry |
 | `note` | `kind` (`look`, `thinking`, `lesson`, `notebook`, `status`), `text` (1 to 1,000) | display only, never the order path; the last 200 per agent are kept for pages that sign in later |
@@ -3478,8 +3478,8 @@ not even the window. A change is saved, logged and sent to the agent in a new `w
 
 1. Strict message; `id` new today for this agent.
 2. Not killed, not stood down, the account file and rules file readable, the account tradable now (gate 2, Connected). 0.6.2: and no stand-down of its build on its group, `agent-standdowns.txt` readable, and a league seat's account Sim ("Group stand-downs and league seats (0.6.2)").
-3. `root` in `roots`; `kind` `limit` or `stopLimit` (`market`, `stop`, `mit` refused).
-4. `qty` a whole number from 1 to `maxQty.<root>`; `stopTicks` and `targetTicks` whole numbers of 1 or more.
+3. `root` in `roots`; `kind` `limit` or `stopLimit` (`market`, `stop`, `mit` refused; 0.6.18: `market` when the trader's rules allow it; 0.6.28: `stop` the same).
+4. `qty` a whole number from 1 to `maxQty.<root>`; `stopTicks` and `targetTicks` whole numbers of 1 or more. 0.6.28: the managed exits and the time stop ("Plan fields for the spec runner (0.6.28)").
 5. `riskDollars` equals `stopTicks` x tick x point value x `qty` within $0.01.
 6. `expireSec` from 60 to `maxExpireSec`.
 7. The market open (0.5.2: not the 17:00 to 18:00 break, Friday 17:00 to Sunday 18:00, a CME holiday, or after the halt on an
@@ -4556,6 +4556,77 @@ The order path asks the same rules (`ChartBridgeAgents.MayMarket`, `MayNoTarget`
 `ChartBridgeOrders.PlaceOrderLocked` that until 0.6.17 refused every agent market entry and every agent entry with no target; a
 trader whose rules file cannot be read is allowed neither. Checked in `check/AgentHarness.cs` (`EntryRules`) and
 `test/nt8-record.test.js` (the file differs from 0.6.17 in exactly those two lines).
+
+### Plan fields for the spec runner (0.6.28)
+
+Bot-Lab's spec runner trades a build live only where ChartBridge can place exactly what the backtest does (Bot-Lab law 9.2,
+"What trades live"); its round 2 found most builds need a stop entry, a split exit, break-even or a time stop. ChartBridge places
+and runs each one itself, inside the trader's rules: the runner sends plans only (law 9A.5, no AI in the order path), never
+flattens and never moves a stop. Nothing about sizing changes (ChartBridge never resizes a plan), and Kill all is untouched.
+A runner sends these fields only to a ChartBridge whose `welcome.version` is 0.6.28 or later (an older one refuses a plan with
+a key it does not know, or a `stop` kind), and refuses the piece by name otherwise.
+
+**A stop entry.** `"kind": "stop"`: a stop market at `price`, `TimeInForce.Day`, named as every agent entry
+(`CB#<tag> ag:<id> s<n> t<n>`); its stop and target go on from each fill's own price as a limit's do, and `expireSec`, the
+window and the backstop cancel it as any entry. Allowed only by the trader's rule `stopEntry` (true or false, off by default,
+set on the page only, as `marketEntry`: `agentRules` takes it, a page that leaves it out turns it off; saved as
+`stopEntry<TAB>on` only when on; the rules object carries `"stopEntry": true` only when on). Off: "an agent's entry is a limit or
+a stop-limit (stop refused): a stop entry is not allowed by agent <id>'s rules (Stop entry, on the Agent tab)". The order path
+asks the same rule (`ChartBridgeAgents.MayStop`). Check 11 is v2's gate 5: a buy stop's price above the last trade, a sell
+stop's below ("a buy stop must be above the last price 25000"): a stop the market is already at or through is refused, never
+placed. The backtest fills such a stop at once; the runner reads the last trade before it sends and skips that entry (a careful
+skip: no plan, the bot's session ends).
+
+**Managed exits.** Each optional, whole numbers of 1 or more (a field of 0, a fraction or text is refused at check 1):
+
+| key | what ChartBridge does |
+|---|---|
+| `firstTicks`, `firstQty` | the split: the first `firstQty` contracts of each seat's entry, counted in fill order, get their target `firstTicks` from their own fill; the other contracts get `targetTicks`; once a first target fills, every other stop of that entry moves to its own fill price |
+| `secondTicks`, `secondQty` | thirds: the next `secondQty` contracts' target, `secondTicks` from their fill (it needs the first) |
+| `beTicks` | break-even alone: each stop moves to its own fill price once a trade is `beTicks` or more in the trade's favour from that fill |
+| `timeStopSec` | the time stop, 60 to 82800: each seat's trade of this plan is closed that many seconds after it opened (its first fill booked) |
+
+Checked at check 4, in this order, every refusal in plain words: a split or break-even and a time stop only on a limit, stop or
+market plan (never a stop-limit); `firstTicks` and `firstQty` together; a split needs `targetTicks` of 1 or more; `secondTicks`
+and `secondQty` together and only with the first; targets outward (`firstTicks` < `secondTicks` < `targetTicks`); every seat's
+size (one account: `qty`) more than `firstQty` plus `secondQty` ("a split needs more contracts than its first targets take",
+ChartBridge never resizes); `beTicks` never with a split (the split moves the stops itself); Order Strategies on
+(`strategies` in `config.txt`); `firstTicks`, `secondTicks` and `beTicks` at most `maxBracketTicks`; `timeStopSec` from 60 to
+82800. The trader's target rule (`noTarget`) and every other check apply as written.
+
+**How they run.** A plan with a split or break-even is placed as ChartBridge's own agent Order Strategy entry, named
+`CB#<tag> ag:<id> s<stopTicks> t<targetTicks> mx` (`IsManagedName`), the strategy built by ChartBridge from the plan
+(`ChartBridgeAgent.OrderText`): `stop` the plan's `stopTicks`; the split's targets by count, `t1`/`t1Qty` (and `t2`/`t2Qty`),
+the last target `targetTicks` taking the rest, and `firstBe`; break-even as `beAfter` (`beTicks`) with `bePlus` 0 and one
+target at `targetTicks`. So the Order Strategies' own machinery runs it: a pair (stop and target, OCO) per bucket per fill
+increment from that increment's fill, the stop-already-traded market exit, the legs check and the missing-stop alarm, the stop
+moves (never loosened, never at or through the last trade, at most one each 500 ms, a move NinjaTrader rejects tried once
+more, then left), the flat rule (a move only while the position is open), and `managed.txt` and the leg names across a restart
+(a first target that already filled is read from the legs: its other stops still move). The split's counts in fill order mean
+a part fill gives its first contracts to the first target; what earlier increments gave each bucket is read from the legs'
+names. `t1Qty`, `t2Qty` and `firstBe` are an agent's plan's only: the page's order with them is refused ("t1Qty, t2Qty and
+firstBe go on an agent's plan only"), and an agent's strategy is never a trail or a stop-limit stop ("an agent's managed exits
+are the split, thirds and break-even only"). v3 pages see these orders `by: "agent:<id>"` (never `"strategy"`), and the legs'
+`bucket`. Merge refuses an entry whose targets are by count (`StrategyShares` gives none). A time stop alone needs no Order
+Strategy: the entry is a plain bracket entry.
+
+The time stop is the trader's own flatten on that seat (`StartFlatten`, its own orders only: its legs cancelled, then a market
+close, the job's every rule as at the flat time), once per entry tag, from the pass after the moment: "Agent <id>: the time
+stop of plan <plan id> (<n> s after its fill) on <account>: flattened by its rules". The day file keeps each entry's time stop,
+`#tstop<TAB><tag><TAB><seconds><TAB><opened UTC ms, 0 until its first fill>`, and `#tstopDone<TAB><tag>` once it fired
+(comments to a ChartBridge before 0.6.28), so a restart keeps the clock and never fires it twice. Every agent flatten (the flat
+time, its own flatten, Kill all, the day stops, the time stop) now stops the managed entries' moves on that contract before it
+cancels their legs, as a page Flatten does.
+
+**Each fill to the agent.** The agent's `exec` adds `planId` (the plan of the trade ChartBridge booked the fill to: its entry's
+fill, its legs', its flat close, and a close made by hand on that trade, role `other`; null for a fill booked to no plan's
+trade) and `commission` (NinjaTrader's `Execution.Commission` for that fill, null when ChartBridge is not given one), after
+`role`. Price (`p`), quantity, side and time (`t`, `u`) are as before. The pages' `exec` is unchanged. With these the runner
+works out its own trade's result after commissions (Bot-Lab's loss rail, Anthony 2026-12-03: "Backtest's way").
+
+Checked in `check/AgentHarness.cs` (`PlanFields028`) and `test/nt8-agents.test.js`; the page's Stop entry switch in
+`test/agent.test.js`; `test/nt8-record.test.js` pins every add-on file this release does not change and the four lines of the
+order path it does.
 
 ### Prop groups and account state (0.5.8)
 

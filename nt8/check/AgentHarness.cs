@@ -212,6 +212,7 @@ public static class AgentHarness
             GroupTrading();   // 0.6.0: one agent trades a whole prop group (seats)
             StandDownsAndLeague();   // 0.6.2 (SPEC CE-2): a hero stood down on a group (agent-standdowns.txt) and league seats (Sim only)
             EntryRules();     // 0.6.18: a trader's rules may allow a market entry and an entry with no target (both off by default)
+            PlanFields028();  // 0.6.28: the spec runner's plan fields: a stop entry, managed exits, a time stop, each fill's plan id and commission
             Pick();           // 0.6.21: the roster file a trader's runner runs, picked on the page; accountState's profit side
             DayStop();        // 0.6.19: the day's profit stop: the plan's dollar value, and the consistency mark on an account that is not funded
             DayLoss();        // 0.6.22: the day's loss stop: the plan's dollar value only (answers 31)
@@ -2685,7 +2686,7 @@ public static class AgentHarness
             string eid = ChartBridgeOrders.AgentKnownId(e);
             Fill(e, 1, 24999);   // the order event first (ChartBridge forgets a done order's id), then the execution
             string ex = Last(agentOut, "exec");
-            Check(eid != null && ex.Contains("\"cbId\":\"" + eid + "\"") && ex.EndsWith(",\"role\":\"entry\"}") && OrderMsgWithId(agentOut, eid) != "", "10.2: the entry's exec carries its cbId (as its order messages) and role entry: " + ex);
+            Check(eid != null && ex.Contains("\"cbId\":\"" + eid + "\"") && ex.Contains(",\"role\":\"entry\",\"planId\":") && OrderMsgWithId(agentOut, eid) != "", "10.2: the entry's exec carries its cbId (as its order messages) and role entry: " + ex);
             Order target = Legs(sime, e).First(o => o.Name.Contains(" target "));
             string tid = ChartBridgeOrders.AgentKnownId(target);
             // section 10 item 6: the agent's order messages carry orderName (NinjaTrader's name); name stays the instrument; pages as before
@@ -3021,7 +3022,7 @@ public static class AgentHarness
             SetPos(sime, mnq, 0); ClearMoves();
             string ex;
             lock (agentOut) ex = agentOut.Skip(n).LastOrDefault(x => x.StartsWith("{\"type\":\"exec\"")) ?? "";
-            Check(ex.Contains("\"p\":25001") && ex.EndsWith(",\"cbId\":null,\"role\":\"other\"}"), "10.7: a close made in NinjaTrader on its pair reaches the agent: role other, cbId null: " + ex);
+            Check(ex.Contains("\"p\":25001") && ex.Contains(",\"cbId\":null,\"role\":\"other\",\"planId\":"), "10.7: a close made in NinjaTrader on its pair reaches the agent: role other, cbId null: " + ex);
             Check(Last(agentOut, "agentState").Contains("\"pnlToday\":4"), "10.7: and its trade is booked closed (4 dollars): " + Last(agentOut, "agentState"));
             foreach (Order o in Live(sime)) { o.OrderState = OrderState.Cancelled; Update(o); }
             Advance(1000);
@@ -3042,7 +3043,7 @@ public static class AgentHarness
             Deliver("SIM-E", mnq, MarketPosition.Short, 1, 25002, "PG71");
             SetPos(sime, mnq, 0); ClearMoves();
             lock (agentOut) ex = agentOut.Skip(n).LastOrDefault(x => x.StartsWith("{\"type\":\"exec\"")) ?? "";
-            Check(ex.EndsWith(",\"cbId\":\"" + pid + "\",\"role\":\"other\"}"), "10.7: a page order's fill on its pair: role other (not entry), with the page's cbId: " + ex);
+            Check(ex.Contains(",\"cbId\":\"" + pid + "\",\"role\":\"other\",\"planId\":"), "10.7: a page order's fill on its pair: role other (not entry), with the page's cbId: " + ex);
             foreach (Order o in Live(sime)) { o.OrderState = OrderState.Cancelled; Update(o); }
             Advance(1000);
             SetPos(sime, mnq, 0); ClearMoves();
@@ -5558,6 +5559,285 @@ public static class AgentHarness
                 try { File.Delete(groups); } catch (Exception) { }
                 ChartBridgeGroups.StartNow();
             }
+        });
+    }
+
+    // 0.6.28: the spec runner's plan fields (Bot-Lab law 9.2, the live pieces 3): a stop entry, managed exits (the split, thirds,
+    // break-even alone), a time stop, and each fill to the agent with its plan id and commission. Every check refuses in plain words,
+    // the order path refuses what the plan checks would, and nothing about sizing or Kill all changes.
+    static string MxPlan(string id, int qty, int stop, int target, string extra, string kind = "limit", string price = "24999") { return Plan(id, "MNQ", "buy", kind, price, qty, stop, target, 600, extra); }
+    static List<Order> Working(Account a, Order e) { return Legs(a, e).Where(IsLive).ToList(); }
+    static Order LegOf(Account a, Order e, string role, int k) { return Legs(a, e).FirstOrDefault(o => IsLive(o) && Regex.IsMatch(o.Name ?? "", " " + role + " .* k" + k + "$")); }
+    static void PlanFields028()
+    {
+        ChartBridgeSwitches.Note("strategies", "on");   // managed exits are agent Order Strategy entries
+        try { PlanFields028Parts(); }
+        finally { ChartBridgeSwitches.Note("strategies", "off"); }
+        // strategies off: a managed plan is refused plainly, nothing sent
+        Fresh();
+        Last2();
+        int n = sime.Calls.Count;
+        A(MxPlan(NewId(), 2, 8, 16, ",\"firstTicks\":8,\"firstQty\":1"));
+        Check(AgentReject().Contains("managed exits need Order Strategies on (strategies = on in config.txt)") && sime.Calls.Count == n, "managed: with Order Strategies off a managed plan is refused: " + AgentReject());
+        A(MxPlan(NewId(), 1, 8, 16, ",\"timeStopSec\":600"));
+        Check(Entry(sime) != null && sime.Calls.Count > n, "managed: a time stop alone needs no Order Strategy: " + AgentReject());
+        Settle(sime);
+    }
+    static void PlanFields028Parts()
+    {
+        Part("0.6.28 stop entry: off by default; set on the page; told to the trader; kept through a restart", () =>
+        {
+            Fresh();
+            int calls = sime.Calls.Count;
+            A(MxPlan(NewId(), 1, 8, 16, null, "stop", "25001"));
+            Check(AgentReject().Contains("a stop entry is not allowed by agent manrae's rules") && sime.Calls.Count == calls, "stop entry: by default a stop plan is refused, nothing sent: " + AgentReject());
+            Order none;
+            string why = ChartBridgeOrders.PlaceAgentEntry("manrae", "{\"type\":\"order\",\"account\":\"SIM-E\",\"root\":\"MNQ\",\"side\":\"buy\",\"kind\":\"stop\",\"qty\":1,\"price\":25001,\"bracket\":{\"stop\":8,\"target\":16}}", out none);
+            Check(why != null && none == null && sime.Calls.Count == calls, "stop entry: the order path refuses an agent's stop order by itself while its rules say no: " + why);
+            Check(!Last(agentOut, "welcome").Contains("stopEntry") && !FileText("agent-manrae-rules.txt").Contains("stopEntry"), "stop entry: off: the welcome and the rules file carry no key, as in 0.6.27");
+            P(RulesWith(",\"stopEntry\":true"));
+            Check(FileText("agent-manrae-rules.txt").Contains("stopEntry\ton") && Last(agentOut, "welcome").Contains("\"stopEntry\":true") && Logged("stop entry allowed"), "stop entry: set on the page: saved, welcome again, logged: " + PageReject());
+            Restart(); Mode("manrae", "auto");
+            Check(Last(agentOut, "welcome").Contains("\"stopEntry\":true"), "stop entry: kept through a restart (the rules file)");
+            P(RulesWith(",\"stopEntry\":1"));
+            Check(PageReject().Contains("stopEntry must be true or false"), "stop entry: only true or false: " + PageReject());
+            P(RulesWith(""));
+            Check(!Last(agentOut, "welcome").Contains("stopEntry") && !FileText("agent-manrae-rules.txt").Contains("stopEntry"), "stop entry: a page that does not send it (an older page) turns it off");
+        });
+        Part("0.6.28 stop entry: a stop market at the price, legs from its fill; refused when the market is already through it", () =>
+        {
+            Fresh();
+            P(RulesWith(",\"stopEntry\":true"));
+            Last2();
+            int calls = sime.Calls.Count;
+            A(MxPlan(NewId(), 1, 8, 16, null, "stop", "25000"));
+            Check(AgentReject().Contains("a buy stop must be above the last price 25000") && sime.Calls.Count == calls, "stop entry: a buy stop at the last trade (the market at or through it) is refused, nothing sent: " + AgentReject());
+            A(Plan(NewId(), "MNQ", "sell", "stop", "25000.25", 1, 8, 16, 600));
+            Check(AgentReject().Contains("a sell stop must be below the last price 25000") && sime.Calls.Count == calls, "stop entry: a sell stop above the last trade is refused too: " + AgentReject());
+            A(MxPlan(NewId(), 1, 8, 16, ",\"limitPrice\":25002", "stop", "25001"));
+            Check(AgentReject().Contains("limitPrice goes on a stopLimit plan only"), "stop entry: a stop plan takes no limitPrice: " + AgentReject());
+            Order e = PlacedOn(sime, MxPlan(NewId(), 1, 8, 16, null, "stop", "25001"));
+            Check(e != null && e.OrderType == OrderType.StopMarket && Math.Abs(e.StopPrice - 25001) < 1e-9 && e.OrderAction == OrderAction.Buy && Regex.IsMatch(e.Name ?? "", "^CB#[0-9a-f]{8} ag:manrae s8 t16$") && e.TimeInForce == TimeInForce.Day,
+                  "stop entry: a buy stop market at 25001, named as every agent entry: " + AgentReject() + " " + (e != null ? e.Name + " " + e.OrderType : ""));
+            if (e == null) return;
+            Fill(e, 1, 25001.5);
+            Advance(500);
+            List<Order> legs = Working(sime, e);
+            Check(legs.Count == 2 && legs.Any(o => o.OrderType == OrderType.StopMarket && Math.Abs(o.StopPrice - 24999.5) < 1e-9) && legs.Any(o => o.OrderType == OrderType.Limit && Math.Abs(o.LimitPrice - 25005.5) < 1e-9),
+                  "stop entry: filled at 25001.5: its stop 8 ticks under and its target 16 ticks over that fill: " + string.Join(" | ", legs.Select(o => o.Name)));
+            Settle(sime);
+        });
+        Part("0.6.28 managed exits: every refusal, in plain words, before anything is sent", () =>
+        {
+            Fresh();
+            Last2();
+            int calls = sime.Calls.Count;
+            Action<string, string, string> refused = (extra, has, what) => { A(MxPlan(NewId(), 2, 8, 16, extra)); Check(AgentReject().Contains(has) && sime.Calls.Count == calls, "managed: " + what + ": " + AgentReject()); };
+            refused(",\"firstTicks\":8", "firstTicks and firstQty go together", "firstTicks without firstQty");
+            refused(",\"firstQty\":1", "firstTicks and firstQty go together", "firstQty without firstTicks");
+            refused(",\"firstTicks\":16,\"firstQty\":1", "targetTicks must be beyond firstTicks", "the first target not nearer than the rest's");
+            refused(",\"firstTicks\":8,\"firstQty\":2", "a split needs more contracts than its first targets take", "no contract left for the rest");
+            refused(",\"firstTicks\":8,\"firstQty\":1,\"secondTicks\":12", "secondTicks and secondQty go together", "secondTicks alone");
+            refused(",\"secondTicks\":12,\"secondQty\":1", "need firstTicks and firstQty", "thirds without a first");
+            refused(",\"firstTicks\":8,\"firstQty\":1,\"secondTicks\":6,\"secondQty\":1", "secondTicks must be beyond firstTicks", "the second inside the first");
+            refused(",\"firstTicks\":8,\"firstQty\":1,\"beTicks\":4", "beTicks goes on a plan without a split", "break-even with a split");
+            refused(",\"firstTicks\":0,\"firstQty\":1", "firstTicks must be a whole number of 1 or more", "0 is not a field");
+            refused(",\"firstTicks\":8.5,\"firstQty\":1", "firstTicks must be a whole number", "a fraction");
+            refused(",\"timeStopSec\":59", "timeStopSec must be from 60 to 82800 seconds", "a time stop under a minute");
+            refused(",\"timeStopSec\":82801", "timeStopSec must be from 60 to 82800 seconds", "a time stop over 23 hours");
+            A(Plan(NewId(), "MNQ", "buy", "stopLimit", "25001", 2, 8, 16, 600, ",\"limitPrice\":25002,\"beTicks\":4"));
+            Check(AgentReject().Contains("managed exits and a time stop go on a limit, stop or market plan (not a stop-limit)") && sime.Calls.Count == calls, "managed: never on a stop-limit: " + AgentReject());
+            A(MxPlan(NewId(), 1, 8, 0, ",\"beTicks\":4"));
+            Check(AgentReject().Contains("every agent entry needs a stop and a target") && sime.Calls.Count == calls, "managed: the target rule of the trader still holds: " + AgentReject());
+            string plan = MxPlan(NewId(), 2, 8, 16, ",\"firstTicks\":8,\"firstQty\":1");
+            A(plan.Substring(0, plan.Length - 1) + ",\"thirdTicks\":20}");
+            Check(AgentReject().Contains("thirdTicks") && sime.Calls.Count == calls, "managed: an unknown key is refused whole (the strict parser): " + AgentReject());
+            // the page can never send the agent's counts or firstBe in its own Order Strategy
+            Order none;
+            string why = ChartBridgeOrders.PlaceAgentEntry("manrae", "{\"type\":\"order\",\"account\":\"SIM-E\",\"root\":\"MNQ\",\"side\":\"buy\",\"kind\":\"limit\",\"qty\":2,\"price\":24999,\"strategy\":{\"name\":\"x\",\"stop\":8,\"t1\":8,\"t1Qty\":1,\"t2\":16},\"bracket\":{\"stop\":8,\"target\":16}}", out none);
+            Check(why != null && why.Contains("bracket and strategy on one order are refused") && none == null && sime.Calls.Count == calls, "managed: a bracket and a strategy together are refused: " + why);
+            why = ChartBridgeOrders.PlaceAgentEntry("manrae", "{\"type\":\"order\",\"account\":\"SIM-E\",\"root\":\"MNQ\",\"side\":\"buy\",\"kind\":\"limit\",\"qty\":2,\"price\":24999,\"strategy\":{\"name\":\"x\",\"stop\":8,\"t1\":8,\"t1Qty\":1,\"t2\":16,\"trailAfter\":4,\"trailBy\":2,\"trailStep\":1}}", out none);
+            Check(why != null && why.Contains("the split, thirds and break-even only") && none == null && sime.Calls.Count == calls, "managed: never a trail on an agent's entry: " + why);
+        });
+        Part("0.6.28 the split: the first contract's target at firstTicks, the rest at targetTicks; the first fills: the other stop to its fill", () =>
+        {
+            Fresh();
+            Last2();
+            ChartBridgeOrders.StrategyInline = true;
+            try
+            {
+                Order e = PlacedOn(sime, MxPlan(NewId(), 2, 8, 16, ",\"firstTicks\":8,\"firstQty\":1"));
+                Check(e != null && e.OrderType == OrderType.Limit && e.Quantity == 2 && Regex.IsMatch(e.Name ?? "", "^CB#[0-9a-f]{8} ag:manrae s8 t16 mx$"), "split: a limit for 2, named with mx: " + AgentReject() + " " + (e != null ? e.Name : ""));
+                if (e == null) return;
+                Check(FileText("managed.txt").Contains("\"t1\":8,\"t1Qty\":1,\"t2\":16,\"firstBe\":true"), "split: its record in managed.txt (the restart reads it): " + FileText("managed.txt"));
+                Fill(e, 2, 24999);
+                Advance(500);
+                Order s1 = LegOf(sime, e, "stop", 1), t1 = LegOf(sime, e, "target", 1), s2 = LegOf(sime, e, "stop", 2), t2 = LegOf(sime, e, "target", 2);
+                Check(s1 != null && t1 != null && s2 != null && t2 != null && s1.Quantity == 1 && s2.Quantity == 1 && Math.Abs(s1.StopPrice - 24997) < 1e-9 && Math.Abs(s2.StopPrice - 24997) < 1e-9 &&
+                      Math.Abs(t1.LimitPrice - 25001) < 1e-9 && Math.Abs(t2.LimitPrice - 25003) < 1e-9 && t1.Oco == s1.Oco && t2.Oco == s2.Oco && t1.Oco != t2.Oco,
+                      "split: filled 2 at 24999: one contract's target 8 ticks over (25001), the other's 16 (25003), each its own stop 8 under (OCO per contract): " + string.Join(" | ", Working(sime, e).Select(o => o.Name + " L" + o.LimitPrice + " S" + o.StopPrice)));
+                if (s1 == null || t1 == null || s2 == null) return;
+                Check(Last(agentOut, "order").Contains("\"orderName\":") && !agentOut.Any(x => x.Contains("\"by\":\"strategy\"")), "split: the agent's order messages carry no strategy \"by\" (the agent's own)");
+                int calls = sime.Calls.Count;
+                ChartBridgeOrders.NoteLast("MNQ", 25001.25);
+                Check(!sime.Calls.Skip(calls).Any(c => c.StartsWith("change ")), "split: a trade through the first target moves nothing by itself (the target's fill does)");
+                LegFill(sime, t1, s1, 25001, "T1" + Guid.NewGuid().ToString("N").Substring(0, 6));
+                Check(sime.Calls.Skip(calls).Any(c => c.StartsWith("change " + s2.Name) && c.EndsWith(" S24999 Q0")) && !sime.Calls.Skip(calls).Any(c => c.StartsWith("change " + s1.Name)),
+                      "split: the first target filled: the other contract's stop moves to its fill (24999), at once: " + string.Join(" | ", sime.Calls.Skip(calls)));
+                Settle(sime);
+            }
+            finally { ChartBridgeOrders.StrategyInline = false; }
+        });
+        Part("0.6.28 thirds: first 1 at firstTicks, second 1 at secondTicks, the rest at targetTicks; a part fill counts in fill order", () =>
+        {
+            Fresh();
+            Last2();
+            ChartBridgeOrders.StrategyInline = true;
+            try
+            {
+                Order e = PlacedOn(sime, MxPlan(NewId(), 3, 8, 24, ",\"firstTicks\":8,\"firstQty\":1,\"secondTicks\":16,\"secondQty\":1"));
+                Check(e != null && e.Quantity == 3, "thirds: a limit for 3: " + AgentReject());
+                if (e == null) return;
+                Fill(e, 1, 24999);
+                Advance(500);
+                Check(LegOf(sime, e, "target", 1) != null && LegOf(sime, e, "target", 2) == null && LegOf(sime, e, "target", 3) == null, "thirds: a part fill of 1: the first contract filled goes to the first target");
+                Fill(e, 3, 24999);
+                Advance(500);
+                Order t1 = LegOf(sime, e, "target", 1), t2 = LegOf(sime, e, "target", 2), t3 = LegOf(sime, e, "target", 3);
+                Check(t1 != null && t2 != null && t3 != null && t1.Quantity == 1 && t2.Quantity == 1 && t3.Quantity == 1 && Math.Abs(t2.LimitPrice - 25003) < 1e-9 && Math.Abs(t3.LimitPrice - 25005) < 1e-9,
+                      "thirds: the rest (2): one to the second target (25003), one to the last (25005): " + string.Join(" | ", Working(sime, e).Select(o => o.Name + " L" + o.LimitPrice)));
+                if (t1 == null || t2 == null || t3 == null) return;
+                int calls = sime.Calls.Count;
+                LegFill(sime, t1, LegOf(sime, e, "stop", 1), 25001, "T1" + Guid.NewGuid().ToString("N").Substring(0, 6));
+                Check(sime.Calls.Skip(calls).Count(c => c.StartsWith("change ") && c.Contains(" stop ") && c.EndsWith(" S24999 Q0")) == 2, "thirds: the first filled: both other stops to their fill: " + string.Join(" | ", sime.Calls.Skip(calls)));
+                Settle(sime);
+            }
+            finally { ChartBridgeOrders.StrategyInline = false; }
+        });
+        Part("0.6.28 break-even alone: the stop to its fill once a trade is beTicks in the trade's favour, never through the last trade", () =>
+        {
+            Fresh();
+            Last2();
+            ChartBridgeOrders.StrategyInline = true;
+            try
+            {
+                Order e = PlacedOn(sime, MxPlan(NewId(), 1, 8, 16, ",\"beTicks\":4"));
+                Check(e != null && Regex.IsMatch(e.Name ?? "", " s8 t16 mx$"), "break-even: placed as a managed entry: " + AgentReject());
+                if (e == null) return;
+                Fill(e, 1, 24999);
+                Advance(500);
+                Order st = LegOf(sime, e, "stop", 1);
+                Check(st != null && Math.Abs(st.StopPrice - 24997) < 1e-9 && LegOf(sime, e, "target", 1) != null, "break-even: filled: its stop 8 under, its target 16 over");
+                if (st == null) return;
+                int calls = sime.Calls.Count;
+                ChartBridgeOrders.NoteLast("MNQ", 24999.75);
+                Check(!sime.Calls.Skip(calls).Any(c => c.StartsWith("change ")), "break-even: 3 ticks in favour: nothing");
+                ChartBridgeOrders.NoteLast("MNQ", 25000);
+                Check(sime.Calls.Skip(calls).Any(c => c.StartsWith("change " + st.Name) && c.EndsWith(" S24999 Q0")), "break-even: a trade 4 ticks in favour: the stop to its fill (24999): " + string.Join(" | ", sime.Calls.Skip(calls)));
+                Settle(sime);
+            }
+            finally { ChartBridgeOrders.StrategyInline = false; }
+        });
+        Part("0.6.28 the time stop: the plan's position closed that long after its fill, once; the day file keeps the clock", () =>
+        {
+            Fresh();
+            Last2();
+            string id = NewId();
+            Order e = PlacedOn(sime, MxPlan(id, 1, 8, 16, ",\"timeStopSec\":120"));
+            Check(e != null && Regex.IsMatch(e.Name ?? "", " s8 t16$"), "time stop: a plain bracket entry (no managed exits): " + AgentReject());
+            if (e == null) return;
+            Check(FileText("agent-manrae-day.txt").Contains("#tstop\t" + Tag(e) + "\t120\t0"), "time stop: the day file keeps it before the fill: " + FileText("agent-manrae-day.txt"));
+            Advance(200000);
+            Check(!Logged("the time stop of plan " + id), "time stop: an entry not filled is never flattened by it");
+            Fill(e, 1, 24999);
+            Advance(500);
+            Check(Regex.IsMatch(FileText("agent-manrae-day.txt"), "#tstop\t" + Tag(e) + "\t120\t[1-9][0-9]*"), "time stop: the fill's moment kept in the day file");
+            int calls = sime.Calls.Count;
+            Advance(118000);
+            Check(!sime.Calls.Skip(calls).Any(c => c.StartsWith("cancel ") || c.Contains(" flat ")), "time stop: 118.5 s after the fill: nothing");
+            Advance(2000);
+            Last2();
+            Advance(1500);
+            Order close;
+            lock (sime.Orders) close = sime.Orders.LastOrDefault(o => Regex.IsMatch(o.Name ?? "", "^CB#[0-9a-f]{8} ag:manrae flat$"));
+            Check(Logged("the time stop of plan " + id + " (120 s after its fill)") && sime.Calls.Skip(calls).Count(c => c.StartsWith("cancel CB#" + Tag(e))) == 2 && close != null && close.Quantity == 1 && close.OrderAction == OrderAction.Sell,
+                  "time stop: 120 s after the fill its legs are cancelled and its position closed at market: " + string.Join(" | ", sime.Calls.Skip(calls)));
+            Check(FileText("agent-manrae-day.txt").Contains("#tstopDone\t" + Tag(e)), "time stop: done once (the day file says so, so a restart never fires it again)");
+            if (close != null) { close.OrderId = "NTT" + Guid.NewGuid().ToString("N").Substring(0, 6); close.Filled = 1; close.AverageFillPrice = 25000; close.OrderState = OrderState.Filled; Update(close); Deliver("SIM-E", mnq, MarketPosition.Short, 1, 25000, close.OrderId); SetPos(sime, mnq, 0); }
+            Advance(1000);
+            Settle(sime);
+        });
+        Part("0.6.28 the time stop on a split: every leg of both contracts cancelled, then one close for the two", () =>
+        {
+            Fresh();
+            Last2();
+            Order e = PlacedOn(sime, MxPlan(NewId(), 2, 8, 16, ",\"firstTicks\":8,\"firstQty\":1,\"timeStopSec\":60"));
+            if (e == null) { Check(false, "time stop on a split: not placed: " + AgentReject()); return; }
+            Fill(e, 2, 24999);
+            Advance(500);
+            Check(Working(sime, e).Count == 4, "time stop on a split: four legs working");
+            int calls = sime.Calls.Count;
+            Advance(60000);
+            Last2();
+            Advance(1500);
+            Order close;
+            lock (sime.Orders) close = sime.Orders.LastOrDefault(o => Regex.IsMatch(o.Name ?? "", "^CB#[0-9a-f]{8} ag:manrae flat$"));
+            Check(sime.Calls.Skip(calls).Count(c => c.StartsWith("cancel CB#" + Tag(e))) == 4 && close != null && close.Quantity == 2 && !sime.Calls.Skip(calls).Any(c => c.StartsWith("change ")),
+                  "time stop on a split: its four legs cancelled (no stop moved meanwhile), then 2 closed at market: " + string.Join(" | ", sime.Calls.Skip(calls)));
+            if (close != null) { close.OrderId = "NTS" + Guid.NewGuid().ToString("N").Substring(0, 6); close.Filled = 2; close.AverageFillPrice = 25000; close.OrderState = OrderState.Filled; Update(close); Deliver("SIM-E", mnq, MarketPosition.Short, 2, 25000, close.OrderId); SetPos(sime, mnq, 0); }
+            Advance(1000);
+            Settle(sime);
+        });
+        Part("0.6.28 each fill to the agent: its plan id and its commission", () =>
+        {
+            Fresh();
+            Last2();
+            string id = NewId();
+            Order e = PlacedOn(sime, Good(id));
+            if (e == null) { Check(false, "exec: not placed: " + AgentReject()); return; }
+            e.OrderId = "NTX" + Guid.NewGuid().ToString("N").Substring(0, 6);
+            e.Filled = 1; e.AverageFillPrice = 24999; e.OrderState = OrderState.Filled; Update(e);
+            Execution x = new Execution { Order = e, OrderId = e.OrderId, Instrument = mnq, MarketPosition = MarketPosition.Long, Quantity = 1, Price = 24999, Time = DateTime.Now, ExecutionId = "x" + Guid.NewGuid().ToString("N"), Commission = 0.62 };
+            typeof(ChartBridgeServer).GetMethod("OnExecutionUpdate", PS).Invoke(null, new object[] { sime, new ExecutionEventArgs { Execution = x, ExecutionId = x.ExecutionId, OrderId = x.OrderId, Time = x.Time, Price = x.Price, Quantity = 1, MarketPosition = MarketPosition.Long } });
+            SetPos(sime, mnq, 1);
+            string ex = Last(agentOut, "exec");
+            Check(ex.Contains("\"planId\":\"" + id + "\"") && ex.Contains("\"commission\":0.62") && ex.Contains("\"p\":24999") && ex.Contains("\"qty\":1") && ex.Contains("\"side\":\"buy\"") && ex.Contains("\"role\":\"entry\""),
+                  "exec: the entry's fill carries its plan id and its commission: " + ex);
+            Check(!page.Any(p => p.StartsWith("{\"type\":\"exec\"") && p.Contains("planId")), "exec: the pages' exec is unchanged (no planId, no commission)");
+            Advance(500);
+            Order t = LegOf(sime, e, "target", 0) ?? Legs(sime, e).FirstOrDefault(o => IsLive(o) && Regex.IsMatch(o.Name ?? "", " target "));
+            Deliver("SIM-E", mnq, MarketPosition.Short, 1, 25003, "BYHAND" + Guid.NewGuid().ToString("N").Substring(0, 6));
+            ex = Last(agentOut, "exec");
+            Check(ex.Contains("\"planId\":\"" + id + "\"") && ex.Contains("\"role\":\"other\"") && ex.Contains("\"commission\":null"), "exec: a close by hand on its trade carries the plan it closed (role other), and a commission not known is null: " + ex);
+            Settle(sime);
+            Deliver("SIM-E", mnq, MarketPosition.Long, 1, 25000, "ELSEWHERE" + Guid.NewGuid().ToString("N").Substring(0, 6));
+            Check(!Last(agentOut, "exec").Contains("ELSEWHERE") || Last(agentOut, "exec").Contains("\"planId\":null"), "exec: a fill on no plan's trade carries planId null");
+            Settle(sime);
+        });
+        Part("0.6.28 the agent channel restarts with a managed entry open: the moves and the time stop go on", () =>
+        {
+            Fresh();
+            Last2();
+            ChartBridgeOrders.StrategyInline = true;
+            try
+            {
+                Order e = PlacedOn(sime, MxPlan(NewId(), 2, 8, 16, ",\"firstTicks\":8,\"firstQty\":1,\"timeStopSec\":600"));
+                if (e == null) { Check(false, "restart: not placed: " + AgentReject()); return; }
+                Fill(e, 2, 24999);
+                Advance(500);
+                Check(Working(sime, e).Count == 4, "restart: four legs working before it");
+                Restart(); Mode("manrae", "auto");
+                Last2();
+                Advance(500);
+                Check(Working(sime, e).Count == 4, "restart: the four legs kept (never placed again): " + string.Join(" | ", Legs(sime, e).Select(o => o.Name + " " + o.OrderState)));
+                Order t1 = LegOf(sime, e, "target", 1), s1 = LegOf(sime, e, "stop", 1), s2 = LegOf(sime, e, "stop", 2);
+                int calls = sime.Calls.Count;
+                if (t1 != null) LegFill(sime, t1, s1, 25001, "T1R" + Guid.NewGuid().ToString("N").Substring(0, 6));
+                Check(s2 != null && sime.Calls.Skip(calls).Any(c => c.StartsWith("change " + s2.Name) && c.EndsWith(" S24999 Q0")), "restart: the first target fills after it: the other stop still moves to its fill: " + string.Join(" | ", sime.Calls.Skip(calls)));
+                Check(FileText("agent-manrae-day.txt").Contains("#tstop\t" + Tag(e) + "\t600\t"), "restart: the time stop is still in the day file");
+                Settle(sime);
+            }
+            finally { ChartBridgeOrders.StrategyInline = false; }
         });
     }
 

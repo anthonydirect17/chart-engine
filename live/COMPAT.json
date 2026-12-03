@@ -1,8 +1,9 @@
 {
   "about": "The oldest ChartBridge each page version works with. nt8/update-pc.ps1 installs a page automatically only when the ChartBridge compiled on the PC is this version or newer. Keep it with the CHANGELOG: every release that needs a newer ChartBridge raises minChartBridge (and adds a line to history), and page follows package.json.",
-  "page": "1.64.0",
+  "page": "1.65.0",
   "minChartBridge": "0.6.2",
   "history": [
+    { "page": "1.65.0", "minChartBridge": "0.6.2", "note": "CHANGELOG ChartBridge 0.6.28 and chart 1.65.0: the spec runner's plan fields (a stop entry, managed exits: the split, thirds and break-even, a time stop, each fill's plan id and commission to the agent channel). The Agent tab's Stop entry switch shows only with ChartBridge 0.6.28 or later and is sent only to it; the page works with any ChartBridge from 0.6.2. A runner refuses each of these pieces by name on a ChartBridge before 0.6.28 (welcome.version), so an older ChartBridge never meets a key it does not know. minChartBridge stays 0.6.2." },
     { "page": "1.64.0", "minChartBridge": "0.6.2", "note": "CHANGELOG ChartBridge 0.6.27 and chart 1.64.0: ChartBridge copies itself (plan step 5). The update notice says why a ready ChartBridge waits and says press F5 in NinjaTrader once it is copied; it works with any ChartBridge from 0.6.2 (an older one cannot answer the copy gate, so the updater waits; the first 0.6.27 goes in by hand). minChartBridge stays 0.6.2." },
     { "page": "1.63.1", "minChartBridge": "0.6.2", "note": "CHANGELOG chart 1.63.1: page only, no F5. The Bot tab in line with Chart and Legion in the top bar (the empty caption row removed)." },
     { "page": "1.63.0", "minChartBridge": "0.6.2", "note": "CHANGELOG chart 1.63.0: page only, no F5. The setup tag on a fill: hovering a fill says the setup and tag The Desk gave its trade, and a plain click on it offers the one-click fix (GET /api/chart-tags and POST /api/chart-tags/fix; The Desk with chart_tags_routes). With an older Desk the hover says nothing more than before and the click does nothing. ChartBridge unchanged; minChartBridge stays 0.6.2." },

@@ -63,6 +63,53 @@
   `test/pc-updater.test.js`: the allowed git subcommands, the box job's name, useHttpPath read before the one ask, the
   token only after a 404 or 401 and then through the Actions API, one place that asks for it and one that sends it.
 
+## ChartBridge 0.6.28 and chart 1.65.0 (2026-12-03): plan fields for the spec runner: a stop entry, managed exits, a time stop, each fill by plan id
+
+In plain words: Bot-Lab's spec runner trades only what ChartBridge can place exactly as the backtest does (Bot-Lab law 9.2,
+"What trades live"). Its round 2 found that most of the library's builds need four things the agent channel did not have:
+a stop entry, a split exit (part of the size off at a first target, the rest's stop moved to its fill), break-even, and a time
+stop. ChartBridge now places and runs each of them itself, as plain code inside the trader's rules; the runner still only
+sends plans (law 9A.5, "No AI in the order path"), never flattens and never moves a stop. And every fill reaches the agent
+with its plan id and its commission, so the runner works out its own trade's result after commissions (Anthony 2026-12-03,
+"Backtest's way"). Nothing about how orders are sized changes, and Kill all is untouched. ChartBridge 0.6.28 is copied by
+the PC updater and needs F5 when flat; the page works with any ChartBridge from 0.6.2 (`live/COMPAT.json` `minChartBridge`
+stays 0.6.2).
+
+- **A stop entry** (`kind: "stop"`): a stop market at the plan's `price`, its stop and target ticks from each fill as a
+  limit's, its `expireSec` as every entry's. A new trader rule, `stopEntry`, off by default and set on the page only (the
+  Agent tab's Stop entry switch, shown with ChartBridge 0.6.28 or later), as `marketEntry` is: without it the plan is refused
+  ("a stop entry is not allowed by agent <id>'s rules"), and the order path refuses it by itself too (`MayStop`). The market
+  already at or through the stop is refused at check 11, v2's gate 5 ("a buy stop must be above the last price ..."): the
+  runner skips that entry (the backtest would fill at once; a stop through the market is no order NinjaTrader takes).
+- **Managed exits** on a plan, each optional and checked at check 4 against the channel's limits: `firstTicks` and
+  `firstQty` (the split: the first `firstQty` contracts of each seat's entry, in fill order, get their target `firstTicks`
+  from their fill, the rest `targetTicks`; once a first target fills, every other stop of the entry moves to its own fill
+  price), `secondTicks` and `secondQty` (thirds: the next contracts' target), and `beTicks` (break-even alone: the stop to
+  its fill once a trade is `beTicks` or more in the trade's favour). Refused in plain words: a field that is not a whole
+  number of 1 or more, half of a pair, targets not going outward, a size with no contract left for the rest (ChartBridge
+  never resizes), break-even with a split, a stop-limit plan, over `maxBracketTicks`, and Order Strategies off. ChartBridge
+  places such a plan as its own agent Order Strategy entry (`CB#<tag> ag:<id> s<n> t<n> mx`): the per-pair legs, OCO, the
+  stop moves (never loosened, never at or through the last trade, 500 ms apart, a rejected move tried once more), the flat
+  rule and `managed.txt` across a restart are the Order Strategies' own. The strategy keys it uses for this, `t1Qty`,
+  `t2Qty` and `firstBe`, are refused from the page.
+- **A time stop** (`timeStopSec`, 60 to 82800): the plan's position on each seat is closed this many seconds after that
+  seat's trade opened (its first fill), by the trader's own flatten on that seat (its own orders cancelled, then a market
+  close), once per entry. The day file keeps it (`#tstop`, `#tstopDone`: comments to an older ChartBridge), so a restart
+  keeps the clock and never fires it twice. The flat time, the kill switch and every other exit work as before; every
+  agent flatten now stops the managed entries' moves on that contract before it cancels their legs.
+- **Each fill to the agent** carries `planId` (the plan of the trade ChartBridge booked the fill to, a close made by hand on
+  that trade included; null for a fill on no plan's trade) and `commission` (NinjaTrader's, null when not known). The
+  pages' `exec` is unchanged.
+- **The page** (chart 1.65.0): the Agent tab's rules gain the Stop entry switch, sent only to ChartBridge 0.6.28 or later.
+- **Tests**: `nt8/check/AgentHarness.cs` (`PlanFields028`: every refusal, the stop entry and its legs, the split, thirds with
+  a part fill, break-even, the time stop alone and on a split, each fill's plan id and commission, the agent channel
+  restarting with a managed entry open); `test/nt8-agents.test.js` (the source guards); `test/nt8-record.test.js` (every
+  add-on file but ChartBridge.cs, ChartBridgeAgents.cs, ChartBridgeStrategies.cs and ChartBridgeOrders.cs is the 0.6.27 file,
+  and the order path differs from 0.6.27 in exactly four listed lines); `test/agent.test.js` (the Stop entry switch); the
+  fake bridge (`test/fake-v3.mjs`) checks the new fields with ChartBridge's words (it does not run the managed legs).
+- **Not built here, and why**: a stop-limit with managed exits, a trail of any kind for an agent, and a split by share: the
+  spec runner has no build that needs them.
+
 ## ChartBridge 0.6.27 and chart 1.64.0 (2026-12-02): ChartBridge copies itself; F5 is Anthony's one hand step
 
 In plain words (Anthony 2026-11-29: "I am okay with the F5 being the only part that is not automated. but the rest of this

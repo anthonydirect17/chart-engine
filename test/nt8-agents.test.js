@@ -34,7 +34,7 @@ test('0.5.0 agents: the new file ships, is compile-checked and harnessed', () =>
   for (const f of ['check.sh', 'orders.sh']) assert.match(read(path.join('check', f)), /ChartBridgeBot\.cs ChartBridgeAgents\.cs ChartBridgeStrategies\.cs/);
   assert.match(read(path.join('check', 'orders.sh')), /check\/AgentHarness\.cs/);
   assert.match(read(path.join('check', 'OrdersHarness.cs')), /Section\("agents \(0\.5\.0\)", AgentHarness\.Run\);/);
-  assert.match(main, /public const string Version = "0\.(5\.[0-8]|6\.([0-9]|1[0-9]|2[0-7]))";/);   // 0.6.27: ChartBridge copies itself (agents unchanged but ArmedForCopy, read only); 0.6.26: after a cold start (agents unchanged); 0.6.25: the combined release (agentStopAll, agentFlattenOff, the go-live guards); 0.6.24: release 1 (the personal bot, Cut half); 0.6.21: the pick, profitToday, the roster reader tightened; 0.6.20: the roster served; 0.6.19: the day's profit stop; 0.6.18: entry rules per trader (market entry, no target); 0.6.17: Kill all for the prop accounts; 0.6.16: prop accounts (Auto kept through the reset and one restore after a restart, prop only); 0.6.15: the 1 second pull retired; 0.6.14: the tick day check rule; 0.6.13: the tick day's morning catch-up, the raw deleted once packed; 0.6.12: the bar trail follow-ups; 0.6.10: the account lifecycle (remove-only for an account NinjaTrader no longer lists, Hide leaves the group); 0.6.9: the stats suite's Phase 2 (1 second bars, the order record, decision ids; recording only); 0.6.8: the minute book (the history path only); 0.6.7: the bench, no hedging always on, a group's own rules optional; 0.6.6: the firm's limits on entries, riskAlert, firmMinimum, copierFollowerRemove; 0.6.5: each member's own rules and the risk percent; 0.6.4: no false no-trade-record alarm, the alarm cleared, Merge on an off follower; 0.6.3: the audit fixes (a missed reset caught up, closes not seen, files that survive a power cut, the kill switch kept); 0.6.2: group stand-downs and league seats; 0.6.1: a group's type and default hero; 0.6.0: group trading (seats); 0.5.8: groups and accountState; 0.5.7: the plan id, the TradeLost hold, None and the daily reset; 0.5.1: the accounts follow NinjaTrader, on top of 0.5.0; 0.5.3: the agents' MNQ cap; 0.5.4: the window while exposed; 0.5.5: the accounts line and unknown keys; 0.5.6: the time check
+  assert.match(main, /public const string Version = "0\.(5\.[0-8]|6\.([0-9]|1[0-9]|2[0-8]))";/);   // 0.6.27: ChartBridge copies itself (agents unchanged but ArmedForCopy, read only); 0.6.26: after a cold start (agents unchanged); 0.6.25: the combined release (agentStopAll, agentFlattenOff, the go-live guards); 0.6.24: release 1 (the personal bot, Cut half); 0.6.21: the pick, profitToday, the roster reader tightened; 0.6.20: the roster served; 0.6.19: the day's profit stop; 0.6.18: entry rules per trader (market entry, no target); 0.6.17: Kill all for the prop accounts; 0.6.16: prop accounts (Auto kept through the reset and one restore after a restart, prop only); 0.6.15: the 1 second pull retired; 0.6.14: the tick day check rule; 0.6.13: the tick day's morning catch-up, the raw deleted once packed; 0.6.12: the bar trail follow-ups; 0.6.10: the account lifecycle (remove-only for an account NinjaTrader no longer lists, Hide leaves the group); 0.6.9: the stats suite's Phase 2 (1 second bars, the order record, decision ids; recording only); 0.6.8: the minute book (the history path only); 0.6.7: the bench, no hedging always on, a group's own rules optional; 0.6.6: the firm's limits on entries, riskAlert, firmMinimum, copierFollowerRemove; 0.6.5: each member's own rules and the risk percent; 0.6.4: no false no-trade-record alarm, the alarm cleared, Merge on an off follower; 0.6.3: the audit fixes (a missed reset caught up, closes not seen, files that survive a power cut, the kill switch kept); 0.6.2: group stand-downs and league seats; 0.6.1: a group's type and default hero; 0.6.0: group trading (seats); 0.5.8: groups and accountState; 0.5.7: the plan id, the TradeLost hold, None and the daily reset; 0.5.1: the accounts follow NinjaTrader, on top of 0.5.0; 0.5.3: the agents' MNQ cap; 0.5.4: the window while exposed; 0.5.5: the accounts line and unknown keys; 0.5.6: the time check
   assert.ok(!/(^|[\s(=,+:?])\$"/m.test(acode) && !/\?\.\w/.test(acode) && !/\bnameof\(/.test(acode), 'C# 5');
 });
 
@@ -88,11 +88,11 @@ test('0.5.0 agents: order calls only where the contract allows; a market entry o
   assert.match(bodies(acode, 'SetMode'), /PickCheckTimed\(held, out sha\);[\s\S]*lock \(PlaceGate\) return SetModeLocked\(d, held, sha, shaBad\);/, 'SetMode waits for a placement under way (the roster read before it)');
   assert.match(bodies(acode, 'SetAccount'), /lock \(PlaceGate\)\s*\{\s*why = SetAccountLocked\(d\);\s*if \(why == null\) dropped = ChartBridgeBranches\.Chosen\("agent:" \+ Id\);/, 'SetAccount waits for a placement under way (0.6.3: and drops a pending reset under the same lock)');
   assert.match(bodies(ocode, 'PlaceOrderLocked'), /if \(agent != null\) \{ string agentWhy = ChartBridgeAgents\.PlacingProblem\(agent, account\.Name, kind, isBuy, price, limitPx, tick\);/, 'the order path asks the agent at the last moment');
-  assert.match(bodies(ocode, 'PlaceOrderLocked'), /if \(agent != null && \(\(kind != "limit" && kind != "stopLimit" && !\(kind == "market" && ChartBridgeAgents\.MayMarket\(agent\)\)\) \|\| strategyBody != null \|\| bracketBody == null\)\) return/);
+  assert.match(bodies(ocode, 'PlaceOrderLocked'), /if \(agent != null && \(\(kind != "limit" && kind != "stopLimit" && !\(kind == "market" && ChartBridgeAgents\.MayMarket\(agent\)\) && !\(kind == "stop" && ChartBridgeAgents\.MayStop\(agent\)\)\) \|\| \(strategyBody == null\) == \(bracketBody == null\)\)\) return/);   // 0.6.28: a stop by its rules; a bracket or ChartBridge's own strategy, never both
   assert.match(bodies(ocode, 'PlaceOrderLocked'), /if \(agent != null && \(stopTicks < 1 \|\| \(targetTicks < 1 && !ChartBridgeAgents\.MayNoTarget\(agent\)\)\)\) return "every agent entry needs a stop and a target";/);
   assert.match(bodies(ocode, 'PlaceOrderLocked'), /if \(agent != null\) cap = AgentEntryCap\(agent, root, out capWhy\);/);   // 0.5.3 review: same cap, its words named
   assert.match(bodies(acode, 'AgentEntryCap'), /int own = ChartBridgeAgents\.CapFor\(agent, root\), conf = AgentCap\(root\);\s*if \(conf < own\) \{[^}]*return conf; \}[\s\S]*return own;/);
-  assert.match(bodies(ocode, 'PlaceOrderLocked'), /if \(agent != null\) \{ name = "CB#" \+ tag \+ " ag:" \+ agent \+ " s" \+ stopTicks \+ " t" \+ targetTicks;/);
+  assert.match(bodies(ocode, 'PlaceOrderLocked'), /if \(agent != null\) \{ name = "CB#" \+ tag \+ " ag:" \+ agent \+ " s" \+ stopTicks \+ " t" \+ targetTicks \+ \(strat != null \? " mx" : ""\);/);   // 0.6.28: " mx" with managed exits
   assert.match(bodies(ocode, 'PlaceOrderLocked'), /TimeInForce\.Day/);
 });
 
@@ -106,7 +106,7 @@ test('0.5.0 agents: the owner lock is in the one choke point for page, bot and a
   const elig = bodies(ccode, 'Eligible');
   assert.ok(elig.indexOf('ChartBridgeAgents.EntryCheck("copier", a, fRoot)') > 0, 'the copier\'s entries ask too');
   // PlaceAgentEntry is the page's own strict reading and quote-only check
-  assert.match(bodies(acode, 'PlaceAgentEntry'), /TopLevel\("order", text, out bracketBody, out why\);\s*if \(why == null\) why = QuoteOnly\(top, null\);\s*return why \?\? PlaceOrder\(top, bracketBody, null, null, false, agentId, planId, out placed\);/);   // 0.5.7: planId
+  assert.match(bodies(acode, 'PlaceAgentEntry'), /string strategyBody = null, bracketBody = null, why = StrategiesOn \? CutStrategy\(ref text, out strategyBody\) : null, top = why == null \? TopLevel\("order", text, out bracketBody, out why\) : null;\s*if \(why == null\) why = QuoteOnly\(top, null\);\s*return why \?\? PlaceOrder\(top, bracketBody, null, strategyBody, false, agentId, planId, out placed\);/);   // 0.5.7: planId; 0.6.28: ChartBridge's own strategy for managed exits, cut as the page's
 });
 
 test('0.5.0 agents: the hard ceiling is a constant; the secret is never logged; every start is shadow', () => {
@@ -314,7 +314,7 @@ test('0.6.17 Kill all for the prop accounts: only agents whose every account is 
   assert.match(scope, /if \(ChartBridgeOrders\.IsNeverTradable\(name\)\) return false;/);
   assert.match(scope, /Account listed = FindAccount\(name\);\s*return listed == null \|\| !\(ChartBridgeBot\.IsSim\(listed\) \|\| ChartBridgeAccounts\.IsSim\(listed\)\);/, 'not listed: in scope');
   assert.match(acode, /List<Order> others = may\.Where\(o => o != j\.Close && \(j\.Owned \? \(!j\.OwnOnly \|\| IsMine\(o\)\) : \(IsMine\(o\) && !\(IsReStop\(o\) && \(p1 != 0 \|\| p2 != 0\)\)\)\)\)\.ToList\(\);/, 'own orders only when the job says so; every other flatten as before');
-  assert.strictEqual((acode.match(/, false, true\);/g) || []).length, 5, 'only Kill all (and Stop all automation through it), the day\'s profit stop (0.6.19), the day\'s loss stop (0.6.22), and plan step 3.2\'s Stop all on a mixed trader\'s prop seats and Flatten and turn off ask for own orders only');
+  assert.strictEqual((acode.match(/, false, true\);/g) || []).length, 6, 'only Kill all (and Stop all automation through it), the day\'s profit stop (0.6.19), the day\'s loss stop (0.6.22), plan step 3.2\'s Stop all on a mixed trader\'s prop seats and Flatten and turn off, and (0.6.28) a plan\'s time stop ask for own orders only');
   assert.match(acode, /if \(type == "agentKillAllProp"\) \{ why = PageKillAllProp\(cid\);[^\n]*\n\s*if \(type == "agentStopAll"\) \{ why = PageStopAll\(cid\);[^\n]*\n\s*if \(type != "agentFlattenOff" && !RateOk\(client\.Actions\)\)/, 'Kill all (and plan step 3.2\'s Stop all automation) are handled before the action rate gate; Flatten and turn off is never refused for the rate (plan step 3.5, the Legion review)');
   assert.equal((acode.match(/ChartBridgeV3\.SendToV3Traders\(PressStatus\(text, cid\)\);/g) || []).length, 2, 'Stop all and Kill all echo the press\'s cid (plan step 3.5, the Legion review)');
   for (const s of ['kill all F2: the hand order is not cancelled and still works', 'kill all F1 A: the account is not listed', 'kill all F1 B: and a plan is refused, nothing placed', 'kill all F1 C: a group with a member NinjaTrader no longer lists', 'kill all N1:', 'kill all N2: sent right after, it is carried out'])
@@ -338,7 +338,7 @@ test('0.6.17 Kill all for the prop accounts: only agents whose every account is 
 });
 
 test('0.6.19 the day\'s profit stop: the plan\'s dayStopDollars, the smaller of it and the consistency mark off a funded account, the trader\'s own flatten, a stand-down until the roll', () => {
-  assert.match(acode, /"confidence", "seatsRev", "sizes", "dayStopDollars", "dayLossDollars" \} \},/, 'a plan may carry it; no other message does (0.6.22: dayLossDollars beside it)');
+  assert.match(acode, /"confidence", "seatsRev", "sizes", "dayStopDollars", "dayLossDollars", "firstTicks", "firstQty", "secondTicks", "secondQty", "beTicks", "timeStopSec" \} \},/, 'a plan may carry it; no other message does (0.6.22: dayLossDollars beside it; 0.6.28: the managed exits and the time stop)');
   assert.strictEqual((acode.match(/"dayStopDollars"/g) || []).length, 2, 'the key is named twice: the plan\'s keys and where the plan is read');
   assert.match(acode, /if \(p\.BadDayStop \|\| \(p\.DayStopText != null && !\(p\.DayStop > 0 && p\.DayStop <= ChartBridgeAgents\.DayStopMax\)\)\)\s*return "dayStopDollars must be dollars above 0/, 'dollars above 0, bounded');
   const note = bodies(acode, 'NoteDayStop');
@@ -357,7 +357,7 @@ test('0.6.19 the day\'s profit stop: the plan\'s dayStopDollars, the smaller of 
   assert.ok(!/\.Pnl\b/.test(check + bodies(acode, 'DayStopRefusal')), 'F6: the day stop never reads the loss side\'s figure');
   assert.match(check, /StartFlatten\("Agent " \+ Id \+ ": " \+ DayStopWords \+ [^\n]*, true, x\.Name, false, true\);/, 'its own flatten, on that account only, its own orders only');
   assert.ok(!/PlaceOrder|Submit\(|\.Cancel\(|Flatten\(new|GroupCancel/.test(check.replace(/StartFlatten\(/g, '')), 'the check itself places and cancels nothing: the flatten job does, as at the flat time');
-  assert.match(acode, /CheckDayStop\(seats, roots\);[^\n]*\n\s*CheckDayLoss\(seats, roots\);[^\n]*\n\s*if \(flatHours\) StartFlatten\(/, 'checked every pass, before the flat time\'s own flatten');
+  assert.match(acode, /CheckDayStop\(seats, roots\);[^\n]*\n\s*CheckDayLoss\(seats, roots\);[^\n]*\n\s*CheckTimeStops\(seats, now\);[^\n]*\n\s*if \(flatHours\) StartFlatten\(/, 'checked every pass, before the flat time\'s own flatten (0.6.28: the time stops beside them)');
   assert.match(acode, /if \(lossWhy != null\) return lossWhy;[\s\S]{0,400}string dayWhy = DayStopRefusal\(p, grp \? \(IEnumerable<string>\)seats : new\[\] \{ acct \}\);\s*if \(dayWhy != null\) return dayWhy;/, 'plan check 9b: no new entry on an account already at its mark');
   const refusal = bodies(acode, 'DayStopRefusal');
   assert.match(refusal, /if \(p != null && p\.DayStopText != null\) plan = p\.DayStop;/, 'the plan\'s own value counts for it');
@@ -430,20 +430,20 @@ test('0.6.21: the pick (a name, saved, sent, refused in Auto and while exposed),
 
 test('0.6.18 entry rules per trader: a market entry and an entry with no target only when that trader\'s rules allow each; a stop always', () => {
   assert.match(acode, /public bool MarketEntry, NoTarget;/);
-  assert.match(acode, /"maxTrades", "maxLosses", "marketEntry", "noTarget" \} \},/);
+  assert.match(acode, /"maxTrades", "maxLosses", "marketEntry", "noTarget", "stopEntry" \} \},/);   // 0.6.28: stopEntry the same way
   const checks = bodies(acode, 'Checks');
-  assert.match(checks, /if \(p\.Kind != "limit" && p\.Kind != "stopLimit" && !\(p\.Kind == "market" && r\.MarketEntry\)\)\s*return "an agent's entry is a limit or a stop-limit \(/, 'market only with the rule');
+  assert.match(checks, /if \(p\.Kind != "limit" && p\.Kind != "stopLimit" && !\(p\.Kind == "market" && r\.MarketEntry\) && !\(p\.Kind == "stop" && r\.StopEntry\)\)[^\n]*\s*return "an agent's entry is a limit or a stop-limit \(/, 'market only with the rule (0.6.28: a stop the same)');
   assert.match(checks, /if \(p\.StopTicks < 1 \|\| p\.TargetTicks < 0 \|\| \(p\.TargetTicks < 1 && !r\.NoTarget\)\)\s*return "every agent entry needs a stop and a target/, 'a stop always; no target only with the rule');
   assert.match(checks, /if \(p\.Kind == "market"\)\s*\{[\s\S]*bad = ChartBridgeOrders\.AgentLastPrice\(root, out last\);[\s\S]*Math\.Abs\(p\.Price - last\) > ChartBridgeAgents\.MarketMaxTicks \* tick \+ 1e-9/, 'a market plan\'s price against ChartBridge\'s own fresh last trade');
   assert.match(acode, /public const int MarketMaxTicks = 20;/);
   // off unless the page says so: an older page (no key) turns both off; the file carries a line only when on
   assert.match(acode, /if \(d\.ContainsKey\("marketEntry"\)\) \{ if \(!Bool\(d, "marketEntry", out flag\)\) return "marketEntry must be true or false"; r\.MarketEntry = flag; \}/);
   assert.match(acode, /if \(r\.MarketEntry\) lines\.Add\("marketEntry\\ton"\);/);
-  assert.match(acode, /\.Append\(r\.MarketEntry \? ",\\"marketEntry\\":true" : ""\)\.Append\(r\.NoTarget \? ",\\"noTarget\\":true" : ""\);/, 'each key only when on: a trader with neither reads as in 0.6.17');
+  assert.match(acode, /\.Append\(r\.MarketEntry \? ",\\"marketEntry\\":true" : ""\)\.Append\(r\.NoTarget \? ",\\"noTarget\\":true" : ""\)\s*\.Append\(r\.StopEntry \? ",\\"stopEntry\\":true" : ""\);/, 'each key only when on: a trader with neither reads as in 0.6.17 (0.6.28: stopEntry the same)');
   // the order path asks the same rules, and an agent whose rules cannot be read is allowed neither
   assert.match(acode, /public static bool MayMarket\(string id\) \{ ChartBridgeAgent a = Get\(id\); return a != null && a\.RuleAllows\(true\); \}/);
   assert.match(acode, /internal bool RuleAllows\(bool market\) \{ lock \(Sync\) return rulesBroken == null && \(market \? rules\.MarketEntry : rules\.NoTarget\); \}/);
-  assert.equal((ocode.match(/ChartBridgeAgents\.May(Market|NoTarget)\(agent\)/g) || []).length, 2);
+  assert.equal((ocode.match(/ChartBridgeAgents\.May(Market|NoTarget|Stop)\(agent\)/g) || []).length, 3);   // 0.6.28: MayStop
   const h = read(path.join('check', 'AgentHarness.cs'));
   for (const s of ['EntryRules();', 'entry rules: by default a market plan is refused, nothing sent', 'entry rules: the order path refuses an agent\'s market order by itself', 'entry rules: filled: one stop 8 ticks under the fill, and no target', 'entry rules: no stop is refused always', 'entry rules: a page that does not send them (an older page) turns both off'])
     assert.ok(h.includes(s), s);
@@ -453,7 +453,8 @@ test('0.6.0 group trading: one plan, each seat through PlaceAgentEntry on its ow
   const place = bodies(acode, 'Place'), seats = bodies(acode, 'PlaceSeatsLocked');
   assert.match(place, /lock \(PlaceGate\)[\s\S]*string why = Checks\(p, forAccount, forAccount != null, out acct\);[\s\S]*if \(seats\)\s*\{\s*why = PlaceSeatsLocked\(p, out placed\);/, 'every check again under the gate, then seat by seat');
   assert.match(seats, /if \(p\.Outs\[i\] != null\) continue;/, 'a seat that sits out gets nothing');
-  assert.match(seats, /CbJson\.Str\(seat\)[\s\S]*p\.Sizes\[i\]\.ToString\(CultureInfo\.InvariantCulture\)/, 'that seat\'s account and its own size');
+  assert.match(seats, /string text = OrderText\(p, seat, root, p\.Sizes\[i\]\);/, 'that seat\'s account and its own size (0.6.28: one OrderText for one account and every seat)');
+  assert.match(bodies(acode, 'OrderText'), /"\{\\"type\\":\\"order\\",\\"account\\":" \+ CbJson\.Str\(acct\)[\s\S]*qty\.ToString\(CultureInfo\.InvariantCulture\)/);
   assert.match(seats, /try \{ why = ChartBridgeOrders\.PlaceAgentEntry\(Id, p\.Id, text, out o\); \}\s*catch \(Exception ex\)/, 'each in its own try, with the plan\'s id');
   assert.ok(!/AgentPlaceLock|PlaceLock\)/.test(seats), 'PlaceLock is taken by PlaceOrder per seat, never held across seats (its plans file write runs outside it)');
   assert.match(seats, /if \(why == null && o\.OrderState == OrderState\.Rejected\) why = "NinjaTrader rejected its entry";/);
@@ -486,7 +487,7 @@ test('0.6.0 group trading: every single-account field is a seat\'s; the owner lo
 });
 
 test('0.6.0 group trading: the contract fields; the day file\'s #seat lines read before the comment skip (an older ChartBridge skips them)', () => {
-  assert.match(acode, /\{ "plan", new\[\] \{[^}]*"confidence", "seatsRev", "sizes", "dayStopDollars", "dayLossDollars" \} \}/);
+  assert.match(acode, /\{ "plan", new\[\] \{[^}]*"confidence", "seatsRev", "sizes", "dayStopDollars", "dayLossDollars", "firstTicks", "firstQty", "secondTicks", "secondQty", "beTicks", "timeStopSec" \} \}/);
   assert.match(acode, /\{ "flatten", new\[\] \{ "type", "account" \} \}/);
   assert.match(acode, /\{ "agentAccount", new\[\] \{ "type", "cid", "agent", "account", "group", "keepMode", "league" \} \}/);
   assert.match(acode, /internal const string SeatPrefix = "#seat\\t";/);
@@ -580,4 +581,46 @@ test('plan step 3.5 (0.6.25): one direction per firm, one PC per firm and the GO
   assert.match(bodies(gcode, 'FirmsFrom'), /if \(!ChartBridgeBot\.JsonValid\(body\)\)/);
   assert.equal((acode.match(/ChartBridgeGroups\.AdvisoryEntryCheck\("agent:" \+ Id, a, root, p\.Side == "buy", [^)]*, true, false\)/g) || []).length, 2, 'both plan check 10b calls are advisory');
   assert.doesNotMatch(acode, /ChartBridgeGroups\.EntryCheck\(/, 'the agents file asks the group and firm rules only as advisory');
+});
+
+test('0.6.28 the spec runner\'s plan fields: a stop entry by the trader\'s rules, managed exits checked against the channel\'s limits, a time stop, each fill\'s plan id and commission', () => {
+  assert.match(main, /public const string Version = "0\.6\.(2[89]|[3-9][0-9])";/, 'from 0.6.28');
+  // a stop entry: a rule of the trader (off by default, only the page sets it), asked by the plan checks and by the order path
+  assert.match(acode, /public bool StopEntry;/);
+  assert.match(acode, /if \(d\.ContainsKey\("stopEntry"\)\) \{ if \(!Bool\(d, "stopEntry", out flag\)\) return "stopEntry must be true or false"; r\.StopEntry = flag; \}/);
+  assert.match(acode, /if \(r\.StopEntry\) lines\.Add\("stopEntry\\ton"\);/);
+  assert.match(acode, /public static bool MayStop\(string id\) \{ ChartBridgeAgent a = Get\(id\); return a != null && a\.StopAllowed\(\); \}/);
+  assert.match(acode, /internal bool StopAllowed\(\) \{ lock \(Sync\) return rulesBroken == null && rules\.StopEntry; \}/, 'a trader whose rules cannot be read is never allowed it');
+  // check 11 for a stop: v2's gate 5 (a buy above the last trade, a sell below): the market already through it is refused
+  assert.match(bodies(acode, 'Checks'), /else bad = ChartBridgeOrders\.AgentPriceProblem\(root, tick, p\.Kind == "limit" \? "limit" : "stop", buy, p\.Price\);/);
+  // the managed exits: part of check 4, every field checked, the size never changed
+  const mp = bodies(acode, 'ManagedProblem');
+  for (const s of ['firstTicks and firstQty go together', 'a split needs a target for the rest', 'secondTicks must be beyond firstTicks', 'a split needs more contracts than its first targets take', 'beTicks goes on a plan without a split',
+    'managed exits need Order Strategies on', 'must be at most " + maxBracket + " (maxBracketTicks in config.txt)', 'timeStopSec must be from'])
+    assert.ok(mp.includes(s), s);
+  assert.ok(!/Sizes\[[^\]]*\]\s*=|Qty\s*=[^=]/.test(mp), 'it never changes a size');
+  assert.match(bodies(acode, 'Checks'), /string mx = ManagedProblem\(p, grp \? p\.Sizes : new\[\] \{ p\.Qty \}, mb\);\s*if \(mx != null\) return mx;/);
+  // the order: ChartBridge builds the strategy itself; the order path holds an agent's strategy to the split, thirds and break-even
+  const ot = bodies(acode, 'OrderText');
+  assert.match(ot, /\\"t1Qty\\":/); assert.match(ot, /\\"firstBe\\":true/); assert.match(ot, /\\"beAfter\\":"\)\.Append\(p\.BeTicks\)\.Append\(",\\"bePlus\\":0"\)/);
+  const place = bodies(ocode, 'PlaceOrderLocked');
+  assert.match(place, /if \(strat\.AgentOnly && agent == null\) return "t1Qty, t2Qty and firstBe go on an agent's plan only/, 'the page can never send them');
+  assert.match(place, /if \(agent != null && \(strat\.TrailAfter > 0 \|\| strat\.BarTrail > 0 \|\| strat\.StopLimit >= 0\)\) return "an agent's managed exits are the split, thirds and break-even only";/);
+  // the time stop: once per entry tag, the trader's own flatten on that seat (its own orders only), kept in the day file
+  const ts = bodies(acode, 'CheckTimeStops');
+  assert.match(ts, /TimeStopDone\.Add\(t8\);/);
+  assert.match(ts, /StartFlatten\("Agent " \+ Id \+ ": the time stop of plan "[^\n]*, true, x\.Name, false, true\);/);
+  assert.ok(!/\.Submit\s*\(|\.CreateOrder\s*\(|\.Cancel\s*\(/.test(ts), 'it places and cancels nothing itself: the flatten job does');
+  assert.match(acode, /internal const string TimeStopPrefix = "#tstop\\t", TimeStopDonePrefix = "#tstopDone\\t";/, 'comments to an older ChartBridge');
+  // each fill: its plan (the trade the ledger booked it to) and its commission, to the agent only (the pages' exec unchanged)
+  assert.match(acode, /",\\"planId\\":" \+ Str\(ag\.PlanOfTagNow\(b8\)\) \+ ",\\"commission\\":"/);
+  assert.match(main, /execCommission = x\.Commission; execCommissionSet = true;/);
+  assert.match(main, /if \(e\.Execution != null\) \{ execCommission = e\.Execution\.Commission; execCommissionSet = true; \}/);
+  // no change to how orders are sized or to Kill all
+  assert.ok(!/HardCeiling\(string root\)[\s\S]{0,80}0\.6\.28/.test(acode));
+  const h = read(path.join('check', 'AgentHarness.cs'));
+  for (const s of ['PlanFields028();', 'stop entry: a buy stop at the last trade (the market at or through it) is refused', 'split: the first target filled: the other contract\'s stop moves to its fill (24999), at once',
+    'thirds: a part fill of 1: the first contract filled goes to the first target', 'break-even: a trade 4 ticks in favour: the stop to its fill (24999)', 'time stop: 120 s after the fill its legs are cancelled and its position closed at market',
+    'exec: the entry\'s fill carries its plan id and its commission', 'managed: with Order Strategies off a managed plan is refused'])
+    assert.ok(h.includes(s), s);
 });

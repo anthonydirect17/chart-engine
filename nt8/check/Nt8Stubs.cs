@@ -74,6 +74,7 @@ namespace NinjaTrader.Cbi
         public string ExecutionId { get; set; }
         public string OrderId { get; set; }
         public Order Order { get; set; }   // NinjaTrader's Execution.Order: the order that filled
+        public double Commission { get; set; }   // NinjaTrader's Execution.Commission (0.6.28: the agent channel's exec carries it)
     }
     // NinjaTrader's ExecutionEventArgs has NO Instrument property (confirmed by the NT8 compiler, 2026-09-29).
     public class ExecutionEventArgs : EventArgs
