@@ -6,8 +6,9 @@
  *
  * The Desk answers GET /api/chart-tags?root=&from=&to= with each trade's fills' execution ids: ChartBridge gives the page
  * and The Desk the same id for a fill, so a fill on the chart finds its trade. No account, no price, no trade id travels:
- * a trade is told by its fills' ids, a tag by level keys and ticks. With The Desk out of reach the hover says nothing more
- * than before and the click does nothing.
+ * a trade is told by its fills' ids, a tag by level keys and ticks. 1.66.0 (Anthony 2026-12-03: "hovering a fill shows
+ * nothing extra"): a fill The Desk gives no tag for says why on the hover (missText): The Desk not read yet, The Desk did
+ * not answer (and what it said), or no tag on The Desk for this fill. The click still does nothing then.
  *
  * This file has two parts:
  *   FillTagsCore   pure: a tag in words, the fix's choices. No DOM; it loads in Node for test/fill-tags.test.js.
@@ -68,11 +69,31 @@
     return lines.join('\n');
   }
 
+  /** The hover's words for a fill with no tag from The Desk (1.66.0), from the store's state(): why, never nothing. */
+  function missText(st) {
+    if (st && st.untagged) return 'No tag: The Desk tags NQ, MNQ, ES and MES fills only.';
+    if (!st || st.ok === null) return 'Tag: not read from The Desk yet (read once the chart has its bars, then every minute).';
+    if (st.ok === false) return /^it said /.test(st.error || '') ? 'Tag: The Desk did not give the tags (' + st.error + ').' : 'Tag: The Desk did not answer.';
+    return 'No tag on The Desk for this fill (The Desk has no trade with this fill\'s execution id).';
+  }
+
   /** The fix's choices: each level that was in the zone (the named one first, every drawing as one "my level"), with its
    *  three plays, then No level. [{group, options: [{value, text}]}] */
   function choices(t) {
     const g = t && t.tag;
     const out = [];
+    /* 1.66.0 (the coordinator's contract with The Desk, 2026-12-03): a Desk that lists the trade's levels in the zone
+       (levels_in_zone: [{key, label}], nearest first, his drawings by their label) lets him pick the LEVEL too: each level
+       with its three plays, sent as {exec_id, play, level}. An older Desk (no levels_in_zone): the plays as before. */
+    if (t && Array.isArray(t.levels_in_zone)) {
+      for (const lv of t.levels_in_zone) {
+        if (!lv || typeof lv.key !== 'string' || !lv.key) continue;
+        const label = typeof lv.label === 'string' && lv.label ? lv.label : (TAG_NAMES[lv.key] || lv.key);
+        out.push({ group: 'At ' + label, options: PLAYS.map(([p, w]) => ({ value: { play: p, level: lv.key }, text: w + ' ' + label })) });
+      }
+      out.push({ group: 'No level', options: [{ value: 'none', text: 'No level' }] });
+      return out;
+    }
     const levels = g && g.level ? [{ level: g.level, drawing: g.drawing }].concat(g.confluence || []) : [];
     const drawn = levels.filter(x => x.level === 'drawn').length;
     const seen = new Set();
@@ -97,7 +118,7 @@
   /** The browser's store. env: { fetch } */
   function createStore(env) {
     const f = env.fetch || ((u, o) => fetch(u, o));
-    let base = null, byExec = new Map(), asked = '', timer = null;
+    let base = null, byExec = new Map(), asked = '', timer = null, state = { ok: null, error: '', untagged: false };
     const deskBase = () => base || (base = Promise.resolve().then(() => f('/diag', { cache: 'no-store' }))
       .then(r => (r.ok ? r.json() : null)).then(j => {
         const u = j && j.desk && typeof j.desk.deskUrl === 'string' ? j.desk.deskUrl : '';
@@ -105,12 +126,15 @@
       }, () => { base = null; return DESK_DEFAULT; }));
     const call = (method, path, body) => deskBase().then(url => f(url + path, Object.assign({ method, mode: 'cors', credentials: 'omit', cache: 'no-store' },
       body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})))
-      .then(r => r.json().catch(() => ({})).then(j => { if (!r.ok) throw new Error(j && j.detail ? j.detail : 'The Desk said ' + r.status); return j; }));
+      .then(r => r.json().catch(() => ({})).then(j => {
+        if (!r.ok) throw new Error('it said ' + r.status + (j && typeof j.detail === 'string' ? ' ' + j.detail.slice(0, 120) : '') + (r.status === 404 ? ': an older Desk, without the setup tag?' : ''));
+        return j;
+      }), err => { throw new Error(/^it said /.test(err && err.message) ? err.message : 'no answer'); });
 
     /** Reads the root's trades for the window. Resolves true when The Desk answered. */
     function load(rootName, win) {
       const r = String(rootName || '').toUpperCase();
-      if (!ROOTS.includes(r) || !win) { byExec = new Map(); asked = ''; return Promise.resolve(false); }
+      if (!ROOTS.includes(r) || !win) { byExec = new Map(); asked = ''; state = { ok: null, error: '', untagged: !!r && !ROOTS.includes(r) }; return Promise.resolve(false); }
       const key = r + '|' + win.from + '|' + win.to;
       asked = key;
       return call('GET', '/api/chart-tags?root=' + r + '&from=' + win.from + '&to=' + win.to).then(j => {
@@ -118,13 +142,22 @@
         const m = new Map();
         for (const t of j.trades || []) for (const id of t.exec_ids || []) m.set(String(id), t);
         byExec = m;
+        state = { ok: true, error: '', untagged: false, trades: (j.trades || []).length };
         return true;
-      }, () => false);
+      }, err => {
+        if (asked !== key) return false;
+        state = { ok: false, error: err.message, untagged: false };   // the trades read before stay until The Desk answers
+        return false;
+      });
     }
     return {
       load,
+      /** 1.66.0: { ok: null (not read yet) | true | false, error, untagged, trades } */
+      state: () => Object.assign({}, state),
       tradeOf: execId => byExec.get(String(execId)) || null,
-      fix: (execId, play) => call('POST', '/api/chart-tags/fix', { exec_id: String(execId), play }),
+      /** pick: a play as before ("retest@onh", "none"), or 1.66.0 {play, level} (a level of the trade's levels_in_zone) */
+      fix: (execId, pick) => call('POST', '/api/chart-tags/fix', pick && typeof pick === 'object'
+        ? { exec_id: String(execId), play: String(pick.play), level: String(pick.level) } : { exec_id: String(execId), play: pick }),
       poll(again) {
         if (timer) clearInterval(timer);
         timer = setInterval(again, POLL_MS);
@@ -161,7 +194,7 @@
           b.className = 'ft-opt';
           b.setAttribute('role', 'menuitem');
           b.textContent = o.text;
-          b.addEventListener('click', () => { close(); onPick(o.value); });
+          b.addEventListener('click', () => { close(); onPick(o.value, o.text); });
           box.append(b);
         }
       }
@@ -174,5 +207,5 @@
     return { open, close, isOpen: () => !box.hidden, destroy() { box.remove(); } };
   }
 
-  return { TAG_NAMES, ROOTS, levelName, tagText, choices, windowOf, createStore, mountMenu };
+  return { TAG_NAMES, ROOTS, levelName, tagText, missText, choices, windowOf, createStore, mountMenu };
 });

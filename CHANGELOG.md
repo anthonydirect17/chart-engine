@@ -63,6 +63,78 @@
   `test/pc-updater.test.js`: the allowed git subcommands, the box job's name, useHttpPath read before the one ask, the
   token only after a 404 or 401 and then through the Actions API, one place that asks for it and one that sends it.
 
+## chart 1.66.0 (2026-12-03): drawings per chart: a move follows on every chart, each chart its own layers, My levels in reach (page only, no F5)
+
+In plain words (Anthony 2026-12-03, a screenshot of his MNQ 1 min, NQ 1 hour and NQ 5 min panes: "hovering a fill shows
+nothing extra also, in addition, moving a drawing on one chart, does not move it on the others, how does this square? what
+about the layer system we had, where we can turn on or off the drawing set per chart individually"; earlier that day "where
+are the new features in the chart we shipped?"): a drawing moved, restyled, relabelled or retired on one chart now moves on
+every chart of the page at once and on the other PC within about 5 seconds; each chart has its own on and off for every
+layer, saved with the workspace layout; a new layer shows only on the chart it was drawn on ("Only where drawn", his
+answer: "A new layer shows only on the chart it was drawn on; you switch it on for the other charts (like turning your HTF
+zones on for your execution charts)"); and My levels opens from every chart.
+
+- **Why a move did not follow (the causes):** the drag was sent to The Desk on release, but each chart pane had its own
+  copy of the market's drawings and its own 30 s read of The Desk, and nothing told the other panes of the page. A pane's
+  read was also skipped while it had a drawing selected or a tool armed (a moved drawing stays selected), so the other
+  panes changed up to 30 s later, or not at all while a drawing was selected there.
+- **One copy a page** (`live/drawings.js` `createHub`, `pageHub`): every chart of a market on the page shares it, so a
+  change made on one chart is drawn on the others the moment it is made (no read in between). The Desk is read once a
+  market every 5 s (was once a chart every 30 s; three panes of NQ now ask once), only while the page is in view and with
+  no edit of this page on its way; another workspace window of this PC reads at once after an edit (a BroadcastChannel). A
+  read that began before an edit here is never taken, so a slow answer never puts a drawing back where it was.
+- **The engine** (`src/chart-engine.js`): `setDrawings(list, { keep: true })` keeps the selection while its drawing is
+  still there, a drawing being dragged on that chart (its own until let go) and one half drawn; `drawingBusy()`. Without
+  `keep` it is as before. A drawing's label is always drawn left-aligned from its start (it could take the alignment
+  of the text drawn before it and run off the left edge, so "ON high" showed as "h"). Nothing else in the look or the
+  motion changed.
+- **A plain drawing stays on its own chart** (Anthony 2026-12-03, "Only on that chart (Recommended)": "A plain drawing stays
+  on the chart you drew it on (that market and timeframe, e.g. NQ 1 hour, on every PC). To share it, put it in a named set
+  (like 'HTF zones') and switch that set on for other charts. Today's existing drawings stay on the timeframe they were
+  drawn on."): the default layer is shown as "This chart only" (still "My levels" on The Desk) and its drawings show only
+  on charts of their market and recorded timeframe ("Drawn on"), on every PC. Typing a named set in a drawing's Layer box
+  shares it; typing "This chart only" ties it to its drawn timeframe again. New drawings go to "This chart only" unless the
+  chart picks a set ("New drawings go to"; the one choice every chart shared before 1.66.0 is no longer read). A plain
+  drawing with no recorded timeframe (the page always records one; only another writer to The Desk could leave it out)
+  shows on every chart of its market, flagged "none: every chart" in My levels. Switching a chart's timeframe switches its
+  plain drawings with it. A Range chart records its size with it (`range40`): a Range 20 and a Range 40 chart are two
+  charts; a plain drawing recorded as bare `range` (before 1.66.0) shows on every Range chart of its market, flagged
+  "range: every Range chart".
+- **Layers per chart:** which layers a chart shows is the chart's own view, kept with the workspace layout (the panel's
+  `drawLayers`; another page's chart: in this browser), and so is the layer its new drawings go to. The layers and their
+  drawings stay The Desk's, shared by every chart and PC. A layer seen for the first time after a chart has its view
+  starts off on it; the chart it was drawn on (or a drawing moved to it on) shows it. A drawing's own On in My levels
+  stays The Desk's, on every chart (it does not conflict: a drawing shows where its layer is on and it is not off itself).
+  The Desk's old layer switch (`PUT /api/chart-layers`) is no longer sent.
+- **At the upgrade nothing goes away:** each chart's first read of a market takes every existing layer as The Desk shows it
+  today (a named set that was on stays on, on every chart; plain drawings now show on the timeframe they were drawn on, as
+  Anthony accepted). From then on each chart keeps its own. A chart pane added to the workspace from 1.66.0 on starts with
+  no named set on (its own timeframe's plain drawings only); he switches sets on per chart (Anthony 2026-12-03).
+- **My levels in reach:** every chart mounts without its toolbar, where the Levels button was, so My levels could not be
+  opened on any page. Now: in every chart's Indicators menu (every host: the workspace, the Bot tab, the Agent tab, Legion),
+  in each workspace pane's "..." menu, and in the middle of the drawing ring (its four tools keep their places). The panel
+  names the chart ("My levels: NQ 1h") and its switches are "Layers on this chart". The Markup Studio's blind charts pass
+  `levels: false` (its list shows dates).
+- **Clear on the ring:** with The Desk's drawings it switches every layer off on THAT chart only, remembered with the
+  layout; no drawing is retired, nothing is sent, no other chart changes; the note says where to turn them on again (the
+  middle of the ring, or the chart's "..." menu).
+- **The fill hover** (`live/fill-tags.js` `missText`, `state`): a fill The Desk gives no tag for now says why instead of
+  nothing: "Tag: not read from The Desk yet", "Tag: The Desk did not answer.", "Tag: The Desk did not give the tags (it
+  said 404 ...: an older Desk, without the setup tag?)" or "No tag on The Desk for this fill (The Desk has no trade with
+  this fill's execution id)". The tags are read as soon as the chart's bars are in (they waited up to a minute when the
+  bars came after the 1.5 s first try). The click fix uses the same lookup; it still opens only for a fill that has a tag.
+- **The one-click fix picks the level too** (the same small menu): with a Desk that lists the trade's levels in the zone
+  (`levels_in_zone: [{key, label}]` in `GET /api/chart-tags`, nearest first, his drawings by their label), each level is a
+  group with Breakout, Retest and Fade, sent as `POST /api/chart-tags/fix {exec_id, play, level}`; No level is sent as
+  before (`{exec_id, play: "none"}`). With an older Desk (no `levels_in_zone`) the menu and what it sends are as in 1.63.0.
+- `live/COMPAT.json` `minChartBridge` stays 0.6.2. ChartBridge unchanged.
+- Tests: `test/drawings.test.js` (plain drawings on their own timeframe, a named set shared, one copy a page, the poll once a market, a stale read not taken, layers per chart at the
+  upgrade and after, Clear on one chart only, the ways in, a chart's own copy before The Desk answers),
+  `test/h1.test.js` (`setDrawings` with keep), `test/fill-tags.test.js` (the hover's reasons, the level pick against a
+  made-up Desk), `test/workspace.test.js`
+  (the layout keeps a chart's layers; the "..." menu and the ring), `test/lifecycle.test.js` and `test/agent.test.js` (the
+  version and the COMPAT history); `npm run smoke:drawings` (the workspace with two panes, screenshots in `test/out/`).
+
 ## ChartBridge 0.6.28 and chart 1.65.0 (2026-12-03): the copy gate on the first real PC; the Hidden accounts folded, and Undo for a Blown or Promoted mark
 
 One release of two parts. ChartBridge 0.6.28 (the copy gate on the first real PC, below) needs F5 once in NinjaTrader;

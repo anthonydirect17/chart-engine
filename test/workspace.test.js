@@ -289,3 +289,18 @@ test('2026-10-21 (review of b4bc612): floors and rooms from the copy of groups.t
   const cs = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'nt8', 'ChartBridgeGroups.cs'), 'utf8');
   assert.match(cs, /Append\(",\\"fromCopy\\":"\)/, 'ChartBridge sends it');
 });
+
+test('1.66.0: a chart panel keeps its own drawing layers in the layout (cleaned); My levels in the pane\'s ... menu', () => {
+  const dl = { on: { NQ: { 'HTF zones': true, 'My levels': false }, CL: { x: true } }, draw: 'HTF zones' };
+  const l = W.cleanLayout({ panels: [chart('c1', 0, 0, 6, 3, { drawLayers: dl }), chart('c2', 6, 0, 6, 3, { drawLayers: 'bad' }), chart('c3', 0, 3, 6, 3)] });
+  assert.deepStrictEqual(l.panels[0].drawLayers, { on: { NQ: { 'HTF zones': true, 'My levels': false } }, draw: 'HTF zones' });
+  assert.ok(!('drawLayers' in l.panels[1]), 'a bad one is dropped');
+  assert.ok(!('drawLayers' in l.panels[2]), 'absent: the chart takes The Desk\'s layers at its first read');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'live/index.html'), 'utf8');
+  assert.match(html, /<div class="ws-pop ws-menu" id="wsMore"[^>]*>\n  <button type="button" role="menuitem" data-do="reset">Reset view<\/button>\n[^\n]*\n  <button type="button" role="menuitem" data-do="levels"[^>]*hidden>My levels<\/button>/);
+  const js = fs.readFileSync(path.join(__dirname, '..', 'live/workspace.js'), 'utf8');
+  assert.match(js, /else if \(b\.dataset\.do === 'levels' && v\.pane\.openLevels\) v\.pane\.openLevels\(\);/);
+  assert.match(js, /drawLayers: p\.drawLayers, onDrawLayers: dl => \{ if \(dl\) p\.drawLayers = dl; else delete p\.drawLayers; save\(\); \}/);
+  assert.deepStrictEqual(html.match(/data-ring="[a-z]+"/g), ['data-ring="trend"', 'data-ring="hline"', 'data-ring="clear"', 'data-ring="zone"', 'data-ring="levels"'], 'the ring keeps its four tools; My levels in its middle');
+  assert.match(js, /if \(what === 'levels'\) \{ if \(r\.v\.pane\.openLevels\) r\.v\.pane\.openLevels\(\); return; \}/);
+});

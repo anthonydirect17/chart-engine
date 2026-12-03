@@ -139,7 +139,8 @@
     const wsUrl = 'ws://' + location.host + '/ws';                    // a string (chart 1.22.0: ChartLive.mount takes no function)
     // each chart has its own connection: a shared feed (live/feed.js) gives a 1 minute chart no tick backfill, so its delta
     // would count only from the load; the server encodes the load once and sends the same bytes to both
-    const opts = (prefix, tf) => ({ wsUrl, paneId: 'main', storagePrefix: prefix, view: { root: A.inst.root, tf, range: 40 }, compact: true, toolbar: false });
+    // chart 1.66.0: no My levels here (its list shows dates; blind mode never does)
+    const opts = (prefix, tf) => ({ wsUrl, paneId: 'main', storagePrefix: prefix, view: { root: A.inst.root, tf, range: 40 }, compact: true, toolbar: false, levels: false });
     A.panes.range = ChartLive.mount($('paneRange'), opts('markup-range:', 'range'));
     A.panes.m1 = ChartLive.mount($('pane1m'), opts('markup-1m:', 'm1'));
     for (const [k, slot] of [['range', 'toolsRange'], ['m1', 'tools1m']]) {

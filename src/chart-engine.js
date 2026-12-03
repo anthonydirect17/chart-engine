@@ -1,5 +1,5 @@
 /*!
- * chart-engine 1.65.0
+ * chart-engine 1.66.0
  * Anthony's trading chart: a Canvas 2D candlestick engine with eased zoom, a smooth price axis,
  * live-growing candles, levels, VWAP and trade marks. No dependencies.
  *
@@ -13,7 +13,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
 'use strict';
 
-const VERSION = '1.65.0';
+const VERSION = '1.66.0';
 const DAY = 86400;
 
 /* ---------------------------------------------------------------- time */
@@ -1571,7 +1571,7 @@ function create(container, options) {
   const DASHES = { dashed: [6, 4], dotted: [2, 3] };
   const dashOf = k => DASHES[k] || [];
   function drawLabel(text, x, y, col, base) {
-    ctx.save(); ctx.font = '500 11px ' + T.fontMono; ctx.textBaseline = base; ctx.fillStyle = col;
+    ctx.save(); ctx.font = '500 11px ' + T.fontMono; ctx.textBaseline = base; ctx.fillStyle = col; ctx.textAlign = 'left';   // 1.66.0: never the last label's alignment
     ctx.fillText(String(text).slice(0, 40), x, y); ctx.restore();
   }
   let selectedSent = null;                                      // 1.62.0: the selection told to the page once a change
@@ -3663,7 +3663,20 @@ function create(container, options) {
     /** Drawing tool: 'hline', 'trend' or null. */
     setTool(t) { setToolInternal(t === 'hline' || t === 'trend' || t === 'zone' ? t : null); },
     getTool() { return tool; },
-    setDrawings(list) { drawings = (list || []).filter(d => d && (d.type === 'hline' || d.type === 'trend' || d.type === 'zone')).map(cloneDrawing); selectedId = null; draft = null; dirty = true; },
+    setDrawings(list, opts) {
+      const next = (list || []).filter(d => d && (d.type === 'hline' || d.type === 'trend' || d.type === 'zone')).map(cloneDrawing);
+      if (opts && opts.keep) {
+        /* 1.66.0: another chart's change (or The Desk's) while this chart may be in use: the selection stays when its
+           drawing is still there, a drawing being dragged here stays this chart's own until it is let go, a half made
+           one stays */
+        if (dd && dd.d) { const i = next.findIndex(x => x.id === dd.d.id); if (i >= 0) next[i] = dd.d; else next.push(dd.d); }
+        drawings = next;
+        if (selectedId && !drawings.some(x => x.id === selectedId)) selectedId = null;
+      } else { drawings = next; selectedId = null; draft = null; }
+      dirty = true;
+    },
+    /** 1.66.0: true while a drawing is being dragged or drawn on this chart. */
+    drawingBusy() { return !!(dd || draft); },
     getDrawings() { return drawings.map(cloneDrawing); },
     /** 1.62.0: change one drawing's own fields (its style, label or the page's), never its points; emits 'drawings'. */
     updateDrawing(id, patch) {
