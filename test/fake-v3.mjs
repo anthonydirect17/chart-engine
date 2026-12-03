@@ -1153,7 +1153,7 @@ export class OrderDeskV3 extends OrderDesk {
 export const AGENT_KEYS = {
   agentHello: ['type', 'name', 'build'], beat: ['type'], subscribe: ['type', 'root', 'days', 'tickHours', 'sub'],
   plan: ['type', 'id', 'root', 'side', 'kind', 'price', 'limitPrice', 'qty', 'stopTicks', 'targetTicks', 'expireSec', 'riskDollars', 'setup', 'reason', 'confidence',
-    'firstTicks', 'firstQty', 'secondTicks', 'secondQty', 'beTicks', 'timeStopSec'],   // ChartBridge 0.7.0: the managed exits and the time stop (each optional)
+    'firstTicks', 'firstQty', 'secondTicks', 'secondQty', 'beTicks', 'timeStopSec', 'stopPrice', 'targetR', 'firstR', 'secondR', 'beR'],   // ChartBridge 0.7.0: the managed exits, the time stop and the stop at a price (each optional)
   skip: ['type', 'id', 'setup', 'reason'], withdraw: ['type', 'id', 'reason'], note: ['type', 'kind', 'text'], flatten: ['type'],
 };
 /* the size ceiling (a ChartBridge constant: raising it is a code change and a review): minis 2, micros 20 */
@@ -1167,10 +1167,13 @@ export const AGENT_NOTE_KINDS = ['look', 'thinking', 'lesson', 'notebook', 'stat
    This fake checks and names them (the entry " mx"); it does not run the managed legs themselves (the split's buckets, the moves,
    the time stop's close): its legs stay the plain bracket at targetTicks. nt8/check/AgentHarness.cs (PlanFields028) proves those. */
 export const AGENT_MANAGED_KEYS = ['firstTicks', 'firstQty', 'secondTicks', 'secondQty', 'beTicks', 'timeStopSec'];
+export const AGENT_PRICE_KEYS = ['stopPrice', 'targetR', 'firstR', 'secondR', 'beR'];   // 0.7.0: the stop at a price, the levels in R from it (numbers)
 export const AGENT_TIME_STOP = { min: 60, max: 82800 };
 export function agentManagedProblem(m, maxBracket, strategies) {
   for (const k of AGENT_MANAGED_KEYS) if (m[k] !== undefined && (!isInt(m[k]) || m[k] < 1)) return isInt(m[k]) ? k + ' must be a whole number of 1 or more (leave it out for none)' : k + ' must be a whole number';
-  const v = k => m[k] || 0, split = v('firstTicks') > 0 || v('firstQty') > 0, thirds = v('secondTicks') > 0 || v('secondQty') > 0, managed = v('firstTicks') > 0 || v('beTicks') > 0;
+  for (const k of AGENT_PRICE_KEYS) if (m[k] !== undefined && !(typeof m[k] === 'number' && Number.isFinite(m[k]) && m[k] > 0 && (k === 'stopPrice' || m[k] <= 100))) return k + (k === 'stopPrice' ? ' must be a price above 0' : ' must be a number above 0 and at most 100 (R)');
+  const has = k => m[k] !== undefined, priceStop = has('stopPrice');
+  const v = k => m[k] || 0, split = v('firstTicks') > 0 || v('firstQty') > 0, thirds = v('secondTicks') > 0 || v('secondQty') > 0, managed = v('firstTicks') > 0 || v('beTicks') > 0 || priceStop;
   if ((managed || v('timeStopSec') > 0) && m.kind === 'stopLimit') return 'managed exits and a time stop go on a limit, stop or market plan (not a stop-limit)';
   if (split) {
     if (v('firstTicks') < 1 || v('firstQty') < 1) return 'firstTicks and firstQty go together (a split: both whole numbers of 1 or more)';
@@ -1182,6 +1185,21 @@ export function agentManagedProblem(m, maxBracket, strategies) {
     if (m.qty <= need) return 'a split needs more contracts than its first targets take (' + need + '): a size of ' + m.qty + ' leaves none for the rest';
     if (v('beTicks') > 0) return 'beTicks goes on a plan without a split (a split moves the other stops to their fills when the first target fills)';
   } else if (thirds) return 'secondTicks and secondQty need firstTicks and firstQty (thirds are a split)';
+  const anyR = has('targetR') || has('firstR') || has('secondR') || has('beR');
+  if (anyR && !priceStop) return 'targetR, firstR, secondR and beR go with stopPrice (R is the fill\'s distance to the stop\'s price)';
+  if (priceStop) {
+    if (m.kind === 'stopLimit') return 'stopPrice goes on a limit, stop or market plan (not a stop-limit)';
+    const buy = m.side === 'buy';
+    if (!(buy ? m.stopPrice < m.price : m.stopPrice > m.price)) return 'stopPrice must be ' + (buy ? 'below' : 'above') + ' the plan\'s price (the stop is on the loss side)';
+    if (has('targetR') && !(m.targetTicks >= 1)) return 'targetR needs targetTicks (its planned distance)';
+    if (has('firstR') && v('firstTicks') < 1) return 'firstR needs firstTicks (its planned distance)';
+    if (has('secondR') && v('secondTicks') < 1) return 'secondR needs secondTicks (its planned distance)';
+    if (has('beR') && v('beTicks') < 1) return 'beR needs beTicks (its planned distance)';
+    if (has('firstR') && has('secondR') && !(m.secondR > m.firstR)) return 'secondR must be beyond firstR';
+    const inner = has('secondR') ? m.secondR : m.firstR;
+    if (inner !== undefined && has('targetR') && !(m.targetR > inner)) return 'targetR must be beyond ' + (has('secondR') ? 'secondR' : 'firstR') + ' (the rest\'s target is the farthest)';
+    if (v('firstTicks') > 0 && (has('firstR') !== has('targetR') || (v('secondTicks') > 0 && has('secondR') !== has('firstR')))) return 'with stopPrice a split\'s targets are all in R or all in ticks (firstR, secondR and targetR together)';
+  }
   if (managed && !strategies) return 'managed exits need Order Strategies on (strategies = on in config.txt)';
   if (maxBracket > 0 && (v('firstTicks') > maxBracket || v('secondTicks') > maxBracket || v('beTicks') > maxBracket)) return 'firstTicks, secondTicks and beTicks must be at most ' + maxBracket + ' (maxBracketTicks in config.txt)';
   if (v('timeStopSec') > 0 && (v('timeStopSec') < AGENT_TIME_STOP.min || v('timeStopSec') > AGENT_TIME_STOP.max)) return 'timeStopSec must be from ' + AGENT_TIME_STOP.min + ' to ' + AGENT_TIME_STOP.max + ' seconds';
@@ -1792,7 +1810,7 @@ Object.assign(OrderDeskV3.prototype, {
     const f = { root: m.root, side: m.side, kind: m.kind, price: m.price };
     if (m.limitPrice !== undefined) f.limitPrice = m.limitPrice;
     Object.assign(f, { qty: m.qty, stopTicks: m.stopTicks, targetTicks: m.targetTicks, expireSec: m.expireSec, riskDollars: m.riskDollars, setup: m.setup, reason: m.reason, confidence: m.confidence });
-    for (const k of AGENT_MANAGED_KEYS) if (m[k] !== undefined) f[k] = m[k];   // 0.7.0: each only when the plan has it
+    for (const k of AGENT_MANAGED_KEYS.concat(AGENT_PRICE_KEYS)) if (m[k] !== undefined) f[k] = m[k];   // 0.7.0: each only when the plan has it
     return f;
   },
   agentRefusePlan(a, m, why) {
@@ -1898,7 +1916,7 @@ Object.assign(OrderDeskV3.prototype, {
     const o = this.newOrder({ cid: null, account: a.account, root: p.root, side: p.side, kind: p.kind, qty: p.qty, price: p.price, role: 'entry', agentId: a.id, planId: p.id, expiresAt });
     if (p.kind === 'stopLimit') { o.limitPrice = p.limitPrice; o.limitOffset = Math.round(Math.abs(p.limitPrice - p.price) / this.instruments[p.root].tick); }
     o.planned = { stopTicks: p.stopTicks, targetTicks: p.targetTicks };
-    o.tag = 'CB#' + o.id.toLowerCase() + ' ag:' + a.id + ' s' + p.stopTicks + ' t' + p.targetTicks + (p.firstTicks || p.beTicks ? ' mx' : '');   // 0.7.0: " mx", managed exits
+    o.tag = 'CB#' + o.id.toLowerCase() + ' ag:' + a.id + ' s' + p.stopTicks + ' t' + p.targetTicks + (p.firstTicks || p.beTicks || p.stopPrice !== undefined ? ' mx' : '');   // 0.7.0: " mx", managed exits
     a.stats.placed++;
     this.agentLogLine(a, p.id + ' placed: ' + o.tag);
     this.emitOrder(o); this.matchOne(o, this.last[o.root], true);

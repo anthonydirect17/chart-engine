@@ -340,7 +340,7 @@ test('0.7.0: the spec runner\'s plan fields: every add-on file but ChartBridge.c
   const at = lines.map((l, i) => (mark(l) ? i : -1)).filter(i => i >= 0);
   assert.strictEqual(at.length, 4, 'four lines');
   assert.match(lines[at[0]], /^\s*if \(agent != null && \(\(kind != "limit" && kind != "stopLimit" && !\(kind == "market" && ChartBridgeAgents\.MayMarket\(agent\)\) && !\(kind == "stop" && ChartBridgeAgents\.MayStop\(agent\)\)\) \|\| \(strategyBody == null\) == \(bracketBody == null\)\)\) return "an agent's entry is a limit or a stop-limit with a stop and a target";/);
-  assert.match(lines[at[1]], /^\s*if \(strat\.AgentOnly && agent == null\) return "t1Qty, t2Qty and firstBe go on an agent's plan only/);
+  assert.match(lines[at[1]], /^\s*if \(strat\.AgentOnly && agent == null\) return "t1Qty, t2Qty, firstBe, stopAt and the R levels go on an agent's plan only/);
   assert.match(lines[at[2]], /^\s*if \(agent != null && \(strat\.TrailAfter > 0 \|\| strat\.BarTrail > 0 \|\| strat\.StopLimit >= 0\)\) return "an agent's managed exits are the split, thirds and break-even only";/);
   assert.match(lines[at[3]], /^\s*if \(agent != null\) \{ name = "CB#" \+ tag \+ " ag:" \+ agent \+ " s" \+ stopTicks \+ " t" \+ targetTicks \+ \(strat != null \? " mx" : ""\); ChartBridgeAgents\.NotePlan\(tag, agentPlan\); \}/);
   assert.strictEqual(sha(lines.filter((l, i) => !at.includes(i)).join('\n')), '9ef02fd6bc3b03aabc8afb1041efd20de8ec717065bb09c948df4a4f503a3ad0', 'ChartBridgeOrders.cs: every other line is the 0.6.27 line');

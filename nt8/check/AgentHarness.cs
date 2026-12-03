@@ -5738,6 +5738,101 @@ public static class AgentHarness
             }
             finally { ChartBridgeOrders.StrategyInline = false; }
         });
+        Part("0.7.0 the stop at a price: every refusal in plain words; the stop at its price and the target in R from each fill", () =>
+        {
+            // Anthony 2026-12-03, "At the backtest's prices": the stop stays exactly beyond the level, the target at the build's price
+            Fresh();
+            Last2();
+            ChartBridgeOrders.StrategyInline = true;
+            try
+            {
+                int calls = sime.Calls.Count;
+                Action<string, string, string> refused = (extra, has, what) => { A(MxPlan(NewId(), 1, 9, 15, extra)); Check(AgentReject().Contains(has) && sime.Calls.Count == calls, "price stop: " + what + ": " + AgentReject()); };
+                refused(",\"targetR\":1.5", "go with stopPrice", "an R level without the stop's price");
+                refused(",\"stopPrice\":24999.5", "stopPrice must be below the plan's price", "a buy's stop above its price");
+                refused(",\"stopPrice\":0", "stopPrice must be a price above 0", "a stop price of 0");
+                refused(",\"stopPrice\":24996.6,\"targetR\":101", "must be a number above 0 and at most 100", "an R over 100");
+                refused(",\"stopPrice\":24996.6,\"beR\":0.5", "beR needs beTicks", "beR without its planned ticks");
+                refused(",\"stopPrice\":24996.6,\"targetR\":\"1.5\"", "targetR must be a number above 0", "an R that is not a number");
+                Order none;
+                string why = ChartBridgeOrders.PlaceAgentEntry("manrae", "{\"type\":\"order\",\"account\":\"SIM-E\",\"root\":\"MNQ\",\"side\":\"buy\",\"kind\":\"limit\",\"qty\":1,\"price\":24999,\"strategy\":{\"name\":\"x\",\"stop\":9,\"stopAt\":24996.6,\"t1\":15,\"t1Share\":100,\"t1R\":1.5,\"bracket\":1}}", out none);
+                Check(why != null && none == null && sime.Calls.Count == calls, "price stop: the order path refuses a bad strategy by itself: " + why);
+                // a buy limit at 24999, the stop's price 24996.6 (a level's price, between two ticks), the target 1.5R; it fills at 24998.5
+                Order e = PlacedOn(sime, MxPlan(NewId(), 1, 9, 15, ",\"stopPrice\":24996.6,\"targetR\":1.5"));
+                Check(e != null && Regex.IsMatch(e.Name ?? "", "^CB#[0-9a-f]{8} ag:manrae s9 t15 mx$"), "price stop: placed as a managed entry, named with its planned ticks: " + AgentReject() + " " + (e != null ? e.Name : ""));
+                if (e == null) return;
+                Check(FileText("managed.txt").Contains("\"stopAt\":24996.6") && FileText("managed.txt").Contains("\"t1R\":1.5"), "price stop: its record in managed.txt (the restart reads it): " + FileText("managed.txt"));
+                Fill(e, 1, 24998.5);
+                Advance(500);
+                Order st = LegOf(sime, e, "stop", 1), tg = LegOf(sime, e, "target", 1);
+                // R = 24998.5 - 24996.6 = 1.9 points; 1.5R = 2.85 points = 11.4 ticks, to the tick beyond: 12 ticks, 25001.5
+                Check(st != null && tg != null && Math.Abs(st.StopPrice - 24996.5) < 1e-9 && Math.Abs(tg.LimitPrice - 25001.5) < 1e-9,
+                      "price stop: filled 2 ticks better: the stop at its own price's tick (24996.5, a trade reaches it when it reaches 24996.6) and the target 1.5R from this fill to the tick beyond (25001.5): " +
+                      string.Join(" | ", Working(sime, e).Select(o => o.Name + " L" + o.LimitPrice + " S" + o.StopPrice)));
+                Settle(sime);
+                // a sell: the stop above, on the tick above its price
+                Fresh();
+                Last2();
+                Order s2 = PlacedOn(sime, Plan(NewId(), "MNQ", "sell", "limit", "25001", 1, 9, 15, 600, ",\"stopPrice\":25003.4,\"targetR\":1.5"));
+                if (s2 == null) { Check(false, "price stop: a sell not placed: " + AgentReject()); return; }
+                Fill(s2, 1, 25001);
+                Advance(500);
+                Order ss = LegOf(sime, s2, "stop", 1), st2 = LegOf(sime, s2, "target", 1);
+                // R = 2.4 points, 1.5R = 3.6 points = 14.4 ticks: 15 ticks under, 24997.25
+                Check(ss != null && st2 != null && Math.Abs(ss.StopPrice - 25003.5) < 1e-9 && Math.Abs(st2.LimitPrice - 24997.25) < 1e-9,
+                      "price stop: a sell's stop on the tick above its price (25003.5) and its target 1.5R under the fill (24997.25): " + string.Join(" | ", Working(sime, s2).Select(o => o.Name + " L" + o.LimitPrice + " S" + o.StopPrice)));
+                Settle(sime);
+            }
+            finally { ChartBridgeOrders.StrategyInline = false; }
+        });
+        Part("0.7.0 the stop at a price: break-even and the split in R from each fill; a fill through the stop's price goes out at market", () =>
+        {
+            Fresh();
+            Last2();
+            ChartBridgeOrders.StrategyInline = true;
+            try
+            {
+                Order e = PlacedOn(sime, MxPlan(NewId(), 1, 8, 16, ",\"stopPrice\":24997,\"targetR\":2,\"beTicks\":4,\"beR\":0.5"));
+                if (e == null) { Check(false, "price stop: break-even not placed: " + AgentReject()); return; }
+                Fill(e, 1, 24998.5);
+                Advance(500);
+                Order st = LegOf(sime, e, "stop", 1), tg = LegOf(sime, e, "target", 1);
+                // R = 1.5 points (6 ticks): the target 2R = 12 ticks over (25001.5), break-even at 0.5R = 3 ticks
+                Check(st != null && tg != null && Math.Abs(st.StopPrice - 24997) < 1e-9 && Math.Abs(tg.LimitPrice - 25001.5) < 1e-9, "price stop: break-even's entry: the stop at 24997, the target 2R from the fill (25001.5)");
+                if (st == null) return;
+                int calls = sime.Calls.Count;
+                ChartBridgeOrders.NoteLast("MNQ", 24999);
+                Check(!sime.Calls.Skip(calls).Any(c => c.StartsWith("change ")), "price stop: 2 ticks in favour: nothing (0.5R is 3 ticks from this fill, not the planned 4)");
+                ChartBridgeOrders.NoteLast("MNQ", 24999.25);
+                Check(sime.Calls.Skip(calls).Any(c => c.StartsWith("change " + st.Name) && c.EndsWith(" S24998.5 Q0")), "price stop: 3 ticks in favour (0.5R from this fill): the stop to its fill: " + string.Join(" | ", sime.Calls.Skip(calls)));
+                Settle(sime);
+                // the split: the first contract at 1R, the rest at 2R, both from the fill and the stop's price
+                Fresh();
+                Last2();
+                Order sp = PlacedOn(sime, MxPlan(NewId(), 2, 8, 16, ",\"firstTicks\":8,\"firstQty\":1,\"stopPrice\":24997,\"firstR\":1,\"targetR\":2"));
+                if (sp == null) { Check(false, "price stop: the split not placed: " + AgentReject()); return; }
+                Check(FileText("managed.txt").Contains("\"firstBe\":true,\"stopAt\":24997,\"t1R\":1,\"t2R\":2"), "price stop: the split's record (the restart reads it): " + FileText("managed.txt"));
+                Fill(sp, 2, 24998);
+                Advance(500);
+                Order t1 = LegOf(sime, sp, "target", 1), t2 = LegOf(sime, sp, "target", 2), s1 = LegOf(sime, sp, "stop", 1), s2 = LegOf(sime, sp, "stop", 2);
+                // R = 1 point (4 ticks): 1R at 24999, 2R at 25000, both stops at 24997
+                Check(t1 != null && t2 != null && s1 != null && s2 != null && Math.Abs(t1.LimitPrice - 24999) < 1e-9 && Math.Abs(t2.LimitPrice - 25000) < 1e-9 && Math.Abs(s1.StopPrice - 24997) < 1e-9 && Math.Abs(s2.StopPrice - 24997) < 1e-9,
+                      "price stop: the split from a fill 4 ticks from the stop's price: 1R 24999, 2R 25000, both stops 24997: " + string.Join(" | ", Working(sime, sp).Select(o => o.Name + " L" + o.LimitPrice + " S" + o.StopPrice)));
+                Settle(sime);
+                // a fill that slipped through the stop's price: no stop through the market; the position goes out at market now
+                Fresh();
+                Last2();
+                Order th = PlacedOn(sime, MxPlan(NewId(), 1, 8, 16, ",\"stopPrice\":24997,\"targetR\":2"));
+                if (th == null) { Check(false, "price stop: not placed: " + AgentReject()); return; }
+                calls = sime.Calls.Count;
+                Fill(th, 1, 24996.75);
+                Advance(500);
+                Check(sime.Calls.Skip(calls).Any(c => Regex.IsMatch(c, "^submit CB#" + Tag(th) + " exit f1 q1 p24996.75 k1 Sell Market 1 ")) && LegOf(sime, th, "stop", 1) == null,
+                      "price stop: filled at 24996.75, through the stop's price 24997: out at market at once, no stop through the market (the backtest's stop goes out on the next trade): " + string.Join(" | ", sime.Calls.Skip(calls)));
+                Settle(sime);
+            }
+            finally { ChartBridgeOrders.StrategyInline = false; }
+        });
         Part("0.7.0 the time stop: the plan's position closed that long after its fill, once; the day file keeps the clock", () =>
         {
             Fresh();

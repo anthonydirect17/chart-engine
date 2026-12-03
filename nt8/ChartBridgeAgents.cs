@@ -1308,7 +1308,17 @@ namespace NinjaTrader.NinjaScript.AddOns
             // seat is closed (its legs cancelled, then a market close) this many seconds after that seat's first fill.
             public int FirstTicks, FirstQty, SecondTicks, SecondQty, BeTicks, TimeStopSec;
             public string BadManaged;   // a managed field that is not a whole number (check 1), or null
-            public bool Managed { get { return FirstTicks > 0 || BeTicks > 0; } }   // placed as an agent Order Strategy entry (" mx")
+            // 0.7.0: the stop at a price (Anthony 2026-12-03, "At the backtest's prices": "The stop stays exactly beyond the level and
+            // the target at the backtest's price, as the build scored them"). StopAt: the stop's own price (NaN: none; the stop is
+            // stopTicks from each fill). TargetR, FirstR, SecondR, BeR (NaN: none), each with its tick field and only with StopAt: at
+            // each fill, R is the fill's distance to StopAt (at least one tick), and that target (or break-even) sits its R times R
+            // from the fill; a level between two ticks goes to the tick beyond it, away from the entry (the stop under a long's, the
+            // targets over it), which a trade reaches exactly when it reaches the level. The tick fields stay the planned distances
+            // every check reads (the risk, the size, maxBracketTicks, the order's name).
+            public double StopAt = double.NaN, TargetR = double.NaN, FirstR = double.NaN, SecondR = double.NaN, BeR = double.NaN;
+            public string StopAtText, TargetRText, FirstRText, SecondRText, BeRText;
+            public bool PriceStop { get { return !double.IsNaN(StopAt); } }
+            public bool Managed { get { return FirstTicks > 0 || BeTicks > 0 || PriceStop; } }   // placed as an agent Order Strategy entry (" mx")
         }
 
         private class Proposal
@@ -3642,7 +3652,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             { "agentHello", new[] { "type", "name", "build" } },
             { "beat", new[] { "type" } },
             { "subscribe", new[] { "type", "root", "days", "tickHours", "sub" } },
-            { "plan", new[] { "type", "id", "root", "side", "kind", "price", "limitPrice", "qty", "stopTicks", "targetTicks", "expireSec", "riskDollars", "setup", "reason", "confidence", "seatsRev", "sizes", "dayStopDollars", "dayLossDollars", "firstTicks", "firstQty", "secondTicks", "secondQty", "beTicks", "timeStopSec" } },   // 0.6.0: seatsRev, sizes; 0.7.0: the managed exits and the time stop
+            { "plan", new[] { "type", "id", "root", "side", "kind", "price", "limitPrice", "qty", "stopTicks", "targetTicks", "expireSec", "riskDollars", "setup", "reason", "confidence", "seatsRev", "sizes", "dayStopDollars", "dayLossDollars", "firstTicks", "firstQty", "secondTicks", "secondQty", "beTicks", "timeStopSec", "stopPrice", "targetR", "firstR", "secondR", "beR" } },   // 0.6.0: seatsRev, sizes; 0.7.0: the managed exits, the time stop and the stop at a price
             { "skip", new[] { "type", "id", "setup", "reason" } },
             { "withdraw", new[] { "type", "id", "reason" } },
             { "note", new[] { "type", "kind", "text" } },
@@ -3903,6 +3913,18 @@ namespace NinjaTrader.NinjaScript.AddOns
                 else if (k == "secondQty") p.SecondQty = w; else if (k == "beTicks") p.BeTicks = w; else p.TimeStopSec = w;
                 if (w < 1 && p.BadManaged == null) p.BadManaged = k + " must be a whole number of 1 or more (leave it out for none)";
             }
+            // 0.7.0: the stop at a price and the levels in R from it, each optional; present, a plain number above 0 (R at most 100)
+            foreach (string k in new[] { "stopPrice", "targetR", "firstR", "secondR", "beR" })
+            {
+                if (!d.ContainsKey(k)) continue;
+                if (Number(d, k, out x, out raw) != 1 || !(x > 0) || double.IsInfinity(x) || (k != "stopPrice" && x > 100))
+                {
+                    if (p.BadManaged == null) p.BadManaged = k + (k == "stopPrice" ? " must be a price above 0" : " must be a number above 0 and at most 100 (R)");
+                    continue;
+                }
+                if (k == "stopPrice") { p.StopAt = x; p.StopAtText = raw; } else if (k == "targetR") { p.TargetR = x; p.TargetRText = raw; }
+                else if (k == "firstR") { p.FirstR = x; p.FirstRText = raw; } else if (k == "secondR") { p.SecondR = x; p.SecondRText = raw; } else { p.BeR = x; p.BeRText = raw; }
+            }
             // 0.6.0: sizes "5,3,4" (whole numbers in seat order) and seatsRev (a whole number)
             if (d.ContainsKey("sizes"))
             {
@@ -3989,6 +4011,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (p.FirstTicks > 0) t += " first " + p.FirstQty + " at " + p.FirstTicks + (p.SecondTicks > 0 ? ", second " + p.SecondQty + " at " + p.SecondTicks : "") + ", the rest at the target, the other stops to their fills when the first fills";
             if (p.BeTicks > 0) t += " break-even at " + p.BeTicks;
             if (p.TimeStopSec > 0) t += " time stop " + p.TimeStopSec + "s";
+            if (p.PriceStop) t += " stop at " + p.StopAtText + (p.TargetRText != null ? ", target " + p.TargetRText + "R" : "") + (p.FirstRText != null ? ", first " + p.FirstRText + "R" : "") +
+                                  (p.SecondRText != null ? ", second " + p.SecondRText + "R" : "") + (p.BeRText != null ? ", break-even " + p.BeRText + "R" : "") + " from each fill";   // 0.7.0
             return t;
         }
 
@@ -4238,6 +4262,24 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (p.BeTicks > 0) return "beTicks goes on a plan without a split (a split moves the other stops to their fills when the first target fills)";
             }
             else if (thirds) return "secondTicks and secondQty need firstTicks and firstQty (thirds are a split)";
+            // 0.7.0: the stop at a price, and the levels in R from it, each beside its tick field (the planned distance)
+            bool anyR = !double.IsNaN(p.TargetR) || !double.IsNaN(p.FirstR) || !double.IsNaN(p.SecondR) || !double.IsNaN(p.BeR);
+            if (anyR && !p.PriceStop) return "targetR, firstR, secondR and beR go with stopPrice (R is the fill's distance to the stop's price)";
+            if (p.PriceStop)
+            {
+                if (p.Kind == "stopLimit") return "stopPrice goes on a limit, stop or market plan (not a stop-limit)";
+                bool buy = p.Side == "buy";
+                if (!(buy ? p.StopAt < p.Price : p.StopAt > p.Price)) return "stopPrice must be " + (buy ? "below" : "above") + " the plan's price (the stop is on the loss side)";
+                if (!double.IsNaN(p.TargetR) && p.TargetTicks < 1) return "targetR needs targetTicks (its planned distance)";
+                if (!double.IsNaN(p.FirstR) && p.FirstTicks < 1) return "firstR needs firstTicks (its planned distance)";
+                if (!double.IsNaN(p.SecondR) && p.SecondTicks < 1) return "secondR needs secondTicks (its planned distance)";
+                if (!double.IsNaN(p.BeR) && p.BeTicks < 1) return "beR needs beTicks (its planned distance)";
+                if (!double.IsNaN(p.FirstR) && !double.IsNaN(p.SecondR) && !(p.SecondR > p.FirstR)) return "secondR must be beyond firstR";
+                double inner = !double.IsNaN(p.SecondR) ? p.SecondR : p.FirstR;
+                if (!double.IsNaN(inner) && !double.IsNaN(p.TargetR) && !(p.TargetR > inner)) return "targetR must be beyond " + (!double.IsNaN(p.SecondR) ? "secondR" : "firstR") + " (the rest's target is the farthest)";
+                if (p.FirstTicks > 0 && (double.IsNaN(p.FirstR) != double.IsNaN(p.TargetR) || (p.SecondTicks > 0 && double.IsNaN(p.SecondR) != double.IsNaN(p.FirstR))))
+                    return "with stopPrice a split's targets are all in R or all in ticks (firstR, secondR and targetR together)";
+            }
             if (p.Managed && !ChartBridgeOrders.AgentStrategiesOn) return "managed exits need Order Strategies on (strategies = on in config.txt)";
             if (maxBracket > 0 && (p.FirstTicks > maxBracket || p.SecondTicks > maxBracket || p.BeTicks > maxBracket)) return "firstTicks, secondTicks and beTicks must be at most " + maxBracket + " (maxBracketTicks in config.txt)";
             if (p.TimeStopSec > 0 && (p.TimeStopSec < ChartBridgeAgents.TimeStopMinSec || p.TimeStopSec > ChartBridgeAgents.TimeStopMaxSec))
@@ -4255,20 +4297,23 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (!p.Managed)
                 return head + ",\"bracket\":{\"stop\":" + p.StopTicks.ToString(CultureInfo.InvariantCulture) + ",\"target\":" + p.TargetTicks.ToString(CultureInfo.InvariantCulture) + "}}";
             StringBuilder b = new StringBuilder(head).Append(",\"strategy\":{\"name\":").Append(CbJson.Str("agent " + Id)).Append(",\"stop\":").Append(p.StopTicks);
+            if (p.PriceStop) b.Append(",\"stopAt\":").Append(p.StopAtText);   // 0.7.0: the stop at its price; the targets in R from it
             if (p.FirstTicks > 0)
             {
-                b.Append(",\"t1\":").Append(p.FirstTicks).Append(",\"t1Qty\":").Append(p.FirstQty);
-                if (p.SecondTicks > 0) b.Append(",\"t2\":").Append(p.SecondTicks).Append(",\"t2Qty\":").Append(p.SecondQty).Append(",\"t3\":").Append(p.TargetTicks);
-                else b.Append(",\"t2\":").Append(p.TargetTicks);
+                b.Append(",\"t1\":").Append(p.FirstTicks).Append(",\"t1Qty\":").Append(p.FirstQty).Append(RText("t1R", p.FirstRText));
+                if (p.SecondTicks > 0) b.Append(",\"t2\":").Append(p.SecondTicks).Append(",\"t2Qty\":").Append(p.SecondQty).Append(RText("t2R", p.SecondRText)).Append(",\"t3\":").Append(p.TargetTicks).Append(RText("t3R", p.TargetRText));
+                else b.Append(",\"t2\":").Append(p.TargetTicks).Append(RText("t2R", p.TargetRText));
                 b.Append(",\"firstBe\":true");
             }
             else
             {
-                if (p.TargetTicks > 0) b.Append(",\"t1\":").Append(p.TargetTicks).Append(",\"t1Share\":100");
-                b.Append(",\"beAfter\":").Append(p.BeTicks).Append(",\"bePlus\":0");
+                if (p.TargetTicks > 0) b.Append(",\"t1\":").Append(p.TargetTicks).Append(",\"t1Share\":100").Append(RText("t1R", p.TargetRText));
+                if (p.BeTicks > 0) b.Append(",\"beAfter\":").Append(p.BeTicks).Append(",\"bePlus\":0").Append(RText("beR", p.BeRText));   // 0.7.0: none with a stop at a price alone
             }
             return b.Append("}}").ToString();
         }
+
+        private static string RText(string key, string raw) { return raw == null ? "" : ",\"" + key + "\":" + raw; }   // 0.7.0: a level in R, as the plan sent it
 
         // Placing (auto, or an accepted proposal): every check again at this moment, then ChartBridgeOrders.PlaceAgentEntry builds the
         // order from the plan's own parameters on the agent's own account, through every v2 gate and the owner lock.
@@ -6101,6 +6146,10 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (p.SecondTicks > 0) b.Append(",\"secondTicks\":").Append(p.SecondTicks).Append(",\"secondQty\":").Append(p.SecondQty);
             if (p.BeTicks > 0) b.Append(",\"beTicks\":").Append(p.BeTicks);
             if (p.TimeStopSec > 0) b.Append(",\"timeStopSec\":").Append(p.TimeStopSec);
+            if (p.PriceStop) b.Append(",\"stopPrice\":").Append(p.StopAtText);   // 0.7.0
+            foreach (KeyValuePair<string, string> r in new[] { new KeyValuePair<string, string>("targetR", p.TargetRText), new KeyValuePair<string, string>("firstR", p.FirstRText),
+                                                               new KeyValuePair<string, string>("secondR", p.SecondRText), new KeyValuePair<string, string>("beR", p.BeRText) })
+                if (r.Value != null) b.Append(",\"").Append(r.Key).Append("\":").Append(r.Value);
             return b.ToString();
         }
 

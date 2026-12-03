@@ -215,11 +215,16 @@ namespace NinjaTrader.NinjaScript.AddOns
             // FirstBe, once a bucket 1 target fills, every other pair's stop moves to its own fill price (the split's rule).
             public int[] Counts;
             public bool FirstBe;
-            public bool AgentOnly { get { return Counts != null || FirstBe; } }
+            // 0.7.0 (an agent's plan only): StopAt, the stop at its own price (NaN: Stop ticks from each fill); TR, each target's R
+            // from it (NaN: that target's T ticks from the fill); BeR, break-even's (NaN: BeAfter ticks). At each fill R is the
+            // fill's distance to StopAt, at least one tick (StopLevel, TargetLevel, BeAfterOf).
+            public double StopAt = double.NaN, BeR = double.NaN;
+            public double[] TR;
+            public bool AgentOnly { get { return Counts != null || FirstBe || !double.IsNaN(StopAt); } }
             public int MaxTarget { get { return T.Length == 0 ? 0 : T.Max(); } }
         }
 
-        private static readonly string[] StrategyKeys = { "name", "stop", "stopLimit", "t1", "t2", "t3", "t1Share", "t2Share", "t3Share", "beAfter", "bePlus", "trailAfter", "trailBy", "trailStep", "barTrail", "barTrailOffset", "barTrailType", "barTrailSize", "barTrailStart", "t1Qty", "t2Qty", "firstBe" };   // 0.7.0: t1Qty, t2Qty, firstBe (an agent's plan only: PlaceOrderLocked refuses them from the page)
+        private static readonly string[] StrategyKeys = { "name", "stop", "stopLimit", "t1", "t2", "t3", "t1Share", "t2Share", "t3Share", "beAfter", "bePlus", "trailAfter", "trailBy", "trailStep", "barTrail", "barTrailOffset", "barTrailType", "barTrailSize", "barTrailStart", "t1Qty", "t2Qty", "firstBe", "stopAt", "t1R", "t2R", "t3R", "beR" };   // 0.7.0: t1Qty, t2Qty, firstBe, stopAt and the R levels (an agent's plan only: PlaceOrderLocked refuses them from the page)
         public const int BarTrailMax = 50, BarTrailOffsetMax = 100, BarRangeMax = 400, BarStartMax = 2000;
         // minute bars: sizes that divide the hour, so a bar's edges are the same from the clock and from the 18:00 ET session open
         // (NinjaTrader aligns minute bars to the session's start); other sizes are a question for Anthony
@@ -353,6 +358,29 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (hasA != hasP) return "beAfter and bePlus go together (both or neither)";
             if (hasA && r.BePlus >= r.BeAfter) return "bePlus must be below beAfter";
             if (hasA && r.FirstBe) return "beAfter and firstBe are refused together: one break-even rule";   // 0.7.0
+            // 0.7.0: stopAt (a price above 0) and the levels in R from it (each above 0, at most 100, beside its own tick field)
+            double dv;
+            int hp = Dec(t, "stopAt", out dv);
+            if (hp == -1 || (hp == 1 && !(dv > 0))) return "stopAt must be a price above 0";
+            if (hp == 1) r.StopAt = dv;
+            double[] tr = new double[r.T.Length];
+            bool anyR = false;
+            for (int k = 1; k <= 3; k++)
+            {
+                int hr = Dec(t, "t" + k + "R", out dv);
+                if (hr == 0) { if (k <= tr.Length) tr[k - 1] = double.NaN; continue; }
+                if (hr != 1 || !(dv > 0) || dv > 100) return "t" + k + "R must be a number above 0 and at most 100";
+                if (k > r.T.Length) return "t" + k + "R needs t" + k;
+                tr[k - 1] = dv; anyR = true;
+            }
+            for (int k = 1; k < tr.Length; k++) if (!double.IsNaN(tr[k]) && !double.IsNaN(tr[k - 1]) && !(tr[k] > tr[k - 1])) return "targets in R go outward: t" + (k + 1) + "R beyond t" + k + "R";
+            int hb2 = Dec(t, "beR", out dv);
+            if (hb2 == -1 || (hb2 == 1 && (!(dv > 0) || dv > 100))) return "beR must be a number above 0 and at most 100";
+            if (hb2 == 1 && !hasA) return "beR needs beAfter";
+            if (hb2 == 1 && r.BePlus != 0) return "beR moves the stop to its fill: bePlus must be 0";
+            if (hb2 == 1) r.BeR = dv;
+            if ((anyR || hb2 == 1) && hp != 1) return "t1R, t2R, t3R and beR need stopAt (R is the fill's distance to the stop's price)";
+            if (anyR) r.TR = tr;
             // trailing: all three or none, each 1 or more
             bool ha, hb, hc;
             why = Ticks(t, "trailAfter", 1, false, out r.TrailAfter, out ha);
@@ -392,6 +420,30 @@ namespace NinjaTrader.NinjaScript.AddOns
             return null;
         }
 
+        private static string DecText(double v) { return v.ToString("0.##########", CultureInfo.InvariantCulture); }   // 0.7.0: as Dec reads it back
+
+        // 0.7.0: the stop at a price and the levels in R from it (Anthony 2026-12-03, "At the backtest's prices"). A fill's R: its
+        // distance to StopAt, at least one tick. The stop: StopAt on its tick, the loose side (Snap: a long's down, a short's up), which a
+        // trade reaches exactly when it reaches StopAt. A target: R times TR from the fill, a fraction of a tick to the tick beyond (away
+        // from the entry), which a trade passes exactly when it passes the level. Break-even: the whole ticks a trade must be in the
+        // trade's favour to be at least BeR times R. Without StopAt each is the strategy's ticks from the fill, as before.
+        private static double RiskOf(StratParams s, double fill, bool buy, double tick) { return Math.Max(buy ? fill - s.StopAt : s.StopAt - fill, tick); }
+        private static int RTicks(double r, double risk, double tick) { return Math.Max(1, (int)Math.Ceiling(r * risk / tick - 1e-9)); }
+        private static double StopLevel(StratParams s, double fill, bool buy, double tick)
+        {
+            if (double.IsNaN(s.StopAt)) return Round(buy ? fill - s.Stop * tick : fill + s.Stop * tick, tick);
+            return Snap(s.StopAt, tick, buy);
+        }
+        private static double TargetLevel(StratParams s, int i, double fill, bool buy, double tick)
+        {
+            int n = s.TR != null && i < s.TR.Length && !double.IsNaN(s.TR[i]) ? RTicks(s.TR[i], RiskOf(s, fill, buy, tick), tick) : s.T[i];
+            return Round(buy ? fill + n * tick : fill - n * tick, tick);
+        }
+        private static int BeAfterOf(StratParams s, double fill, bool buy, double tick)
+        {
+            return double.IsNaN(s.BeR) || double.IsNaN(s.StopAt) ? s.BeAfter : RTicks(s.BeR, RiskOf(s, fill, buy, tick), tick);
+        }
+
         private static string StrategyJson(StratParams s)
         {
             StringBuilder b = new StringBuilder("{\"name\":").Append(CbJson.Str(s.Name)).Append(",\"stop\":").Append(s.Stop)
@@ -403,6 +455,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                 else if (k < s.Counts.Length) b.Append(",\"t").Append(k + 1).Append("Qty\":").Append(s.Counts[k]);   // 0.7.0
             }
             if (s.FirstBe) b.Append(",\"firstBe\":true");   // 0.7.0
+            if (!double.IsNaN(s.StopAt)) b.Append(",\"stopAt\":").Append(DecText(s.StopAt));   // 0.7.0
+            if (s.TR != null) for (int k = 0; k < s.TR.Length; k++) if (!double.IsNaN(s.TR[k])) b.Append(",\"t").Append(k + 1).Append("R\":").Append(DecText(s.TR[k]));
+            if (!double.IsNaN(s.BeR)) b.Append(",\"beR\":").Append(DecText(s.BeR));
             if (s.BeAfter > 0) b.Append(",\"beAfter\":").Append(s.BeAfter).Append(",\"bePlus\":").Append(s.BePlus);
             if (s.TrailAfter > 0) b.Append(",\"trailAfter\":").Append(s.TrailAfter).Append(",\"trailBy\":").Append(s.TrailBy).Append(",\"trailStep\":").Append(s.TrailStep);
             if (s.BarTrail > 0)
@@ -662,13 +717,16 @@ namespace NinjaTrader.NinjaScript.AddOns
             OrderAction exit = br.EntryIsBuy ? OrderAction.Sell : OrderAction.Buy;
             int[] counts = s.T.Length == 0 ? new[] { qty } : s.Counts != null ? AllocateInOrder(qty, s.Counts, s.T.Length, br.Account, br.Tag) : Allocate(qty, s.Share);
             // Every bucket's stop is the same level: from this increment's own fill (v2's ATM rule), a stop-limit's limit beyond it.
-            double sp = Round(br.EntryIsBuy ? incPrice - s.Stop * tick : incPrice + s.Stop * tick, tick);
+            double sp = StopLevel(s, incPrice, br.EntryIsBuy, tick);   // 0.7.0: at its own price when the plan names one
             double lp = s.StopLimit >= 0 ? Round(br.EntryIsBuy ? sp - s.StopLimit * tick : sp + s.StopLimit * tick, tick) : 0;
             string root = ChartBridgeServer.RootFor(br.Instrument);
             double last = 0, now = ChartBridgeTime.NowUtcMs();
             // v2's stop-already-traded rule, per pair: a trade from the last 2 seconds at or through the stop level proves it;
             // a market exit then, never a stop through the market.
             bool through = root != null && FreshLast(root, FreshTickMs, out last) && (br.EntryIsBuy ? sp >= last : sp <= last);
+            // 0.7.0: a stop at a price the fill already passed (the fill slipped through it): the backtest's stop goes out on the next
+            // trade, so the pair goes out at market now, as a stop already traded does
+            if (!double.IsNaN(s.StopAt) && (br.EntryIsBuy ? sp >= incPrice - 1e-9 : sp <= incPrice + 1e-9)) through = true;
             List<Order> send = new List<Order>();
             List<MPair> made = new List<MPair>();
             List<string> placed = new List<string>();
@@ -689,7 +747,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     continue;
                 }
                 bool hasTarget = s.T.Length > 0;
-                double tp = hasTarget ? Round(br.EntryIsBuy ? incPrice + s.T[i] * tick : incPrice - s.T[i] * tick, tick) : 0;
+                double tp = hasTarget ? TargetLevel(s, i, incPrice, br.EntryIsBuy, tick) : 0;   // 0.7.0: in R from the stop's price when given
                 string oco = hasTarget ? "cb-" + br.Tag + "-f" + filled.ToString(CultureInfo.InvariantCulture) + "-" + k.ToString(CultureInfo.InvariantCulture) : "";
                 Pair pair = new Pair { Bracket = br, Qty = c };
                 pair.Stop = br.Account.CreateOrder(br.Instrument, exit, s.StopLimit >= 0 ? OrderType.StopLimit : OrderType.StopMarket, OrderEntry.Manual, TimeInForce.Gtc, c,
@@ -1311,7 +1369,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (Tighter(m.Buy, be, stopNow)) { level = be; have = true; }
                 else p.Be = true;
             }
-            if (s.BeAfter > 0 && !p.Be && profit >= s.BeAfter)
+            if (s.BeAfter > 0 && !p.Be && profit >= BeAfterOf(s, p.Fill, m.Buy, tick))   // 0.7.0: in R from the stop's price when given
             {
                 double be = Snap(m.Buy ? p.Fill + s.BePlus * tick : p.Fill - s.BePlus * tick, tick, m.Buy);
                 if (Tighter(m.Buy, be, stopNow)) { level = be; have = true; }
@@ -1725,7 +1783,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 {
                     targets.Add(key);
                     if (s.T.Length == 0) return "a target leg, and the strategy has no target";
-                    double want = Round(buy ? l.P + s.T[l.K - 1] * tick : l.P - s.T[l.K - 1] * tick, tick);
+                    double want = TargetLevel(s, l.K - 1, l.P, buy, tick);   // 0.7.0: as PlaceStrategyLegs put it
                     if (Math.Abs(l.Order.LimitPrice - want) > 1e-9) return "the target of bucket " + l.K + " is at " + Price(l.Order.LimitPrice) + " and the strategy puts it at " + Price(want);
                 }
             }

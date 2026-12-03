@@ -3460,7 +3460,7 @@ not even the window. A change is saved, logged and sent to the agent in a new `w
 | `agentHello` | `name` (1 to 40), `build` (1 to 40) | first message |
 | `beat` | none | |
 | `subscribe` | `root`, `days`, `tickHours`, `sub` (as the page's) | answered as for a page: `history`, `ticks`, `ready`, then live `tick` for that root (the agent gets live `tick` for every served root anyway) |
-| `plan` | `id` (1 to 40, unique per agent per trading day), `root`, `side` (`buy`/`sell`), `kind` (`limit`/`stopLimit`; 0.6.18 `market`, 0.7.0 `stop`, each by the trader's rules), `price`, `limitPrice` (stopLimit only, and then required), `qty`, `stopTicks`, `targetTicks`, `expireSec`, `riskDollars`, `setup` (1 to 40), `reason` (1 to 200), `confidence` (0 to 1); 0.6.0: `seatsRev` and `sizes` ("Group trading (0.6.0)"); 0.6.19: `dayStopDollars` (optional: "The day's profit stop (0.6.19)"), `dayLossDollars` (optional: "The day's loss stop (0.6.22)"); 0.7.0: `firstTicks`, `firstQty`, `secondTicks`, `secondQty`, `beTicks`, `timeStopSec` (each optional: "Plan fields for the spec runner (0.7.0)") | one entry plan; checked, then by mode: logged, proposed or placed |
+| `plan` | `id` (1 to 40, unique per agent per trading day), `root`, `side` (`buy`/`sell`), `kind` (`limit`/`stopLimit`; 0.6.18 `market`, 0.7.0 `stop`, each by the trader's rules), `price`, `limitPrice` (stopLimit only, and then required), `qty`, `stopTicks`, `targetTicks`, `expireSec`, `riskDollars`, `setup` (1 to 40), `reason` (1 to 200), `confidence` (0 to 1); 0.6.0: `seatsRev` and `sizes` ("Group trading (0.6.0)"); 0.6.19: `dayStopDollars` (optional: "The day's profit stop (0.6.19)"), `dayLossDollars` (optional: "The day's loss stop (0.6.22)"); 0.7.0: `firstTicks`, `firstQty`, `secondTicks`, `secondQty`, `beTicks`, `timeStopSec`, `stopPrice`, `targetR`, `firstR`, `secondR`, `beR` (each optional: "Plan fields for the spec runner (0.7.0)") | one entry plan; checked, then by mode: logged, proposed or placed |
 | `skip` | `id`, `setup` (optional), `reason` | a decision not to trade; logged and shown |
 | `withdraw` | `id`, `reason` | expires an open proposal, cancels an unfilled entry |
 | `note` | `kind` (`look`, `thinking`, `lesson`, `notebook`, `status`), `text` (1 to 1,000) | display only, never the order path; the last 200 per agent are kept for pages that sign in later |
@@ -4608,8 +4608,8 @@ moves (never loosened, never at or through the last trade, at most one each 500 
 more, then left), the flat rule (a move only while the position is open), and `managed.txt` and the leg names across a restart
 (a first target that already filled is read from the legs: its other stops still move). The split's counts in fill order mean
 a part fill gives its first contracts to the first target; what earlier increments gave each bucket is read from the legs'
-names. `t1Qty`, `t2Qty` and `firstBe` are an agent's plan's only: the page's order with them is refused ("t1Qty, t2Qty and
-firstBe go on an agent's plan only"), and an agent's strategy is never a trail or a stop-limit stop ("an agent's managed exits
+names. `t1Qty`, `t2Qty`, `firstBe`, `stopAt` and the R levels (`t1R`, `t2R`, `t3R`, `beR`) are an agent's plan's only: the
+page's order with them is refused ("t1Qty, t2Qty, firstBe, stopAt and the R levels go on an agent's plan only"), and an agent's strategy is never a trail or a stop-limit stop ("an agent's managed exits
 are the split, thirds and break-even only"). v3 pages see these orders `by: "agent:<id>"` (never `"strategy"`), and the legs'
 `bucket`. Merge refuses an entry whose targets are by count (`StrategyShares` gives none). A time stop alone needs no Order
 Strategy: the entry is a plain bracket entry.
@@ -4621,6 +4621,29 @@ stop of plan <plan id> (<n> s after its fill) on <account>: flattened by its rul
 (comments to a ChartBridge before 0.7.0), so a restart keeps the clock and never fires it twice. Every agent flatten (the flat
 time, its own flatten, Kill all, the day stops, the time stop) now stops the managed entries' moves on that contract before it
 cancels their legs, as a page Flatten does.
+
+**The stop at a price** (Anthony 2026-12-03, "At the backtest's prices": "The stop stays exactly beyond the level and the target
+at the backtest's price, as the build scored them. A slipped fill carries a little more or less risk on that trade, but the levels
+the build is about stay where they are."). Each optional, a plain number:
+
+| key | what ChartBridge does |
+|---|---|
+| `stopPrice` | the stop at this price, not `stopTicks` from each fill: on its tick, the loose side (a long's stop on the tick at or under it, a short's at or over it), which a trade reaches exactly when it reaches `stopPrice`; on the loss side of the plan's `price` |
+| `targetR` | the target `targetR` times R from each fill, where R is that fill's distance to `stopPrice` (at least one tick); a level between two ticks goes to the tick beyond it, away from the entry, which a trade passes exactly when it passes the level |
+| `firstR`, `secondR` | the split's and thirds' targets the same way (with `firstTicks` and `firstQty`, `secondTicks` and `secondQty`) |
+| `beR` | break-even alone: the stop to its fill price once a trade is `beR` times R in the trade's favour, in whole ticks rounded up |
+
+Each R level goes beside its tick field (`targetTicks`, `firstTicks`, `secondTicks`, `beTicks`), which stays the planned
+distance every check reads (the risk, the size, `maxBracketTicks`, the order's name), and needs `stopPrice`; R levels go outward
+(`firstR` < `secondR` < `targetR`), and a split's targets with `stopPrice` are all in R or all in ticks. R levels are at most 100.
+A plan with `stopPrice` is a managed entry (Order Strategies on), its strategy carrying `stopAt` and `t1R`, `t2R`, `t3R`, `beR`
+(in `managed.txt`, so a restart prices a leg as the fill did). A fill at or through `stopPrice` (the entry slipped past it), or a
+trade in the last 2 seconds at or through the stop's tick, sends no stop through the market: that pair goes out at market at
+once (the Order Strategies' stop-already-traded exit), as the backtest's stop goes out on its next trade. Refusals, in plain words:
+"targetR, firstR, secondR and beR go with stopPrice", "stopPrice must be below the plan's price (the stop is on the loss
+side)" (above for a sell), "stopPrice must be a price above 0", "<key> must be a number above 0 and at most 100 (R)", "<key>
+needs <its tick field> (its planned distance)", "secondR must be beyond firstR", "targetR must be beyond firstR (the rest's
+target is the farthest)", "with stopPrice a split's targets are all in R or all in ticks", and never on a stop-limit.
 
 **Each fill to the agent.** The agent's `exec` adds `planId` (the plan of the trade ChartBridge booked the fill to: its entry's
 fill, its legs', its flat close, and a close made by hand on that trade, role `other`; null for a fill booked to no plan's

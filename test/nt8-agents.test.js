@@ -338,7 +338,7 @@ test('0.6.17 Kill all for the prop accounts: only agents whose every account is 
 });
 
 test('0.6.19 the day\'s profit stop: the plan\'s dayStopDollars, the smaller of it and the consistency mark off a funded account, the trader\'s own flatten, a stand-down until the roll', () => {
-  assert.match(acode, /"confidence", "seatsRev", "sizes", "dayStopDollars", "dayLossDollars", "firstTicks", "firstQty", "secondTicks", "secondQty", "beTicks", "timeStopSec" \} \},/, 'a plan may carry it; no other message does (0.6.22: dayLossDollars beside it; 0.7.0: the managed exits and the time stop)');
+  assert.match(acode, /"confidence", "seatsRev", "sizes", "dayStopDollars", "dayLossDollars", "firstTicks", "firstQty", "secondTicks", "secondQty", "beTicks", "timeStopSec", "stopPrice", "targetR", "firstR", "secondR", "beR" \} \},/, 'a plan may carry it; no other message does (0.6.22: dayLossDollars beside it; 0.7.0: the managed exits, the time stop and the stop at a price)');
   assert.strictEqual((acode.match(/"dayStopDollars"/g) || []).length, 2, 'the key is named twice: the plan\'s keys and where the plan is read');
   assert.match(acode, /if \(p\.BadDayStop \|\| \(p\.DayStopText != null && !\(p\.DayStop > 0 && p\.DayStop <= ChartBridgeAgents\.DayStopMax\)\)\)\s*return "dayStopDollars must be dollars above 0/, 'dollars above 0, bounded');
   const note = bodies(acode, 'NoteDayStop');
@@ -487,7 +487,7 @@ test('0.6.0 group trading: every single-account field is a seat\'s; the owner lo
 });
 
 test('0.6.0 group trading: the contract fields; the day file\'s #seat lines read before the comment skip (an older ChartBridge skips them)', () => {
-  assert.match(acode, /\{ "plan", new\[\] \{[^}]*"confidence", "seatsRev", "sizes", "dayStopDollars", "dayLossDollars", "firstTicks", "firstQty", "secondTicks", "secondQty", "beTicks", "timeStopSec" \} \}/);
+  assert.match(acode, /\{ "plan", new\[\] \{[^}]*"confidence", "seatsRev", "sizes", "dayStopDollars", "dayLossDollars", "firstTicks", "firstQty", "secondTicks", "secondQty", "beTicks", "timeStopSec", "stopPrice", "targetR", "firstR", "secondR", "beR" \} \}/);
   assert.match(acode, /\{ "flatten", new\[\] \{ "type", "account" \} \}/);
   assert.match(acode, /\{ "agentAccount", new\[\] \{ "type", "cid", "agent", "account", "group", "keepMode", "league" \} \}/);
   assert.match(acode, /internal const string SeatPrefix = "#seat\\t";/);
@@ -604,7 +604,7 @@ test('0.7.0 the spec runner\'s plan fields: a stop entry by the trader\'s rules,
   const ot = bodies(acode, 'OrderText');
   assert.match(ot, /\\"t1Qty\\":/); assert.match(ot, /\\"firstBe\\":true/); assert.match(ot, /\\"beAfter\\":"\)\.Append\(p\.BeTicks\)\.Append\(",\\"bePlus\\":0"\)/);
   const place = bodies(ocode, 'PlaceOrderLocked');
-  assert.match(place, /if \(strat\.AgentOnly && agent == null\) return "t1Qty, t2Qty and firstBe go on an agent's plan only/, 'the page can never send them');
+  assert.match(place, /if \(strat\.AgentOnly && agent == null\) return "t1Qty, t2Qty, firstBe, stopAt and the R levels go on an agent's plan only/, 'the page can never send them');
   assert.match(place, /if \(agent != null && \(strat\.TrailAfter > 0 \|\| strat\.BarTrail > 0 \|\| strat\.StopLimit >= 0\)\) return "an agent's managed exits are the split, thirds and break-even only";/);
   // the time stop: once per entry tag, the trader's own flatten on that seat (its own orders only), kept in the day file
   const ts = bodies(acode, 'CheckTimeStops');

@@ -63,7 +63,7 @@
   `test/pc-updater.test.js`: the allowed git subcommands, the box job's name, useHttpPath read before the one ask, the
   token only after a 404 or 401 and then through the Actions API, one place that asks for it and one that sends it.
 
-## ChartBridge 0.7.0 and chart 1.67.0 (2026-12-03): plan fields for the spec runner: a stop entry, managed exits, a time stop, each fill by plan id
+## ChartBridge 0.7.0 and chart 1.67.0 (2026-12-03): plan fields for the spec runner: a stop entry, managed exits, a time stop, the stop at a price, each fill by plan id
 
 In plain words: Bot-Lab's spec runner trades only what ChartBridge can place exactly as the backtest does (Bot-Lab law 9.2,
 "What trades live"). Its round 2 found that most of the library's builds need four things the agent channel did not have:
@@ -91,7 +91,15 @@ stays 0.6.2).
   places such a plan as its own agent Order Strategy entry (`CB#<tag> ag:<id> s<n> t<n> mx`): the per-pair legs, OCO, the
   stop moves (never loosened, never at or through the last trade, 500 ms apart, a rejected move tried once more), the flat
   rule and `managed.txt` across a restart are the Order Strategies' own. The strategy keys it uses for this, `t1Qty`,
-  `t2Qty` and `firstBe`, are refused from the page.
+  `t2Qty`, `firstBe`, `stopAt` and the R levels, are refused from the page.
+- **The stop at a price** (Anthony 2026-12-03, "At the backtest's prices": "The stop stays exactly beyond the level and the
+  target at the backtest's price, as the build scored them. A slipped fill carries a little more or less risk on that
+  trade, but the levels the build is about stay where they are."): `stopPrice` puts the stop at that price (on its tick,
+  the loose side) instead of `stopTicks` from each fill, and `targetR`, `firstR`, `secondR` and `beR` put the target, the
+  split's targets and break-even that many R from each fill, R being the fill's distance to `stopPrice` (a level between two
+  ticks to the tick beyond, away from the entry). The tick fields stay the planned distances every check reads, so the
+  size rule is unchanged. A fill at or through `stopPrice` goes out at market at once (no stop through the market), as the
+  backtest's stop goes out on its next trade. A plan with `stopPrice` is a managed entry (Order Strategies on).
 - **A time stop** (`timeStopSec`, 60 to 82800): the plan's position on each seat is closed this many seconds after that
   seat's trade opened (its first fill), by the trader's own flatten on that seat (its own orders cancelled, then a market
   close), once per entry. The day file keeps it (`#tstop`, `#tstopDone`: comments to an older ChartBridge), so a restart
@@ -102,13 +110,15 @@ stays 0.6.2).
   pages' `exec` is unchanged.
 - **The page** (chart 1.67.0): the Agent tab's rules gain the Stop entry switch, sent only to ChartBridge 0.7.0 or later.
 - **Tests**: `nt8/check/AgentHarness.cs` (`PlanFields028`: every refusal, the stop entry and its legs, the split, thirds with
-  a part fill, break-even, the time stop alone and on a split, each fill's plan id and commission, the agent channel
-  restarting with a managed entry open); `test/nt8-agents.test.js` (the source guards); `test/nt8-record.test.js` (every
-  add-on file but ChartBridge.cs, ChartBridgeAgents.cs, ChartBridgeStrategies.cs and ChartBridgeOrders.cs is the 0.6.27 file,
-  and the order path differs from 0.6.27 in exactly four listed lines); `test/agent.test.js` (the Stop entry switch); the
+  a part fill, break-even, the time stop alone and on a split, the stop at a price with its targets, split and break-even in
+  R from a slipped fill and a fill through it, each fill's plan id and commission, the agent channel restarting with a
+  managed entry open); `test/nt8-agents.test.js` (the source guards); `test/nt8-record.test.js` (every add-on file but
+  ChartBridge.cs, ChartBridgeAgents.cs, ChartBridgeStrategies.cs and ChartBridgeOrders.cs is the 0.6.28 file, and the order
+  path differs from 0.6.28 in exactly four listed lines); `test/agent.test.js` (the Stop entry switch); the
   fake bridge (`test/fake-v3.mjs`) checks the new fields with ChartBridge's words (it does not run the managed legs).
 - **Not built here, and why**: a stop-limit with managed exits, a trail of any kind for an agent, and a split by share: the
   spec runner has no build that needs them.
+
 ## chart 1.66.0 (2026-12-03): drawings per chart: a move follows on every chart, each chart its own layers, My levels in reach (page only, no F5)
 
 In plain words (Anthony 2026-12-03, a screenshot of his MNQ 1 min, NQ 1 hour and NQ 5 min panes: "hovering a fill shows

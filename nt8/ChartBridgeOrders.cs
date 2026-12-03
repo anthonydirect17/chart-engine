@@ -948,7 +948,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (off != null) return off;
                 string bad = ParseStrategy(strategyBody, out strat);
                 if (bad != null) return bad;
-                if (strat.AgentOnly && agent == null) return "t1Qty, t2Qty and firstBe go on an agent's plan only (send t1Share and the other shares)";   // 0.7.0
+                if (strat.AgentOnly && agent == null) return "t1Qty, t2Qty, firstBe, stopAt and the R levels go on an agent's plan only (send t1Share and the other shares)";   // 0.7.0
                 if (agent != null && (strat.TrailAfter > 0 || strat.BarTrail > 0 || strat.StopLimit >= 0)) return "an agent's managed exits are the split, thirds and break-even only";   // 0.7.0: never a trail or a stop-limit stop
                 bad = BarTrailPlaceProblem(root, strat, tick);   // next build: the bar trail's bars made now, or the plain reason they cannot be
                 if (bad != null) return bad;
