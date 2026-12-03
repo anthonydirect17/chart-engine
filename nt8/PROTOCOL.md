@@ -4678,9 +4678,31 @@ target", "firstCapR must be beyond firstMinR", never on a stop-limit, and Order 
 not held: "the Range 40 trail needs ChartBridge's own Range 40 bars for <root>, which hold from the session's first trade seen
 while running, or from a swing of more than 40 ticks each way: not yet (...)", "the ATR trail needs the session's own <n> minute
 bars for <root> from the session's first trade: ChartBridge did not see this session open and every trade since (it started,
-restarted or lost the feed after 18:00 New York)", and the same words for the nearest level's session levels. `welcome`'s
-`instruments` say it per root: `rangeBars` and `sessionBars` (*bool*: held now, or none seen yet between 17:00 and 18:00 New
-York, the session's first trade coming next), so a runner refuses those plans by name before it sends one. The strategy keys
+restarted or lost the feed after 18:00 New York)" (then, while it rebuilds them, "; its rebuild from NinjaTrader's history:
+<what it is doing>"), and the same words for the nearest level's session levels. `welcome`'s `instruments` say it per root:
+`rangeBars` and `sessionBars` (*bool*: held now, or none seen yet between 17:00 and 18:00 New York, the session's first trade
+coming next), and ChartBridge sends every agent a new `welcome` whenever either changes for a root (the session's open, a feed
+drop, a rebuild checked), so a runner refuses those plans by name before it sends one and takes them again when they hold.
+The run's first trade opens the session's bars when ChartBridge started listening before that session's 18:00, saw no feed
+drop since and the trade is within 5 minutes of 18:00. The pieces read a 0.25 tick only ("... go on a root with a 0.25 tick
+only").
+
+**The rebuild from NinjaTrader's history** (Anthony 2026-12-03: "why would we refuse it for the rest of the day just bc of a
+restart or a disconnection?"). After a start part way into a session or a feed drop, the first live trade asks NinjaTrader for
+the session's trades from its open (its own tick history, through the bars gate as the NQ tick file's final pull: the source that
+file is checked against, second by second, before the master day is kept), again every 2 minutes until it is decided. From the
+history's trades before the first live trade after the gap, ChartBridge builds the state there; from that state the history's
+trades and the live trades held since must give the very same bars over their overlap (every Range 40 bar, every 1 and 5 minute
+bar's end, close and ATR, and the levels at its end), with at least one closed bar of each kind. Then the bars are the
+history's to the gap and the live trades' since, held from that moment, and every running trail takes the moves it missed: the
+gap's trades through its own rule (a trail that a restart read back, from when its best was last saved in `managed.txt`), the
+level sent as any move, never at or through the last trade. Until then a running trail keeps its stop (one note per entry:
+"the bars its ... trail reads are lost"); a check that fails is an alarm and the pieces stay refused for the rest of the
+session. The ATR trail's best price waits too, and is rebuilt in order by that replay. A move handed off and let go
+(rejected, a disconnect, the position not open, not confirmed) keeps its level and is tried again at a later trade. A split's
+runner is armed by its first target's fill: the Range bars finished at or after that target's own execution time count (kept a
+minute), so a fill report that comes after the market data reads the right bars. A fill's time is its execution's own (else the
+root's last trade's), and the ATR trail's best starts from the trades at or after it. The strategy keys
 (`rangeTrail`, `rangeBehind`, `atrTrail`, `atrMult`, `t1MinR`, `t1CapR`, `t1Prior`, `restBare`) are refused from the page and
 kept in `managed.txt`. Stop moves keep every Order Strategies rule (never loosened, never at or through the last trade, 500 ms
 apart): a level due inside 500 ms of the last move goes out on the first trade after, which the engine moves at once (Anthony's
@@ -4688,7 +4710,10 @@ accepted difference). After a restart, the Range trail moves nothing until its b
 beyond the engine's), and the ATR trail moves nothing more that session; a first target picked after a feed drop since the open
 is picked from the prior day's levels alone, with an alarm. Proved in `check/AgentHarness.cs` (`PiecesFour`) against
 `check/engine-cases.txt`, made-up cases from Bot-Lab's model of this code (`tests/chartbridge_model.py`), which Bot-Lab proves
-against its engine trade for trade (`tests/test_specrunner_live_pieces_5.py`; the sha256 pinned on both sides).
+against its engine trade for trade (`tests/test_specrunner_live_pieces_5.py`; the sha256 pinned on both sides): every bar, ATR,
+level and pick on a tape with a 60 tick jump (phantom bars), the trails, a split's runner reported on time and late, a feed drop
+mid-trail with the history equal and with a trade a tick off, a start part way, a nearest-level target placed at a fill, and a
+restBare split read back after a restart.
 
 **Each fill to the agent.** The agent's `exec` adds `planId` (the plan of the trade ChartBridge booked the fill to: its entry's
 fill, its legs', its flat close, and a close made by hand on that trade, role `other`; null for a fill booked to no plan's

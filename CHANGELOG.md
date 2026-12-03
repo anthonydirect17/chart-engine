@@ -130,6 +130,18 @@ stays 0.6.2).
   Strategies' rules, the 500 ms between moves included. Proved against made-up cases from Bot-Lab's model of this code
   (`nt8/check/engine-cases.txt`, pinned by sha256; `AgentHarness.cs` `PiecesFour`: every bar, ATR, level and pick, and each
   trail's stop moves through the order path), the model proved there against the engine trade for trade.
+- **The rebuild from NinjaTrader's history** (Anthony 2026-12-03: "why would we refuse it for the rest of the day just bc of a
+  restart or a disconnection?"): after a start part way into a session or a feed drop, ChartBridge asks NinjaTrader for the
+  session's trades from its open (the tick history the NQ tick file is checked against), rebuilds the engine's bars and levels
+  from them, and trusts them only when, over their overlap with the live trades since, they give the very same bars (at least
+  one closed Range 40, 1 minute and 5 minute bar). Until then a running trail keeps its stop (a note per entry) and the pieces
+  stay refused by name; a failed check is an alarm for the rest of the session; once it passes, every running trail takes the
+  moves it missed. A new `welcome` goes to every agent whenever a root's `rangeBars` or `sessionBars` changes, and a ChartBridge
+  started before 18:00 holds the session's bars from its first trade.
+- **The order path's review of round 4, fixed**: a trail move let go keeps its level and is tried again (S1); a split's runner
+  reads the Range bars from its first target's own execution time (S2); the start before 18:00 and the new welcome (S3); a
+  fill's time from its execution (else the last trade's), and the ATR trail's best from the trades at or after it (N1, c); the
+  pieces refused on a root whose tick is not 0.25 (N2); one note per entry when its trail's bars are lost (N3).
 - **Not built here, and why**: a stop-limit with managed exits, a trail for an agent other than the engine's three above, an ATR
   trail on a split's runner, a Range trail of another size, and a split by share: the spec runner has no build that needs them.
 

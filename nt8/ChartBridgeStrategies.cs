@@ -620,6 +620,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             public double BarLevel;               // the bar trail's level from the last bar close (0: none yet); only ever tightens
             public bool RtArmed;                  // 0.7.0: the Range trail is armed (the engine's arm: 1R, or the split's first off)
             public double TrailBest;              // 0.7.0: the ATR trail's best price: from the last trade at the fill (the engine's: from the fill's own trade), each trade since
+            public double SinceEt;                // 0.7.0: after a restart, when its saved best was saved (New York wall seconds; 0: not known)
             public double FillEt;                 // 0.7.0: New York wall seconds when ChartBridge placed this pair (the ATR trail's first bar ends after it)
             public double TrailWant;              // 0.7.0: the Range or ATR trail's level due at its trade or bar (0: none), sent as soon as allowed
             public bool NotOpenSaid;              // review LOW 4: a move let go as the position is not open was logged (once until one is sent)
@@ -644,6 +645,9 @@ namespace NinjaTrader.NinjaScript.AddOns
             public bool SessionGuessed;           // 1.42: Session is the clock's or the latest trade's (no execution listed at the fill): its execution may correct it
             public string BarSaid;                // the bar trail's state the pages were last told (BarStateLocked's literal)
             public bool FirstOff;                 // 0.7.0 (firstBe): a bucket 1 target filled: every other pair's stop goes to its own fill
+            public double FirstOffEt = double.NaN; // 0.7.0 (the review, S2): that target's execution time (New York wall seconds), NaN until known
+            public bool FirstOffBarsDone;         // 0.7.0: the Range bars since it were given to the runner's trail (once)
+            public bool TrailLostSaid;            // 0.7.0 (the review, N3): the Warn that its trail's bars are lost went out (once until held again)
         }
 
         // StratLock guards the records and managed.txt's memory. It is a leaf: nothing else is locked and nothing is sent
@@ -810,7 +814,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (!double.IsNaN(s.FirstMinR))
             {
                 List<double> known = null;
-                double etNow = EtNowSeconds();
+                double etNow = FillEtOf(ChartBridgeServer.RootFor(br.Instrument));   // the review, N1: the market's clock, not the PC's
                 string kr = ChartBridgeServer.RootFor(br.Instrument);
                 lock (StratLock) { EngBars eb; if (kr != null && EngByRoot.TryGetValue(kr, out eb) && eb.Profile.Proven && !double.IsNaN(etNow)) known = eb.Profile.Known(etNow, s.FirstPrior, tick); }
                 double risk = RiskOf(s, incPrice, br.EntryIsBuy, tick);
@@ -830,6 +834,14 @@ namespace NinjaTrader.NinjaScript.AddOns
             // 0.7.0: a stop at a price the fill already passed (the fill slipped through it): the backtest's stop goes out on the next
             // trade, so the pair goes out at market now, as a stop already traded does
             if (!double.IsNaN(s.StopAt) && (br.EntryIsBuy ? sp >= incPrice - 1e-9 : sp <= incPrice + 1e-9)) through = true;
+            // 0.7.0 (the review, N1 and c): the fill's time from the execution (else the last trade's), and the ATR trail's best from
+            // the trades at or after it (the engine's: from the fill's own trade), else the last trade
+            double fillEtNow = FillEtOf(root), trailBest0 = lastFresh && last > 0 ? last : fill;
+            lock (StratLock)
+            {
+                EngBars eb0;
+                if (root != null && !double.IsNaN(fillEtNow) && EngByRoot.TryGetValue(root, out eb0)) { double b0 = eb0.BestSince(fillEtNow, br.EntryIsBuy); if (!double.IsNaN(b0)) trailBest0 = b0; }
+            }
             List<Order> send = new List<Order>();
             List<MPair> made = new List<MPair>();
             List<string> placed = new List<string>();
@@ -864,7 +876,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     foreach (Order leg in new[] { pair.Stop, pair.Target })
                         if (leg != null) { IdFor(leg); PairOfLeg[leg] = pair; LegBorn[leg] = now; Ours.Add(leg); send.Add(leg); }
                 }
-                made.Add(new MPair { K = k, F = filled, Qty = c, Fill = fill, Best = fill, Stop = pair.Stop, Target = pair.Target, FillEt = EtNowSeconds(), TrailBest = lastFresh && last > 0 ? last : fill });
+                made.Add(new MPair { K = k, F = filled, Qty = c, Fill = fill, Best = s.AtrTrail > 0 ? trailBest0 : fill, Stop = pair.Stop, Target = pair.Target, FillEt = fillEtNow, TrailBest = trailBest0 });   // an ATR trail's best (saved in managed.txt) is its trail's: a restart reads it back
                 placed.Add("k" + k + " " + c + (hasTarget ? " target " + CbJson.Num(tp) : ""));
             }
             bool revived;
@@ -942,6 +954,9 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             if (root == null || !(price > 0)) return;
             List<long[]> rtFin = null;            // 0.7.0: the engine's Range bars this trade finished
+            EngFill engAsk = null;                // 0.7.0: the backfill to ask NinjaTrader for (off StratLock, after it)
+            bool engTell = false;                 // 0.7.0 (the review, S3): the root's held bars changed: every agent a new welcome
+            List<string> lostSay = null;          // 0.7.0 (the review, N3): entries whose trail's bars were lost (one Warn each)
             EngAtr atrDone1 = null, atrDone5 = null;   // 0.7.0: the engine's ATR bars this trade completed
             EngBars eng = null;
             List<KeyValuePair<MPair, double>> due = null;
@@ -979,13 +994,17 @@ namespace NinjaTrader.NinjaScript.AddOns
                     if (!(had && d < was))
                     {
                         if (open) { if (gap) eng.Reset(); else eng.SessionOpen(d); }
-                        double tk = 0.25;
-                        long P = (long)Math.Floor(price / tk + 0.5), ms = (long)Math.Round(et * 1000);
-                        rtFin = eng.Range40.Trade(d, P);
-                        eng.LastFin = rtFin;
-                        if (eng.Atr1.Trade(d, ms, price)) atrDone1 = eng.Atr1;
-                        if (eng.Atr5.Trade(d, ms, price)) atrDone5 = eng.Atr5;
-                        eng.Profile.Trade(et, price, vol, tk);
+                        // 0.7.0 (the review, S3): the run's first trade is this session's open when ChartBridge started before the
+                        // session's 18:00, saw no feed drop since and the trade is within EngOpenSec of 18:00 (the open's first trades)
+                        else if (!had && !gap && et - (d * 86400.0 - 21600) <= EngOpenSec && RunStartEt() < d * 86400.0 - 21600) eng.SessionOpen(d);
+                        bool d1, d5;
+                        rtFin = eng.Trade(d, et, price, vol, out d1, out d5);
+                        if (d1) atrDone1 = eng.Atr1;
+                        if (d5) atrDone5 = eng.Atr5;
+                        if (!eng.Atr1.Proven || !eng.Atr5.Proven || !eng.Profile.Proven) engAsk = EngGapLocked(root, d, et, price, vol, now);   // 0.7.0: the backfill
+                        // 0.7.0 (the review, S3): a new welcome whenever the root's rangeBars or sessionBars changes
+                        bool[] told; bool rb = eng.Range40.Proven, sb = eng.Atr1.Proven && eng.Atr5.Proven && eng.Profile.Proven;
+                        if (!EngTold.TryGetValue(root, out told) || told[0] != rb || told[1] != sb) { EngTold[root] = new[] { rb, sb }; engTell = true; }
                     }
                     List<TrailBars> list;
                     if (!(had && d < was) && BarsByRoot.TryGetValue(root, out list))   // a late trade of an earlier session builds nothing
@@ -1010,13 +1029,28 @@ namespace NinjaTrader.NinjaScript.AddOns
                     foreach (MPair p in m.Pairs)
                     {
                         if (!m.NoMoves && (m.S.RangeTrail > 0 || m.S.AtrTrail > 0)) TrailDue(m, p, price, rtFin, m.S.AtrTrail == 5 ? atrDone5 : atrDone1);   // 0.7.0, pieces 4: before this trade's best
+                        if (eng != null && !m.NoMoves && (m.S.RangeTrail > 0 || m.S.AtrTrail > 0))
+                        {
+                            bool held = m.S.RangeTrail > 0 ? eng.Range40.Proven : (m.S.AtrTrail == 5 ? eng.Atr5 : eng.Atr1).Proven;
+                            if (!held && !m.TrailLostSaid)
+                            {
+                                m.TrailLostSaid = true;
+                                if (lostSay == null) lostSay = new List<string>();
+                                lostSay.Add("Order Strategy entry CB#" + m.Tag + ": the bars its " + (m.S.RangeTrail > 0 ? "Range 40" : "ATR") + " trail reads are lost (a start or a feed drop part way into the session): its stop stays where it is until they are rebuilt from NinjaTrader's history and checked");
+                            }
+                            else if (held) m.TrailLostSaid = false;
+                        }
                         if (m.Buy ? price > p.Best : price < p.Best) { p.Best = price; moved = true; }
-                        if (p.TrailBest == 0 || (m.Buy ? price > p.TrailBest : price < p.TrailBest)) p.TrailBest = price;
+                        // the ATR trail's best: not while the root's session bars are not ChartBridge's own (the backfill replays those
+                        // trades in order once they are, EngReplayTrade)
+                        if ((eng == null || (eng.Atr1.Proven && eng.Atr5.Proven)) && (p.TrailBest == 0 || (m.Buy ? price > p.TrailBest : price < p.TrailBest))) p.TrailBest = price;
                         if (m.NoMoves || m.Paused || !Enabled || !StrategiesOn) continue;
                         double level;
                         if (MoveDue(m, p, price, now, out level))
                         {
-                            if (p.TrailWant != 0 && !Tighter(m.Buy, p.TrailWant, level)) p.TrailWant = 0;   // 0.7.0: the trail's level goes with it
+                            // 0.7.0 (the review, S1): the trail's level stays in TrailWant when the move is handed off, so a move let go
+                            // (rejected, a disconnect, the position not open, unconfirmed) is tried again at a later trade, not at the next
+                            // bar; MoveDue skips it once the stop is there, and TrailDue replaces it only with a tighter one
                             p.Pending = level; p.PendingAt = now; p.LastMoveMs = now;
                             if (due == null) due = new List<KeyValuePair<MPair, double>>();
                             due.Add(new KeyValuePair<MPair, double>(p, level));
@@ -1025,7 +1059,13 @@ namespace NinjaTrader.NinjaScript.AddOns
                     if (moved) { if (touched == null) touched = new List<MEntry>(); touched.Add(m); }
                 }
             }
-            } finally { if (ended) SaveManagedSoon(true); }   // review HIGH 1: an ended bar trail is saved at once ("barEnded"), also on the early return
+            } finally
+            {
+                if (ended) SaveManagedSoon(true);
+                if (engAsk != null) EngAsk(engAsk);
+                if (engTell) { try { ChartBridgeAgents.EngineBarsChanged(); } catch (Exception) { } }
+                if (lostSay != null) foreach (string w in lostSay) Warn(w);
+            }   // review HIGH 1: an ended bar trail is saved at once ("barEnded"), also on the early return
             if (touched != null) SaveManagedSoon(false);   // the best price: at most once a second
             if (barTell != null) foreach (MEntry m in barTell) ManagedChanged(m, false);   // the bar trail's state changed (building, on, not proven yet, ended)
             if (due == null) return;
@@ -1055,6 +1095,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             private bool have, synced, curOwn;
             private long day, op0, hi, lo, cl, syncDay = long.MinValue, sMin, sMax, sPeak, sTrough;
             public EngRange(int r) { R = r; }
+            public EngRange Clone() { return (EngRange)MemberwiseClone(); }   // value fields only
             public bool Proven { get { return synced; } }
             public void Reset() { have = false; synced = false; curOwn = false; syncDay = long.MinValue; }
             public void SessionOpen(long d) { have = false; synced = true; syncDay = d; }
@@ -1108,6 +1149,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             private double o, h, l, c, prevC, sum, atr;
             private int n;
             public EngAtr(int minutes) { Span = minutes * 60000L; }
+            public EngAtr Clone() { return (EngAtr)MemberwiseClone(); }   // value fields only
             public bool Proven { get { return own; } }
             public void Reset() { own = false; have = false; n = 0; }
             public void SessionOpen(long d) { own = true; have = false; n = 0; day = d; }
@@ -1139,9 +1181,10 @@ namespace NinjaTrader.NinjaScript.AddOns
             public const long RthOpen = 34200, IbEnd = 37800, RthEnd = 57600;   // 09:30, 10:30, 16:00 New York (seconds of the day)
             private bool own;
             private double pv, v, onH = double.NaN, onL = double.NaN, ibH = double.NaN, ibL = double.NaN;
-            private readonly Dictionary<long, long> rows = new Dictionary<long, long>();
+            private Dictionary<long, long> rows = new Dictionary<long, long>();
             private long rlo, rhi, maxv, poc = long.MinValue;
-            private readonly HashSet<long> tied = new HashSet<long>();
+            private HashSet<long> tied = new HashSet<long>();
+            public EngProfile Clone() { EngProfile c = (EngProfile)MemberwiseClone(); c.rows = new Dictionary<long, long>(rows); c.tied = new HashSet<long>(tied); return c; }
             public bool Proven { get { return own; } }
             public void Reset() { own = false; Clear(); }
             public void SessionOpen() { own = true; Clear(); }
@@ -1180,10 +1223,39 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         internal sealed class EngBars
         {
-            public readonly EngRange Range40 = new EngRange(40);
-            public readonly EngAtr Atr1 = new EngAtr(1), Atr5 = new EngAtr(5);
-            public readonly EngProfile Profile = new EngProfile();
+            public EngRange Range40 = new EngRange(40);
+            public EngAtr Atr1 = new EngAtr(1), Atr5 = new EngAtr(5);
+            public EngProfile Profile = new EngProfile();
             public List<long[]> LastFin;     // the Range bars the root's last trade finished (a split's arm may come with that trade)
+            public EngBars Clone() { return new EngBars { Range40 = Range40.Clone(), Atr1 = Atr1.Clone(), Atr5 = Atr5.Clone(), Profile = Profile.Clone() }; }
+            // 0.7.0 (the review, S2 and c): the last RecentSec seconds' finished Range bars and trades, each with its trade's time, so a
+            // fill report that comes after the market data reads what came at or after the fill's own execution time
+            public const double RecentSec = 60;
+            private readonly List<double[]> recentFin = new List<double[]>(), recentTrades = new List<double[]>();
+            public List<long[]> FinSince(double et) { return recentFin.Where(x => x[0] >= et).Select(x => new[] { (long)x[1], (long)x[2], (long)x[3], (long)x[4] }).ToList(); }
+            // the best price (highest for a buy) of the trades at or after et, NaN with none
+            public double BestSince(double et, bool buy) { double b = double.NaN; foreach (double[] x in recentTrades) if (x[0] >= et && (double.IsNaN(b) || (buy ? x[1] > b : x[1] < b))) b = x[1]; return b; }
+            private void Recent(double et, double price, List<long[]> fin)
+            {
+                recentTrades.Add(new[] { et, price });
+                if (fin != null) foreach (long[] q in fin) recentFin.Add(new double[] { et, q[0], q[1], q[2], q[3] });
+                while (recentTrades.Count > 0 && recentTrades[0][0] < et - RecentSec) recentTrades.RemoveAt(0);
+                while (recentFin.Count > 0 && recentFin[0][0] < et - RecentSec) recentFin.RemoveAt(0);
+            }
+            // One trade in (d its session, et New York wall seconds): the Range bars it finished (own ones), and whether it completed a
+            // 1 and a 5 minute bar (StrategyTrade's feed, one place).
+            public List<long[]> Trade(long d, double et, double price, long vol, out bool done1, out bool done5)
+            {
+                const double tk = 0.25;
+                long P = (long)Math.Floor(price / tk + 0.5), ms = (long)Math.Round(et * 1000);
+                List<long[]> fin = Range40.Trade(d, P);
+                LastFin = fin;
+                done1 = Atr1.Trade(d, ms, price);
+                done5 = Atr5.Trade(d, ms, price);
+                Profile.Trade(et, price, vol, tk);
+                Recent(et, price, fin);
+                return fin;
+            }
             public void Reset() { Range40.Reset(); Atr1.Reset(); Atr5.Reset(); Profile.Reset(); LastFin = null; }
             public void SessionOpen(long d) { Range40.SessionOpen(d); Atr1.SessionOpen(d); Atr5.SessionOpen(d); Profile.SessionOpen(); }
         }
@@ -1203,6 +1275,237 @@ namespace NinjaTrader.NinjaScript.AddOns
             long tod = ((long)Math.Floor(et)) % 86400;
             return tod >= 61200 && tod < 64800;
         }
+
+
+        // ---------------------------------------------------------- 0.7.0: the backfill of the engine's own bars (Anthony 2026-12-03)
+        // Anthony on a refusal for the rest of the session after a restart: "why would we refuse it for the rest of the day just bc
+        // of a restart or a disconnection?". After a start part way into a session, or a feed drop (the session's bars and levels
+        // not ChartBridge's own), the first live trade asks NinjaTrader for the session's trades from its open (NinjaTrader's own
+        // tick history: the source the NQ tick file's final pull is checked against, second by second, before the master day is
+        // kept). From them the Range 40 bars, the 1 and 5 minute bars with their ATR(14) and the session's levels are built exactly
+        // as from live trades, and checked before they are trusted: from the same state at the first live trade after the gap, the
+        // history's trades and the live trades held since must give the very same bars over their overlap (every Range 40 bar, every
+        // 1 and 5 minute bar's close, high, low and ATR, and the levels at its end), with at least one closed bar of each kind in it.
+        // Until then (asked again every EngFillEveryMs while the overlap is too short), and for the rest of the session when the
+        // check fails (an alarm), the pieces stay refused by name and a running trail keeps its stop. Once it passes, the bars are
+        // the history's to the gap and the live trades' since, and every running trail takes the moves it missed (the trades of the
+        // gap, through its own rule), sent as any move. The history source is a hook (EngHistory): NinjaTrader's tick request
+        // through the gate (ChartBridge.cs), or the harness's.
+        public const double EngFillEveryMs = 120000;
+        public const double EngOpenSec = 300;   // the review, S3: a first trade this long after 18:00 at most is the session's open
+        private static readonly Dictionary<string, bool[]> EngTold = new Dictionary<string, bool[]>();   // StratLock: {rangeBars, sessionBars} last said
+        public static Func<double> RunStartEtForHarness;   // test hook: when this run began listening (New York wall seconds)
+        private static double RunStartEt() { Func<double> h = RunStartEtForHarness; double v = h != null ? h() : ChartBridgeServer.ListeningSinceEt; return double.IsNaN(v) ? double.PositiveInfinity : v; }
+        public const int EngFillHeldMax = 3000000;
+        internal sealed class EngFill
+        {
+            public string Root;
+            public long Day;
+            public double FromEt, OpenEt;             // the first live trade after the gap; the session's open (18:00 New York)
+            public readonly List<double[]> Held = new List<double[]>();   // {et, price, volume} of every live trade since FromEt
+            public bool InFlight, Done;
+            public double AskedMs = double.MinValue;
+            public int Asks;
+            public string Failed, State = "asking NinjaTrader for the session's trades";
+        }
+        private static readonly Dictionary<string, EngFill> EngFills = new Dictionary<string, EngFill>();   // StratLock
+        // (root, from et, to et, answer(trades {et, price, volume} oldest first, or null with why)); null: EngHistoryAsk, NinjaTrader's
+        public static Action<string, double, double, Action<List<double[]>, string>> EngHistory;
+
+        // StratLock held, a live trade while the root's session bars are not its own: kept, and the fill to ask returned when due.
+        private static EngFill EngGapLocked(string root, long d, double et, double price, long vol, double now)
+        {
+            EngFill f;
+            if (!EngFills.TryGetValue(root, out f) || f.Day != d || f.Done)
+            {
+                f = new EngFill { Root = root, Day = d, FromEt = et, OpenEt = d * 86400.0 - 21600 };
+                EngFills[root] = f;
+            }
+            if (f.Failed != null) return null;
+            if (f.Held.Count >= EngFillHeldMax) { f.Failed = "over " + EngFillHeldMax + " live trades held while it waited"; f.State = "failed: " + f.Failed; return null; }
+            f.Held.Add(new[] { et, price, vol });
+            if (f.InFlight || now - f.AskedMs < EngFillEveryMs) return null;
+            f.InFlight = true; f.AskedMs = now; f.Asks++;
+            return f;
+        }
+
+        private static void EngAsk(EngFill f)
+        {
+            Action<string, double, double, Action<List<double[]>, string>> h = EngHistory ?? EngHistoryAsk;
+            double to;
+            lock (StratLock) to = f.Held.Count > 0 ? f.Held[f.Held.Count - 1][0] : f.FromEt;
+            try { h(f.Root, f.OpenEt, to, (trades, why) => EngAnswer(f, trades, why)); }
+            catch (Exception ex) { EngAnswer(f, null, "the request failed: " + ex.Message); }
+        }
+
+        // The answer: checked, then trusted or not (see above). Off NinjaTrader's thread.
+        internal static void EngAnswer(EngFill f, List<double[]> hist, string why)
+        {
+            string alarm = null, said = null;
+            bool changed = false;
+            lock (StratLock)
+            {
+                f.InFlight = false;
+                EngFill cur;
+                if (!EngFills.TryGetValue(f.Root, out cur) || cur != f || f.Done || f.Failed != null) return;
+                if (why != null || hist == null) { f.State = "NinjaTrader's history not had (" + (why ?? "no answer") + "); asked again in " + (EngFillEveryMs / 1000) + " s"; return; }
+                double tr = f.FromEt;
+                List<double[]> h = hist.Where(x => x[0] >= f.OpenEt && SessionDay(x[0]) == f.Day).ToList();
+                double th = h.Count > 0 ? h[h.Count - 1][0] : double.NaN;
+                if (h.Count == 0 || !(th >= tr)) { f.State = "NinjaTrader's history does not reach the live trades yet; asked again in " + (EngFillEveryMs / 1000) + " s"; return; }
+                // the state at the gap: the history's trades before the first live trade after it
+                EngBars at = new EngBars();
+                at.SessionOpen(f.Day);
+                bool d1, d5;
+                int i = 0;
+                for (; i < h.Count && h[i][0] < tr; i++) at.Trade(f.Day, h[i][0], h[i][1], (long)h[i][2], out d1, out d5);
+                List<string> fromHist = EngOverlap(at.Clone(), f.Day, h.Skip(i), th), fromLive = EngOverlap(at.Clone(), f.Day, f.Held, th);
+                int r = fromHist.Count(x => x[0] == 'r'), a1 = fromHist.Count(x => x.StartsWith("a1")), a5 = fromHist.Count(x => x.StartsWith("a5"));
+                if (r < 1 || a1 < 1 || a5 < 1)
+                {
+                    f.State = "checking: the overlap of NinjaTrader's history and the live trades holds " + r + " Range 40, " + a1 + " 1 minute and " + a5 + " 5 minute bar(s) (one of each needed); asked again in " + (EngFillEveryMs / 1000) + " s";
+                    return;
+                }
+                int bad = -1;
+                for (int q = 0; q < Math.Max(fromHist.Count, fromLive.Count); q++)
+                    if (q >= fromHist.Count || q >= fromLive.Count || fromHist[q] != fromLive[q]) { bad = q; break; }
+                if (bad >= 0)
+                {
+                    f.Failed = "NinjaTrader's history and the live trades differ over their overlap (" + (bad < fromHist.Count ? fromHist[bad] : "none") + " against " + (bad < fromLive.Count ? fromLive[bad] : "none") + ")";
+                    f.State = "failed: " + f.Failed;
+                    f.Held.Clear();
+                    alarm = f.Root + ": the engine's own bars could not be rebuilt from NinjaTrader's history: " + f.Failed + "; the Range 40 trail, the ATR trail and the first target at the nearest level stay refused this session, and a running trail keeps its stop";
+                    changed = true;
+                }
+                else
+                {
+                    // trusted: the history's to the gap, the live trades since; every running trail takes the moves it missed
+                    EngBars eb = at.Clone();
+                    List<KeyValuePair<MEntry, MPair>> trails = new List<KeyValuePair<MEntry, MPair>>();
+                    foreach (MEntry m in ManagedByTag.Values)
+                        if (m.Root == f.Root && m.S != null && !m.NoMoves && (m.S.RangeTrail > 0 || m.S.AtrTrail > 0))
+                            foreach (MPair p in m.Pairs) trails.Add(new KeyValuePair<MEntry, MPair>(m, p));
+                    foreach (KeyValuePair<MEntry, MPair> mp in trails)
+                        if (mp.Value.FillEt > 0 && mp.Value.FillEt < tr)
+                        {
+                            // its best again from the fill's own trade (the last of the history at or before its fill), then in order
+                            double at0 = double.NaN;
+                            foreach (double[] x in h) { if (x[0] > mp.Value.FillEt) break; at0 = x[1]; }
+                            mp.Value.TrailBest = double.IsNaN(at0) ? mp.Value.Fill : at0;
+                        }
+                    EngBars replay = new EngBars();
+                    replay.SessionOpen(f.Day);
+                    for (int k = 0; k < h.Count && h[k][0] < tr; k++) EngReplayTrade(replay, f.Day, h[k], trails, true);
+                    foreach (double[] x in f.Held) { EngReplayTrade(replay, f.Day, x, trails, false); bool e1, e5; eb.Trade(f.Day, x[0], x[1], (long)x[2], out e1, out e5); }
+                    EngByRoot[f.Root] = eb;
+                    f.Done = true; f.Held.Clear();
+                    f.State = "done: rebuilt from NinjaTrader's history (from " + EtClock(f.OpenEt) + ", the gap at " + EtClock(tr) + ") and checked over " + r + " Range 40, " + a1 + " 1 minute and " + a5 + " 5 minute bar(s)";
+                    said = f.Root + ": the engine's own bars rebuilt from NinjaTrader's history and checked against the live trades (" + r + " Range 40, " + a1 + " 1 minute and " + a5 + " 5 minute bar(s) the same): the trails and the nearest level run again";
+                    changed = true;
+                }
+            }
+            if (alarm != null) Alarm(alarm);
+            if (said != null) ChartBridgeServer.Log(said);
+        }
+
+        private static string EtClock(double et) { long s = ((long)Math.Floor(et)) % 86400; return (s / 3600).ToString("00", CultureInfo.InvariantCulture) + ":" + (s / 60 % 60).ToString("00", CultureInfo.InvariantCulture) + ":" + (s % 60).ToString("00", CultureInfo.InvariantCulture); }
+
+        // The bars a run of trades (up to et `to`) finishes from a state, as text: every Range 40 bar ("r o h l c" in ticks), every 1
+        // and 5 minute bar ("a1|a5 end close high-low-free ATR"), then the levels known at the end ("k ..."). Two equal lists: the same bars.
+        private static List<string> EngOverlap(EngBars b, long d, IEnumerable<double[]> trades, double to)
+        {
+            List<string> o = new List<string>();
+            double last = double.NaN;
+            foreach (double[] x in trades)
+            {
+                if (x[0] > to) break;
+                bool d1, d5;
+                List<long[]> fin = b.Trade(d, x[0], x[1], (long)x[2], out d1, out d5);
+                if (fin != null) foreach (long[] q in fin) o.Add("r " + q[0] + " " + q[1] + " " + q[2] + " " + q[3]);
+                if (d1) o.Add("a1 " + b.Atr1.DoneEnd + " " + R17(b.Atr1.DoneClose) + " " + R17(b.Atr1.DoneAtr));
+                if (d5) o.Add("a5 " + b.Atr5.DoneEnd + " " + R17(b.Atr5.DoneClose) + " " + R17(b.Atr5.DoneAtr));
+                last = x[0];
+            }
+            if (!double.IsNaN(last)) o.Add("k " + string.Join(";", b.Profile.Known(last, new double[0], 0.25).Select(R17)));
+            return o;
+        }
+        private static string R17(double v) { return double.IsNaN(v) ? "none" : v.ToString("R", CultureInfo.InvariantCulture); }
+
+        // A trade of the gap (hist: from NinjaTrader's history, before the first live trade after it; else a live trade held since)
+        // through every running trail's own rule, as StrategyTrade would have, on the rebuilt bars: the level each would have moved
+        // to waits in TrailWant (MoveDue sends it at the next live trade, never at or through it). A pair placed after this trade, or
+        // one a restart recovered reads from when its best was last saved (managed.txt), or, with none, only the live trades since.
+        private static void EngReplayTrade(EngBars b, long d, double[] x, List<KeyValuePair<MEntry, MPair>> trails, bool hist)
+        {
+            bool d1, d5;
+            List<long[]> fin = b.Trade(d, x[0], x[1], (long)x[2], out d1, out d5);
+            foreach (KeyValuePair<MEntry, MPair> mp in trails)
+            {
+                MPair p = mp.Value;
+                double since = p.FillEt > 0 ? p.FillEt : p.SinceEt;   // after a restart: from its best's save
+                if (hist ? !(since > 0 && x[0] > since) : (since > 0 && x[0] <= since)) continue;
+                TrailDue(mp.Key, p, x[1], fin, mp.Key.S.AtrTrail == 5 ? (d5 ? b.Atr5 : null) : (d1 ? b.Atr1 : null));
+                if (p.TrailBest == 0 || (mp.Key.Buy ? x[1] > p.TrailBest : x[1] < p.TrailBest)) p.TrailBest = x[1];
+            }
+        }
+
+        // 0.7.0 (the review, N1): a fill's New York time: its execution's own (while it is delivered), else the root's last trade's,
+        // else the PC's clock.
+        private static double FillEtOf(string root)
+        {
+            double x = ChartBridgeServer.ExecUtcMs;
+            if (!double.IsNaN(x)) return ChartBridgeTime.EtSeconds(new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMilliseconds(x));
+            lock (StratLock) { double v; if (root != null && RootLastEt.TryGetValue(root, out v)) return v; }
+            return EtNowSeconds();
+        }
+
+        // 0.7.0, the live pieces 4 (ChartBridgeOrders.EngFill, Anthony 2026-12-03): the root's session trades from NinjaTrader's own tick
+        // history, from fromEt to toEt (New York wall seconds), as the NQ tick file's final pull asks (1 tick, Last, the trading hours,
+        // this contract's own data) through the same gate, off NinjaTrader's thread (one pass on its thread, as BuildTickDay). answer:
+        // ({et, price, volume} oldest first, null), or (null, why) when not had now (busy gate, refused, no answer); the caller asks again.
+        public static void EngHistoryAsk(string root, double fromEt, double toEt, Action<List<double[]>, string> answer)
+        {
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    Instrument inst = ChartBridgeServer.ServedInstrumentFor(root);
+                    if (inst == null || inst.MasterInstrument == null) { answer(null, root + " is not served now"); return; }
+                    TimeZoneInfo ntZone = NinjaTrader.Core.Globals.GeneralOptions.TimeZoneInfo;
+                    DateTime epoch = new DateTime(1970, 1, 1);
+                    DateTime fromUtc = TimeZoneInfo.ConvertTimeToUtc(epoch.AddSeconds(fromEt), ChartBridgeTime.Eastern);
+                    DateTime fromNt = TimeZoneInfo.ConvertTimeFromUtc(fromUtc, ntZone), toNt = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow.AddMinutes(ChartBridgeServer.TickToMarginMinutes), ntZone);
+                    BarsTicket t = new BarsTicket();
+                    string busy = ChartBridgeServer.GateBars("engine bars " + root, inst, fromNt, toNt, ChartBridgeBars.Request1sTimeoutMs, null, t, bars =>
+                    {
+                        List<double[]> o = new List<double[]>(bars.Count);
+                        for (int i = 0; i < bars.Count; i++)
+                        {
+                            double price = bars.GetClose(i);
+                            if (!(price > 0)) continue;
+                            double et = ChartBridgeTime.EtSeconds(ChartBridgeTime.ToUtc(bars.GetTime(i)));
+                            if (et >= fromEt && et <= toEt) o.Add(new[] { et, price, (double)bars.GetVolume(i) });
+                        }
+                        return o;
+                    });
+                    if (busy != null) { answer(null, "the gate is busy: " + busy); return; }
+                    System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+                    long giveUpMs = (long)ChartBridgeBars.QueueWaitMs + ChartBridgeBars.Request1sTimeoutMs + ChartBridgeServer.AnswerCopyMs + 5000;
+                    while (!t.Done.Wait(50))
+                    {
+                        if (!t.Started && sw.ElapsedMilliseconds > ChartBridgeBars.QueueWaitMs && ChartBridgeServer.GateBarsWithdraw(t)) { answer(null, "it waited at the gate"); return; }
+                        if (sw.ElapsedMilliseconds > giveUpMs) { answer(null, "no answer from the gate"); return; }
+                    }
+                    if (t.Error != null) { answer(null, t.Error); return; }
+                    List<double[]> got = t.Built as List<double[]>;
+                    answer(got, got == null ? "no trades came back" : null);
+                }
+                catch (Exception ex) { answer(null, ex.Message); }
+            });
+        }
+
+        // For the agent channel's refusals and /diag: what the backfill is doing for the root (null: nothing).
+        internal static string EngFillState(string root) { lock (StratLock) { EngFill f; return EngFills.TryGetValue(root ?? "", out f) ? f.State : null; } }
 
         // ---------------------------------------------------------- the bar trail's bars (next build)
         // Per root and bar kind (Anthony 2026-11-01: "any bar timeframe"): minute bars of any size that divides the hour, and
@@ -1382,6 +1685,18 @@ namespace NinjaTrader.NinjaScript.AddOns
         internal static void StrategyExecution(string account, Order order, string orderId, DateTime time)
         {
             if (managedCount == 0 || string.IsNullOrEmpty(account) || (order == null && string.IsNullOrEmpty(orderId))) return;
+            // 0.7.0 (the review, S2): a split's first target's execution time, for its runner's Range trail (FirstOffMoves)
+            MEntry first = null;
+            lock (StratLock)
+                foreach (MEntry m in ManagedByTag.Values)
+                    if (m.S != null && m.S.FirstBe && m.S.RangeTrail > 0 && double.IsNaN(m.FirstOffEt) && m.Pairs.Any(p => p.K == 1 && p.Target != null &&
+                            (object.ReferenceEquals(p.Target, order) || (!string.IsNullOrEmpty(orderId) && p.Target.OrderId == orderId))))
+                        {
+                            try { m.FirstOffEt = ChartBridgeTime.EtSeconds(ChartBridgeTime.ToUtc(time)); } catch (Exception) { }
+                            if (m.FirstOff) first = m;
+                            break;
+                        }
+            if (first != null) FirstOffMoves(first);
             MEntry hit = null;
             lock (StratLock)
                 foreach (MEntry m in ManagedByTag.Values)
@@ -1876,12 +2191,15 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (m.NoMoves || m.Paused) return;
                 EngBars eb = null;
                 if (m.S != null && m.S.RangeTrail > 0) EngByRoot.TryGetValue(m.Root, out eb);
+                // 0.7.0 (the review, S2): the runner's Range trail is armed by this fill; the Range bars finished at or after the first
+                // target's execution time count (the engine's rule: by the first's fill trade or later), from the root's recent bars,
+                // once; with no execution time yet none (it comes with the execution, StrategyExecution; later bars come with their trades)
+                List<long[]> fins = null;
+                if (eb != null && m.FirstOff && !double.IsNaN(m.FirstOffEt) && !m.FirstOffBarsDone) { fins = eb.FinSince(m.FirstOffEt); m.FirstOffBarsDone = true; }
                 foreach (MPair p in m.Pairs)
                 {
                     double level;
-                    // 0.7.0: the runner's Range trail is armed by this fill; the Range bars its trade finished count (the engine's rule:
-                    // bars finished by the first's fill trade or later), read from the root's last trade
-                    if (m.S != null && m.S.RangeTrail > 0) TrailDue(m, p, last, eb != null ? eb.LastFin : null, null);
+                    if (m.S != null && m.S.RangeTrail > 0) TrailDue(m, p, last, fins, null);
                     if (MoveDue(m, p, last, now, out level)) { p.Pending = level; p.PendingAt = now; p.LastMoveMs = now; due.Add(new KeyValuePair<MPair, double>(p, level)); }
                 }
             }
@@ -2084,7 +2402,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     double saved;
                     if (line == null || !line.Best.TryGetValue("f" + l.F + "k" + l.K, out saved)) saved = l.P;
                     if (hl != null) saved = buy ? Math.Max(saved, hl[0]) : Math.Min(saved, hl[1]);
-                    m.Pairs.Add(p = new MPair { K = l.K, F = l.F, Qty = l.Q, Fill = l.P, Best = saved });
+                    m.Pairs.Add(p = new MPair { K = l.K, F = l.F, Qty = l.Q, Fill = l.P, Best = saved, TrailBest = saved, SinceEt = line != null ? ChartBridgeTime.EtSeconds(new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMilliseconds(line.At)) : 0 });   // 0.7.0: the ATR trail's best from the saved best (its fill time is not kept: FillEt 0, EngReplayTrade)
                 }
                 if (l.Role == "stop") p.Stop = l.Order; else p.Target = l.Order;
             }
@@ -2320,7 +2638,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         private static void ClearStrategies()
         {
-            lock (StratLock) { ManagedByTag.Clear(); ManagedLines.Clear(); SinceStart.Clear(); BarsByRoot.Clear(); RootSession.Clear(); RootLastEt.Clear(); BarGapSince.Clear(); EngByRoot.Clear(); BarKindsPlacing.Clear(); RecentlyDone.Clear(); managedCount = 0; managedReadFailed = false; saveDirty = false; saveFailed = null; lastSaveMs = 0; }
+            lock (StratLock) { ManagedByTag.Clear(); ManagedLines.Clear(); SinceStart.Clear(); BarsByRoot.Clear(); RootSession.Clear(); RootLastEt.Clear(); BarGapSince.Clear(); EngByRoot.Clear(); EngFills.Clear(); EngTold.Clear(); BarKindsPlacing.Clear(); RecentlyDone.Clear(); managedCount = 0; managedReadFailed = false; saveDirty = false; saveFailed = null; lastSaveMs = 0; }
         }
 
         // LoadPlans (a pool thread, at start, before plansLoaded is set): read the lines into memory.

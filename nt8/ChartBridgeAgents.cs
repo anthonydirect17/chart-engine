@@ -253,6 +253,9 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         public static bool Enabled { get { return Volatile.Read(ref agents).Length > 0; } }
         public static ChartBridgeAgent[] All() { return Volatile.Read(ref agents); }
+        // 0.7.0, the live pieces 4: the engine's own bars of a root became ChartBridge's again (the backfill's check passed) or its
+        // check failed: every agent its welcome again (instruments' rangeBars and sessionBars).
+        public static void EngineBarsChanged() { foreach (ChartBridgeAgent a in All() ?? new ChartBridgeAgent[0]) a.WelcomeAgain(); }
 
         // 0.5.8: a group, rules or limits change: every agent its accountState again (when it changed).
         // 0.6.0: and a group's membership: each agent on a group reads its seats again (seatsRev up, welcome) first.
@@ -4364,6 +4367,13 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             bool range = p.RangeTicks > 0 || p.RangeBehind >= 0, atr = p.AtrMinutes > 0 || !double.IsNaN(p.AtrMult);
             string root = (p.Root ?? "").ToUpperInvariant();
+            if (range || atr || p.LevelPick)
+            {
+                // the review, N2: the engine's bars and levels are built on a 0.25 tick (NQ, MNQ, ES, MES)
+                Instrument ti = ChartBridgeServer.ServedInstrumentFor(root);
+                if (ti == null || ti.MasterInstrument == null || Math.Abs(ti.MasterInstrument.TickSize - 0.25) > 1e-12)
+                    return "the Range 40 trail, the ATR trail and the first target at the nearest level go on a root with a 0.25 tick only (the engine's bars and levels are built on it)";
+            }
             if (range)
             {
                 if (p.RangeTicks < 1 || p.RangeBehind < 0) return "rangeTicks and rangeBehind go together (the Range trail)";
@@ -4380,7 +4390,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (p.AtrMinutes != 1 && p.AtrMinutes != 5) return "atrBarMinutes must be 1 or 5";
                 if (split || p.BeTicks > 0 || range) return "the ATR trail goes alone: no split, no beTicks and no Range trail on the same plan";
                 if (!ChartBridgeOrders.EngSessionProven(root, p.AtrMinutes))
-                    return "the ATR trail needs the session's own " + p.AtrMinutes + " minute bars for " + root + " from the session's first trade: ChartBridge did not see this session open and every trade since (it started, restarted or lost the feed after 18:00 New York)";
+                    return "the ATR trail needs the session's own " + p.AtrMinutes + " minute bars for " + root + " from the session's first trade: ChartBridge did not see this session open and every trade since (it started, restarted or lost the feed after 18:00 New York)" + FillSaid(root);
             }
             if (p.LevelPick)
             {
@@ -4389,10 +4399,13 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (!double.IsNaN(p.FirstR)) return "firstR and the nearest level are refused together: one first target";
                 if (!(p.FirstCapR > p.FirstMinR)) return "firstCapR must be beyond firstMinR";
                 if (!ChartBridgeOrders.EngSessionProven(root, 1))
-                    return "the first target at the nearest level needs the session's own levels for " + root + " (VWAP, the developing POC, the overnight and the initial balance) from the session's first trade: ChartBridge did not see this session open and every trade since (it started, restarted or lost the feed after 18:00 New York)";
+                    return "the first target at the nearest level needs the session's own levels for " + root + " (VWAP, the developing POC, the overnight and the initial balance) from the session's first trade: ChartBridge did not see this session open and every trade since (it started, restarted or lost the feed after 18:00 New York)" + FillSaid(root);
             }
             return null;
         }
+
+        // 0.7.0: what the backfill of the engine's own bars is doing for the root, for a refusal ("; NinjaTrader's history: ...").
+        private static string FillSaid(string root) { string s = ChartBridgeOrders.EngFillState(root); return s == null ? "" : "; its rebuild from NinjaTrader's history: " + s; }
 
         // 0.7.0: the order message an agent entry is placed with: v2's bracket, or (managed exits) the agent's Order Strategy, its
         // targets by count in fill order (t1Qty, t2Qty; the last target takes the rest) and firstBe for the split, beAfter for
@@ -6023,6 +6036,8 @@ namespace NinjaTrader.NinjaScript.AddOns
         }
 
         // ---------------------------------------------------------- messages out
+        internal void WelcomeAgain() { ToAgent(WelcomeJson()); Notify(); }   // 0.7.0 (EngineBarsChanged)
+
         private void ToAgent(string json)
         {
             ChartBridgeClient c;

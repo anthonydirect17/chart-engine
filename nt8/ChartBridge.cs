@@ -4729,6 +4729,8 @@ namespace NinjaTrader.NinjaScript.AddOns
         // ---------------------------------------------------------- 0.3.5: the books, and the one backfill of a session
         private static readonly Dictionary<string, RootBook> Books = new Dictionary<string, RootBook>();
         private static long listeningSinceUtcTicks;
+        // 0.7.0 (the review, S3): when this run began listening, New York wall seconds (NaN before)
+        internal static double ListeningSinceEt { get { long t = Interlocked.Read(ref listeningSinceUtcTicks); return t > 0 ? ChartBridgeTime.EtSeconds(new DateTime(t, DateTimeKind.Utc)) : double.NaN; } }
         public static RootBook BookOf(string root, Instrument inst)
         {
             RootBook b;
