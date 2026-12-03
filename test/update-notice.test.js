@@ -1,5 +1,5 @@
 'use strict';
-// 1.16.0: the update notice's "ChartBridge x copied: press F5 when flat" goes as soon as the ChartBridge the page is
+// 1.16.0: the update notice's "ChartBridge x copied: press F5 (1.64.0: in NinjaTrader) when flat" goes as soon as the ChartBridge the page is
 // connected to (its hello version) is x or newer, not at the updater's next run. The pure part in Node, then the browser
 // part on a stand-in page (a fake document, fetch and timers): the note shows, a hello of the copied version hides it at
 // once with no new read of update.json, an older hello brings it back. Display only: nothing is sent.
@@ -59,7 +59,7 @@ const upd = cb => ({ schema: 1, page: { version: '1.16.0', build: 'b1', installe
 test('update notice (stand-in page): the F5 note goes at the hello of the copied version, with no new read', async () => {
   const P = page(() => upd({ copied: '0.3.8' }));
   await P.api.checkNow();
-  assert.deepEqual(P.note(), { hidden: false, said: 'ChartBridge 0.3.8 copied: press F5 when flat' }, 'before any hello');
+  assert.deepEqual(P.note(), { hidden: false, said: 'ChartBridge 0.3.8 copied: press F5 in NinjaTrader when flat' }, 'before any hello');
   P.api.bridge('0.3.7');
   assert.equal(P.note().hidden, false, 'still the old ChartBridge: the note stays');
   const reads = P.sent.length;
@@ -87,4 +87,41 @@ test('update notice (stand-in page): a hello before update.json is read counts; 
   M.api.bridge('0.3.8');
   await M.api.checkNow();
   assert.match(M.note().said, /^DO NOT press F5: ChartBridge files are mixed/, 'the mixed stop stays');
+});
+
+/* ---------------- 1.64.0 (plan step 5): ChartBridge copies itself; the page says why it waits, by the code alone */
+test('update notice: the wait codes in words; an unknown code reads as could not tell', () => {
+  assert.deepEqual(N.waitWords('not_flat'), ['not flat', 'not flat']);
+  assert.deepEqual(N.waitWords('bot_armed'), ['a bot is armed', 'bot armed']);
+  assert.deepEqual(N.waitWords('editor_open'), ['close the NinjaScript Editor', 'editor open']);
+  assert.deepEqual(N.waitWords('held'), ['held after a rollback (install it by hand)', 'held']);
+  assert.deepEqual(N.waitWords('unknown'), ['could not tell (run update-pc.ps1 status)', 'could not tell']);
+  assert.deepEqual(N.waitWords('something new'), N.waitWords('unknown'), 'a code it does not know: could not tell');
+  assert.deepEqual(N.waitWords(undefined), N.waitWords('unknown'));
+});
+
+test('update notice (stand-in page): a ready ChartBridge that waits says why; copied by itself says press F5 in NinjaTrader; an older updater (no wait) keeps the hand words', async () => {
+  for (const [code, said] of [['not_flat', 'ChartBridge 0.6.27 waits to copy itself: not flat'], ['bot_armed', 'ChartBridge 0.6.27 waits to copy itself: a bot is armed'],
+    ['editor_open', 'ChartBridge 0.6.27 waits to copy itself: close the NinjaScript Editor'], ['unknown', 'ChartBridge 0.6.27 waits to copy itself: could not tell (run update-pc.ps1 status)']]) {
+    const P = page(() => upd({ compiled: '0.6.26', ready: '0.6.27', wait: code }));
+    await P.api.checkNow();
+    assert.deepEqual(P.note(), { hidden: false, said }, code);
+  }
+  const Old = page(() => upd({ compiled: '0.6.26', ready: '0.6.27' }));
+  await Old.api.checkNow();
+  assert.equal(Old.note().said, 'ChartBridge 0.6.27 ready to install (flat, then F5)', 'no wait field (an updater before 1.64.0): as before');
+  const C = page(() => upd({ compiled: '0.6.26', copied: '0.6.27' }));
+  await C.api.checkNow();
+  assert.equal(C.note().said, 'ChartBridge 0.6.27 copied: press F5 in NinjaTrader when flat');
+  C.api.bridge('0.6.27');
+  assert.equal(C.note().hidden, true, 'gone once the compiled version reports the new one');
+  const M = page(() => upd({ mixed: true, ready: '0.6.27', wait: 'not_flat' }));
+  await M.api.checkNow();
+  assert.ok(!/waits to copy itself/.test(M.note().said), 'nothing about a copy while the files are mixed');
+});
+
+test('update notice: the served update.json carries the wait as a code, never its words (the updater writes counts and names only to status.json)', () => {
+  const ps = fs.readFileSync(path.join(__dirname, '..', 'nt8', 'update-pc.ps1'), 'utf8');
+  assert.match(ps, /\$cb = \[ordered\]@\{ compiled = \$Notice\.compiled; ready = \$Notice\.ready; copied = \$Notice\.copied; mixed = \$Notice\.mixed; wait = \$Notice\.wait \}/);
+  for (const code of ['not_flat', 'bot_armed', 'editor_open', 'held', 'f5_pending', 'unknown']) assert.ok(ps.includes("'" + code + "'"), 'the updater writes ' + code);
 });

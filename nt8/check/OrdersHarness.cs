@@ -894,6 +894,7 @@ public static class OrdersHarness
         Section("stop record (0.6.6)", StopsHarness.Run);   // 0.6.6: the stop record to The Desk (check/StopsHarness.cs)
         Section("order record (0.6.9)", RecordHarness.Run);   // 0.6.9: the order record to The Desk, every order type, the quotes at submission (check/RecordHarness.cs)
         Section("groups (0.5.8)", GroupsHarness.Run);   // 0.5.8: prop groups, one direction per group, the account numbers (check/GroupsHarness.cs)
+        Section("copy gate (0.6.27)", CopyGateHarness.Run);   // 0.6.27: /diag copyGate, what the PC updater asks before it copies a ChartBridge by itself (check/CopyGateHarness.cs)
 
         Console.WriteLine("== total: " + checks + " checks");
         Console.WriteLine(fails == 0 ? "ALL PASSED" : fails + " FAILED");

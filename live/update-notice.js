@@ -10,9 +10,12 @@
  *     over two minutes, or 'interrupted', means the install was cut off: "Page update cut off", never "reload". The page keeps running the code it loaded, so an open trade is never disturbed; it only
  *     says "Update ready: reload when flat".
  *   - ChartBridge: "ChartBridge x.y.z ready to install (flat, then F5)" when the updater has staged a newer one, and
- *     "ChartBridge x.y.z copied: press F5 when flat" once Anthony has copied it and not compiled it yet. 1.16.0: that note
- *     goes as soon as the ChartBridge this page is connected to (its hello version, told by the page's own connections
- *     through ChartUpdateNotice.bridge) is x.y.z or newer, not at the updater's next run. Display only.
+ *     "ChartBridge x.y.z copied: press F5 in NinjaTrader when flat" once it was copied (1.64.0, plan step 5: by the updater
+ *     itself, or by hand) and not compiled yet. 1.16.0: that note goes as soon as the ChartBridge this page is connected to
+ *     (its hello version, told by the page's own connections through ChartUpdateNotice.bridge) is x.y.z or newer, not at
+ *     the updater's next run. 1.64.0: an updater that copies ChartBridge by itself says why the ready one has not copied
+ *     itself yet (update.json chartBridge.wait, a code only): "ChartBridge x.y.z waits to copy itself: not flat" and so on
+ *     (waitWords). Display only.
  * It never reloads the page, never opens anything, and sits on the status line at the bottom: it never covers the
  * order bar, the chart or anything of the live trade, and never moves them (it takes no room of its own on the line;
  * a smoke sweeps 700 to 1920 px). Nothing is sent anywhere. When an install was cut off and could not be finished,
@@ -36,7 +39,19 @@
   /** Whether "ChartBridge `copied` copied: press F5" still applies, given the connected ChartBridge's hello version
       (`connected`, '' or null before a hello): it goes once the connected one is that version or newer. */
   function f5Pending(copied, connected) { return !!copied && !atLeast(connected, copied); }
-  const core = { versionOf, atLeast, f5Pending };
+  /** 1.64.0 (plan step 5): the words for update.json's chartBridge.wait, the code of why a ready ChartBridge has not copied
+      itself yet: [the whole text, a short form]. Any code it does not know reads as could not tell. */
+  function waitWords(code) {
+    switch (code) {
+      case 'not_flat': return ['not flat', 'not flat'];
+      case 'bot_armed': return ['a bot is armed', 'bot armed'];
+      case 'editor_open': return ['close the NinjaScript Editor', 'editor open'];
+      case 'held': return ['held after a rollback (install it by hand)', 'held'];
+      case 'f5_pending': return ['press F5 for the one copied first', 'F5 first'];
+      default: return ['could not tell (run update-pc.ps1 status)', 'could not tell'];
+    }
+  }
+  const core = { versionOf, atLeast, f5Pending, waitWords };
   if (typeof module === 'object' && module.exports && typeof window === 'undefined') { module.exports = core; return; }
 
   const POLL_MS = 60000, SLOW_MS = 600000;       // once a minute; every 10 minutes while there is no update.json
@@ -112,11 +127,17 @@
     if (cb.mixed) {
       // nothing about F5 or a ChartBridge to install while the files are mixed
     } else if (f5Pending(cb.copied, connected)) {
-      parts.push(['ChartBridge ' + cb.copied + ' copied: press F5 when flat', 'ChartBridge ' + cb.copied + ': F5 when flat']);
-      tips.push('NinjaTrader > New > NinjaScript Editor > F5 while flat, then check /diag shows ' + cb.copied + '.');
+      parts.push(['ChartBridge ' + cb.copied + ' copied: press F5 in NinjaTrader when flat', 'ChartBridge ' + cb.copied + ': F5 when flat']);
+      tips.push('The new ChartBridge files are in NinjaTrader\'s AddOns folder, not compiled yet. When flat: NinjaTrader > New > NinjaScript Editor > F5, then check /diag shows ' + cb.copied + '.');
+    } else if (cb.ready && cb.wait) {
+      // 1.64.0 (plan step 5): the updater copies it by itself at a check when every account is flat, no bot is armed and the
+      // NinjaScript Editor is closed; until then it says why it waited
+      const w = waitWords(cb.wait);
+      parts.push(['ChartBridge ' + cb.ready + ' waits to copy itself: ' + w[0], 'ChartBridge ' + cb.ready + ': ' + w[1]]);
+      tips.push('ChartBridge ' + cb.ready + ' copies itself at the next scheduled check (sign-in, 09:00 and 17:00) when every account is flat with no working order, no bot is armed and the NinjaScript Editor is closed; then press F5 in NinjaTrader when flat. Or by hand, when flat: ' + cmd + ' -InstallChartBridge.');
     } else if (cb.ready) {
       parts.push(['ChartBridge ' + cb.ready + ' ready to install (flat, then F5)', 'ChartBridge ' + cb.ready + ' ready']);
-      tips.push('When flat: ' + cmd + ' -InstallChartBridge, then F5 in the NinjaScript Editor. Nothing installs by itself.');
+      tips.push('When flat: ' + cmd + ' -InstallChartBridge, then F5 in the NinjaScript Editor. (An updater from chart 1.64.0 on copies it by itself at a check when every account is flat, no bot is armed and the NinjaScript Editor is closed, and then says so here.)');
     }
     // the whole text first, then shorter forms, the page's part first: the one that fits the status line is shown
     const forms = [];

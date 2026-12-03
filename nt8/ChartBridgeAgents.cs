@@ -257,6 +257,8 @@ namespace NinjaTrader.NinjaScript.AddOns
         public static void AccountStatesChanged() { foreach (ChartBridgeAgent a in All() ?? new ChartBridgeAgent[0]) { a.RefreshSeats(); a.SendAccountState(false); } }
         // 0.6.16: the agents in Auto now (the personal account's pick is refused while there is one), and a change of that pick:
         // every saved Auto was saved under the old pick, so it goes.
+        // 0.6.27 (plan step 5): how many agents (the lanes' traders and the runner) are armed (ArmedForCopy), for /diag copyGate.
+        public static int ArmedCount() { int n = 0; foreach (ChartBridgeAgent a in All() ?? new ChartBridgeAgent[0]) if (a != null && a.ArmedForCopy()) n++; return n; }
         public static List<string> InAuto() { return (All() ?? new ChartBridgeAgent[0]).Where(a => a.ModeIs("auto")).Select(a => a.Id).ToList(); }
         public static void PersonalChanged() { foreach (ChartBridgeAgent a in All() ?? new ChartBridgeAgent[0]) a.ForgetAuto("the personal account's pick changed"); }
         public static ChartBridgeAgent Get(string id)
@@ -2484,6 +2486,9 @@ namespace NinjaTrader.NinjaScript.AddOns
         }
         internal List<string> SeatsForProp() { return SeatNames(); }
         internal bool ModeIs(string m) { lock (Sync) return mode == m; }
+        // 0.6.27 (plan step 5): armed for the PC updater's copy gate (/diag copyGate): any mode but shadow, or a saved Auto that a start is
+        // about to give back (autoRestorePending). Read only.
+        internal bool ArmedForCopy() { lock (Sync) return mode != "shadow" || autoRestorePending; }
         internal bool RuleAllows(bool market) { lock (Sync) return rulesBroken == null && (market ? rules.MarketEntry : rules.NoTarget); }
         internal void ForgetAuto(string why) { lock (PlaceGate) DropAutoIntent(why); }
         private bool AllSeatsProp() { List<string> seats = SeatNames(); return seats.Count > 0 && seats.All(x => ChartBridgeBranches.IsProp(x)); }

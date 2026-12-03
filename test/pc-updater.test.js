@@ -58,14 +58,15 @@ test('COMPAT.json follows package.json and the ChartBridge in this commit', () =
   assert.deepStrictEqual({ page: compat.history[0].page, minChartBridge: compat.history[0].minChartBridge }, { page: compat.page, minChartBridge: compat.minChartBridge }, 'history starts with the current line');
 });
 
-test('the automatic path never copies add-on files: only -InstallChartBridge and rollback-chartbridge -Flat, after Anthony confirms', () => {
+test('add-on files are copied only by -InstallChartBridge and rollback-chartbridge -Flat after Anthony confirms, and by the scheduled check through its copy gate (plan step 5)', () => {
   const src = code(updater);
   const fnAt = i => src.slice(src.lastIndexOf('function ', i), src.lastIndexOf('function ', i) + 40).split(/[\s(]/)[1];
-  // release 1 (the audit): rollback-chartbridge is the second hand path, and the only other one
+  // release 1 (the audit): rollback-chartbridge is the second hand path; plan step 5 (Anthony 2026-11-29): the scheduled
+  // check's own copy (Invoke-SelfCopy) is the only other one
   const calls = [...src.matchAll(/Install-AddOnFiles\s+\$/g)];
-  assert.deepStrictEqual(calls.map(m => fnAt(m.index)), ['Invoke-InstallChartBridge', 'Invoke-RollbackChartBridge'], 'one call in each hand path');
+  assert.deepStrictEqual(calls.map(m => fnAt(m.index)), ['Invoke-InstallChartBridge', 'Invoke-SelfCopy', 'Invoke-RollbackChartBridge'], 'one call in each path');
   const allow = [...src.matchAll(/\$script:AddOnWriteAllowed = \$true/g)];
-  assert.deepStrictEqual(allow.map(m => fnAt(m.index)), ['Invoke-InstallChartBridge', 'Invoke-RollbackChartBridge']);
+  assert.deepStrictEqual(allow.map(m => fnAt(m.index)), ['Invoke-InstallChartBridge', 'Invoke-SelfCopy', 'Invoke-RollbackChartBridge']);
   const body = src.slice(src.indexOf('function Invoke-InstallChartBridge'), src.indexOf('function Invoke-Repair'));
   assert.ok(body.indexOf('Read-Host') < body.indexOf('$script:AddOnWriteAllowed = $true'), 'asks first (unless -Yes)');
   // the rollback: -Flat (Anthony's word that he is flat) before anything, then the set checked, then asked (unless -Yes)
@@ -107,8 +108,77 @@ test('the automatic path never copies add-on files: only -InstallChartBridge and
   // 0.3.7 (review bars1 N2): a file the commit drops is backed up and taken out inside the same copy, and put back with the rest
   assert.match(copy, /\$retired = @\(Get-RetiredAddOns \$State \$names\)\s*\$all = @\(\$names\) \+ @\(\$retired\)/);
   assert.match(copy, /Save-State \$State\s*foreach \(\$n in \$retired\) \{\s*Remove-Item -LiteralPath \(Join-Path \$script:P\.AddOns \$n\) -Force[^\n]*\s*\[void\]\$replaced\.Add\(\$n\)/, 'taken out after the record, counted as replaced (so a failure puts it back)');
-  const inst = src.slice(src.indexOf('function Invoke-InstallChartBridge'), src.indexOf('function Invoke-Repair'));
+  const inst = src.slice(src.indexOf('function Invoke-InstallChartBridge'), src.indexOf('function Complete-AddOnFailure'));
   assert.ok(!/Copy-Item|Move-FileAtomic/.test(inst.replace(/Install-AddOnFiles|Install-PinnedUpdater|Install-PageFiles/g, '')), '-InstallChartBridge writes AddOns only through Install-AddOnFiles');
+});
+
+test('ChartBridge copies itself (plan step 5): only through the copy gate, asked again before the first replace; could not tell waits; F5 stays Anthony\'s', () => {
+  const src = code(updater);
+  const body = (a, b) => { const i = src.indexOf(a), j = src.indexOf(b, i + 1); assert.ok(i > 0 && j > i, a + ' .. ' + b); return src.slice(i, j); };
+  const sc = body('function Invoke-SelfCopy', 'function Invoke-Repair');
+  // only the update run calls it, never check (the dry run), status, repair, rollback or a hand command
+  assert.strictEqual([...src.matchAll(/Invoke-SelfCopy \$/g)].length, 1, 'one caller');
+  const upd = body('function Invoke-Update(', 'function Invoke-Status');
+  assert.match(upd, /if \(\$DryRun\) \{[\s\S]*\} else \{\s*\$sc = Invoke-SelfCopy \$state \$r\s*if \(\$sc\.done\) \{ return \$sc\.code \}\s*\$r = \$sc\.r\s*\[void\]\(Complete-Run \$state \$r\)/, 'the update run, after the pass and before Complete-Run');
+  // the pass reached its page step on a green commit it staged now, and the notice says ready (newer than the compiled one)
+  assert.match(sc, /if \(\(@\('needs_chartbridge', 'up_to_date', 'updated'\) -notcontains \$Pass\.outcome\) -or -not \$Pass\.stage -or -not \$Pass\.compiled\) \{ return \$out \}/);
+  assert.match(sc, /if \(-not \$notice\.ready\) \{/);
+  // every no before the gate, then the gate; the write switch only inside if ($gate.ok), the gate asked again in the copy
+  const order = ["Test-StagedIntact $stage", "New-GateAnswer 'held'", "New-GateAnswer 'f5_pending'", "$Pass.compiled.source -ne 'diag'", '$gate = Get-CopyGate', 'if ($gate.ok) {', '$script:AddOnWriteAllowed = $true', "Install-AddOnFiles $stage $State '' $script:SelfCopyWho { Get-CopyGate }", '$script:AddOnWriteAllowed = $false'].map(t => sc.indexOf(t));
+  assert.ok(order.every((v, i) => v > 0 && (i === 0 || v > order[i - 1])), 'checks, gate, then the copy: ' + order.join(','));
+  assert.ok(!/Copy-Item|Move-FileAtomic|Remove-Item|Remove-Dir|Install-PinnedUpdater|Update-PinnedFromStage|Invoke-TaskMigration|Install-PageFiles|Register-|Set-ScheduledTask/.test(sc.replace(/Install-AddOnFiles/g, '')), 'it writes AddOns only through Install-AddOnFiles, and never the task, its updater or the page');
+  assert.match(sc, /if \(-not \$copy\.ok -and \$copy\.waited\) \{ \$gate = \$copy\.waited \}/, 'a no at the second ask is a wait');
+  assert.match(sc, /Complete-AddOnFailure \$State \$stage \$copy \$Pass/, 'a failed copy: the same put-back and the same STOP words as by hand');
+  assert.match(sc, /backup = \$kept; backupHashes = \$keptSums; afterHashes = \$copy\.after; by = 'self' \}/, 'recorded for rollback-chartbridge, as by hand');
+  // the second ask inside the copy: after every temporary file is checked, before the copy record and the first replace
+  const cp = body('function Install-AddOnFiles', 'function New-InstalledRecord');
+  const ask = cp.indexOf('$g = & $Recheck'), tmp = cp.indexOf("(Get-FileSha256 $tmpFile) -ne $after[$n]) { throw"), rec = cp.indexOf("$State['chartBridge']['copying'] = "), mv = cp.indexOf('Move-FileAtomic (Join-Path $script:P.AddOns "$n.upd-tmp")');
+  assert.ok(tmp > 0 && ask > tmp && rec > ask && mv > rec, 'checked files, the second ask, the record, the replaces: ' + [tmp, ask, rec, mv].join(','));
+  assert.match(cp, /if \(\$waited -and \$replaced\.Count -eq 0\) \{[\s\S]*?return @\{ ok = \$false; waited = \$waited/, 'a wait replaces nothing');
+  // every result of a failed copy carries waited (Invoke-SelfCopy reads it; strict mode refuses a key that is not there): CI of #127
+  for (const m of cp.matchAll(/return @\{ ok = \$false;[^\n]*/g)) assert.match(m[0], /\bwaited = /, 'a failed copy says waited: ' + m[0]);
+  // the gate: read only; every field read or could not tell; the editor read from outside NinjaTrader
+  const gate = body('function Get-CopyGate', 'function Get-GateLine');
+  assert.ok(!/Write-|Save-State|Set-Content|Out-File|Copy-Item|Move-|Remove-|Install-|\$script:\w+ =/.test(gate), 'Get-CopyGate only reads');
+  for (const k of ['listed', 'notKnown', 'positions', 'working', 'agentsArmed']) assert.ok(gate.includes("'" + k + "'"), 'reads the count ' + k);
+  for (const t of ["if (-not $d.ok) { return (New-GateAnswer 'unknown'", "if (-not ($g -is [System.Collections.IDictionary])) {\n    return (New-GateAnswer 'unknown'", "if ($null -eq $c) { return (New-GateAnswer 'unknown'",
+    "if (-not ($bot -is [bool])) { return (New-GateAnswer 'unknown'", "if ($n['listed'] -lt 1) { return (New-GateAnswer 'unknown'", "if ($n['notKnown'] -gt 0) { return (New-GateAnswer 'unknown'",
+    "if (-not $e.known) { return (New-GateAnswer 'unknown'"]) assert.ok(gate.includes(t), 'could not tell waits: ' + t);
+  // review 2 item 3: the editor read twice, both must say closed: ChartBridge's own window list (copyGate editor) and the titles
+  // from outside; either open waits as editor_open, the field missing or not "closed" (or the titles not read) waits as unknown
+  assert.ok(gate.includes('$d = Read-Diag -CopyGate'), 'the gate asks /diag with the flag');
+  const rd = body('function Read-Diag(', 'function Get-DiagVersion');
+  assert.match(rd, /if \(\$CopyGate\) \{ \$url \+= '\?copyGate=1' \}/, 'the flag is ?copyGate=1');
+  assert.strictEqual([...src.matchAll(/Read-Diag -CopyGate/g)].length, 1, 'only the copy gate asks for the editor read');
+  // ChartBridge reads the editor (its UI thread) only for /diag?copyGate=1; a plain /diag says "not asked"
+  const cb = read('nt8/ChartBridge.cs');
+  assert.match(cb, /if \(path == "\/diag" && ctx\.Request\.QueryString\["copyGate"\] == "1"\) \{ ServeText\(ctx, DiagJsonForGate\(\), "application\/json"\); return; \}/);
+  assert.match(cb, /CopyGateJson\(diagAsksEditor\)/);
+  assert.match(cb, /CbJson\.Str\(askEditor \? EditorState\(\) : "not asked"\)/);
+  assert.strictEqual([...cb.matchAll(/(?<!string )EditorState\(\)/g)].length, 1, 'one call of the editor read (besides its own definition)');
+  const edOrder = ["$ed = Get-Field $g 'editor' $null", "if (($ed -is [string]) -and $ed -eq 'open') { return (New-GateAnswer 'editor_open'",
+    "if ($e.known -and $e.open) { return (New-GateAnswer 'editor_open'", "if (-not (($ed -is [string]) -and $ed -ceq 'closed')) { return (New-GateAnswer 'unknown'",
+    "if (-not $e.known) { return (New-GateAnswer 'unknown'", "return (New-GateAnswer ''"].map(t => gate.indexOf(t));
+  assert.ok(edOrder.every((v, i) => v > 0 && (i === 0 || v > edOrder[i - 1])), 'the editor: inside, outside, then yes only at the end: ' + edOrder.join(','));
+  assert.strictEqual([...gate.matchAll(/New-GateAnswer ''/g)].length, 1, 'one way to yes');
+  const ed = body('function Get-EditorState', '$script:WindowListSource = ');
+  assert.ok(!/Write-|Save-State|Set-Content|Out-File|Copy-Item|Move-|Remove-|Stop-Process|SendMessage|PostMessage/.test(ed), 'the editor check only reads');
+  assert.match(ed, /if \(-not \$script:IsWin\) \{ return @\{ known = \$false/);
+  assert.match(ed, /if \(\$named\.Count -eq 0\) \{ return @\{ known = \$false/, 'no titled window read: not known');
+  assert.match(src, /\$script:EditorTitle = 'NinjaScript Editor'/);
+  assert.match(updater, /\[DllImport\("user32\.dll", SetLastError = true\)\] private static extern bool EnumWindows/);
+  assert.ok(!/SendMessage|PostMessage|WM_GETTEXT/.test(updater), 'no message is sent to NinjaTrader\'s windows');
+  // the page gets the wait's code only (www is served); a rollback holds that version back until Anthony's own install
+  assert.match(src, /mixed = \$Notice\.mixed; wait = \$Notice\.wait \}/, 'update.json: the code');
+  assert.ok(!/waitWhy/.test(body('function Write-UpdateDoc', 'function Write-Status')), 'no words of the reason in update.json');
+  assert.match(body('function Invoke-RollbackChartBridge', 'function Invoke-Pause'), /Join-SelfCopyHold \$state\['chartBridge'\] \(\[string\]\$set\.from\)/);
+  // review 2 item 4: a hold set but not readable as a version holds every version, until a hand -InstallChartBridge
+  const held = body('function Get-SelfCopyHeld', 'function Join-SelfCopyHold');
+  assert.match(held, /if \(-not \(\(\$Cbs -is \[System\.Collections\.IDictionary\]\) -and \$Cbs\.Contains\('selfCopyHold'\)\)\) \{ return '' \}/, 'no hold only when none is recorded');
+  assert.match(held, /if \(-not \$hv\) \{ return "a rollback-chartbridge hold is recorded but cannot be read/, 'a hold not read holds');
+  assert.match(sc, /\$held = Get-SelfCopyHeld \$cbs \$sv/);
+  assert.match(body('function Join-SelfCopyHold', 'function Invoke-SelfCopy'), /if \(-not \$Cbs\.Contains\('selfCopyHold'\) -or \(\$hv -and \(-not \$fv -or \$fv -gt \$hv\)\)\)/, 'a hold not read stays; a from not read holds everything');
+  assert.match(body('function Invoke-InstallChartBridge', 'function Complete-AddOnFailure'), /foreach \(\$k in @\('selfCopyHold', 'selfCopy'\)\)/);
 });
 
 test('no PowerShell command strings (Norton on WORK blocks -EncodedCommand): scripts run with -File', () => {

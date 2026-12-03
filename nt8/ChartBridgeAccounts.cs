@@ -352,6 +352,42 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
         }
 
+        // 0.6.27 (plan step 5; review 2 item 1): how many accounts ChartBridge knows of are not among `listed` (the names NinjaTrader
+        // lists now): seen Connected this run; ticked to trade in accounts.txt; a group seat in groups.txt (a member, its own rules
+        // or a personal line); the personal pick. A connection that never came up this run lists none of its accounts, so their
+        // positions and orders cannot be seen: the PC updater's copy gate (/diag copyGate) counts them as not known. Anthony
+        // 2026-12-03 ("Ignore unticked accounts": "An account unticked on ChartBridge's Accounts tab (off, not trading) never holds
+        // the copy; only ticked ones it can't see do. Less upkeep; a little less strict."): an account only off in accounts.txt,
+        // or only in accounts-detail.txt, never counts; archived never does. accounts.txt, groups.txt or personal-account.txt
+        // existing and not readable counts as one more each (what it names is not known). Backtest and Playback never count.
+        // Never a name out.
+        public static int KnownNotListed(ICollection<string> listed)
+        {
+            HashSet<string> known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int unread = 0;
+            lock (Mem)
+            {
+                known.UnionWith(EverConnected);
+                foreach (Rec r in Recs.Values) if (r.State == "trade") known.Add(r.Name);   // ticked only (Anthony 2026-12-03)
+                if (readError != null) unread++;
+            }
+            bool seatsUnread;
+            known.UnionWith(ChartBridgeGroups.SeatAccounts(out seatsUnread));
+            if (seatsUnread) unread++;
+            string pick = ChartBridgeBranches.PersonalPick;
+            if (pick != null) known.Add(pick);
+            if (ChartBridgeBranches.PersonalUnread) unread++;
+            return known.Count(n => !string.IsNullOrEmpty(n) && !ChartBridgeBranches.IsNone(n) && !ChartBridgeOrders.IsNeverTradable(n) && !listed.Contains(n)) + unread;
+        }
+
+        // 0.6.27 (plan step 5): for /diag copyGate, one account: a position in any contract (long, short or a quantity; a row
+        // NinjaTrader lists as null counts) and an order that may still fill (any state not done; a null row counts). Read only.
+        public static void ExposureForCopy(Account a, out bool held, out bool open)
+        {
+            lock (a.Positions) held = a.Positions.Any(p => p == null || p.MarketPosition != MarketPosition.Flat || p.Quantity != 0);
+            lock (a.Orders) open = a.Orders.Any(o => o == null || ChartBridgeOrders.AgentMayFillState(o.OrderState));
+        }
+
         // 0.5.1: an account Connected now is marked seen (and its time kept, saved at most once an hour); then whether it has been
         // seen this session. For ChartBridgeServer.WatchAccounts (the fills) and the lists. Never Backtest or Playback.
         public static bool SeenConnected(Account a)
@@ -1549,12 +1585,20 @@ namespace NinjaTrader.NinjaScript.AddOns
         // personal = in no group) keeps its own meaning. The name is never written to the Output window or a log; the page that
         // made the pick sees it marked on its own row (the accounts message's personal).
         private static volatile string personal;
+        private static volatile bool personalUnread;
+        // 0.6.27 (review 2 item 1): for /diag copyGate only (counted, never said): the pick, and whether personal-account.txt exists
+        // but names nothing readable (set at LoadPersonal).
+        internal static string PersonalPick { get { return personal; } }
+        internal static bool PersonalUnread { get { return personalUnread; } }
         private static string PersonalFile { get { return Path.Combine(ChartBridgeConfig.Folder, "personal-account.txt"); } }
         // At start (ChartBridgeAccounts.StartNow, before the agents start) and in the harness.
         public static void LoadPersonal()
         {
             string p = ChartBridgeFiles.PersonalAccount(PersonalFile);
             personal = p != null && !IsNone(p) ? p : null;
+            bool there = false;
+            try { there = File.Exists(PersonalFile); } catch (Exception) { there = true; }
+            personalUnread = p == null && there;   // 0.6.27 (review 2 item 1): a file that names nothing readable: the pick is not known
             ChartBridgeServer.Log(personal != null ? "the personal account is picked (personal-account.txt): every other account that is not Sim, Backtest or Playback is prop"
                                                    : "no personal account is picked (the chart page's Accounts tab): no account is prop");
         }

@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-  Keeps this trading PC's chart page up to date, and gets a new ChartBridge ready for Anthony to install by hand.
+  Keeps this trading PC's chart page up to date, and copies a new ChartBridge into NinjaTrader by itself when that is safe;
+  Anthony presses F5.
 
 .DESCRIPTION
   Run from the chart-engine clone (HOME, the laptop, WORK):
@@ -17,11 +18,16 @@
     update                the automatic path (the scheduled task runs this): installs the newest commit on main
                           whose CI is green (unit on ubuntu-latest and windows-latest, or the HOMESERVER job
                           unit-windows), only when its page works with the
-                          ChartBridge compiled on this PC; stages a new ChartBridge but never installs it. A network
+                          ChartBridge compiled on this PC; stages a new ChartBridge and copies it into AddOns by itself
+                          only when ChartBridge says every account is flat with no working order and no bot is armed,
+                          and the NinjaScript Editor is closed (plan step 5, Invoke-SelfCopy); otherwise, or when it
+                          cannot tell, it waits for its next check and says why. It never compiles: F5 is Anthony's. A network
                           that is not up yet (the run at sign-in) is waited for up to 2 minutes, then the run ends
                           quietly (offline) until the next one
-    -InstallChartBridge   run by Anthony while flat: copies the staged add-on files (and the matching page), then
-                          Anthony presses F5 in the NinjaScript Editor while flat
+    -InstallChartBridge   run by Anthony while flat: copies the staged add-on files now (and the matching page), then
+                          Anthony presses F5 in the NinjaScript Editor while flat. The scheduled check makes the same
+                          copy by itself when its gate says yes; this is the hand way, and the way to bring a ChartBridge
+                          that can answer the gate (0.6.27) the first time
     rollback              puts the previous page files back (and skips that commit until a newer one is on main)
     rollback-chartbridge -Flat
                           run by Anthony while flat (release 1): copies the ChartBridge files the last
@@ -39,8 +45,12 @@
                           task starts hidden, through a one-line launcher (see "Hidden start")
 
   Rules (Anthony, 2026-09-30):
-    - The automatic path never writes a .cs file into bin\Custom\AddOns: the next F5 anyone pressed would compile it
-      at a random moment, possibly with a position open. Only -InstallChartBridge does, after Anthony says he is flat.
+    - The automatic path writes a .cs file into bin\Custom\AddOns only through the copy gate (plan step 5, Anthony
+      2026-11-29: "I am okay with the F5 being the only part that is not automated"): ChartBridge's own /diag says every
+      account is flat with no working order and no bot is armed, and no NinjaScript Editor window is open (an open editor
+      compiles as soon as a file changes); asked again just before the first file is replaced. Could not tell always
+      waits. The copy compiles nothing: the next F5 does, so the page says "press F5 in NinjaTrader when flat" until the
+      compiled version is the new one. -InstallChartBridge and rollback-chartbridge -Flat stay the hand ways.
     - config.txt and pin.txt in Documents\NinjaTrader 8\ChartBridge are this PC's own and are never touched.
     - The page files are written one by one through a temporary file and an atomic replace, so ChartBridge never
       serves half a file; an open page keeps its loaded code and only shows "Update ready: reload when flat".
@@ -121,9 +131,10 @@ param(
   [switch]$Flat,
   # The daily checks, in New York time, as a list: 09:00,17:00 (one argument from a command line) or a PowerShell list.
   # Anthony, 2026-10-23: twice a day, at 09:00 and 17:00, and at sign-in (it was 09:00 alone that morning, 17:05 before).
-  # One time given (-DailyAt 08:30) is one daily check. The updater only installs page files (an open page keeps the code
-  # it loaded and says "Update ready: reload when flat") and never installs ChartBridge, so a check never changes what is
-  # open while he trades. A PC registered before reads its pinned.json as Get-PinTimes says.
+  # One time given (-DailyAt 08:30) is one daily check. The updater installs page files (an open page keeps the code it
+  # loaded and says "Update ready: reload when flat") and never compiles ChartBridge (a copy it makes by itself, only
+  # through the copy gate, waits for Anthony's F5), so a check never changes what is open while he trades. A PC
+  # registered before reads its pinned.json as Get-PinTimes says.
   [ValidatePattern('^([01][0-9]|2[0-3]):[0-5][0-9](,([01][0-9]|2[0-3]):[0-5][0-9])*$')]
   [string[]]$DailyAt = '09:00,17:00',
   [string]$TaskName = 'ChartEngine Updater',
@@ -741,8 +752,12 @@ function Get-ChartBridgePort {
 
 # GET http://localhost:<port>/diag: read only, answered to a program on this PC (ChartBridge checks the source
 # address first; /diag needs no PIN and no Origin). The Host must be localhost:<port> (HttpListener's prefix).
-function Get-DiagVersion {
+# Returns @{ ok; doc (the answer as a hashtable); detail }. Its account names are never logged or saved by this tool.
+# -CopyGate asks /diag?copyGate=1: only then does ChartBridge read the NinjaScript Editor on NinjaTrader's UI thread (at most
+# 1 s); a plain /diag says copyGate's editor "not asked" (review 2).
+function Read-Diag([switch]$CopyGate) {
   $url = "http://localhost:$(Get-ChartBridgePort)/diag"
+  if ($CopyGate) { $url += '?copyGate=1' }
   try {
     $req = [System.Net.HttpWebRequest]::Create($url)
     $req.Method = 'GET'
@@ -755,12 +770,19 @@ function Get-DiagVersion {
       $text = $reader.ReadToEnd()
     } finally { $res.Close() }
     $d = ConvertFrom-JsonText $text
-    $v = [string](Get-Field $d 'version' '')
-    if (-not $v) { return @{ ok = $false; version = $null; detail = "$url answered without a version" } }
-    return @{ ok = $true; version = $v; detail = "$url" }
+    if (-not ($d -is [System.Collections.IDictionary])) { $d = @{} }
+    return @{ ok = $true; doc = $d; detail = "$url" }
   } catch {
-    return @{ ok = $false; version = $null; detail = "ChartBridge does not answer at $url (NinjaTrader closed?)" }
+    return @{ ok = $false; doc = $null; detail = "ChartBridge does not answer at $url (NinjaTrader closed?)" }
   }
+}
+
+function Get-DiagVersion {
+  $d = Read-Diag
+  if (-not $d.ok) { return @{ ok = $false; version = $null; detail = $d.detail } }
+  $v = [string](Get-Field $d.doc 'version' '')
+  if (-not $v) { return @{ ok = $false; version = $null; detail = "$($d.detail) answered without a version" } }
+  return @{ ok = $true; version = $v; detail = $d.detail }
 }
 
 # The Version string of the ChartBridge.cs now in AddOns (read only). It is what the next F5 would compile, and what
@@ -821,6 +843,139 @@ function Get-CompiledChartBridge($State) {
   $v = $recorded
   if ($disk) { $v = Get-LowerVersion @($recorded, $disk); $how += "; AddOns\ChartBridge.cs says $disk" }
   return @{ version = $v; source = 'recorded'; detail = "$how; counting $v ($($diag.detail))" }
+}
+
+# ------------------------------------------------------------------------------------------------ the copy gate (plan step 5)
+
+# What the scheduled check asks before it copies a staged ChartBridge into AddOns by itself (Invoke-SelfCopy). Every
+# answer must be read and must say yes; anything that cannot be read is "could not tell", and could not tell always
+# waits, never copies:
+#   - every account flat with no working order, and no bot armed: ChartBridge's own /diag copyGate (ChartBridge 0.6.27 and
+#     later; an older one does not say, so it waits until one hand -InstallChartBridge brings 0.6.27). Counts only, never a
+#     name. NinjaTrader listing no account, or an account not connected now (or known to ChartBridge and not listed), is
+#     could not tell. Armed: the personal bot in any mode but Shadow; an agent (a lane's trader, the runner) in
+#     any mode but Shadow or about to get a saved Auto back. Not connected now counts every account ChartBridge knows is ticked
+#     to trade, a group seat or the personal pick that NinjaTrader does not list (a connection that never came up), and a
+#     saved file it could not read; an unticked one never (Anthony 2026-12-03).
+#   - the NinjaScript Editor closed (an open editor compiles as soon as a file in AddOns changes), read twice and both must say
+#     closed: from inside NinjaTrader, ChartBridge's own window list, read only when asked (/diag?copyGate=1, always asked
+#     here; copyGate's editor: "closed"; "open", "unknown", "not asked", missing or anything else waits), and from outside, the titles of NinjaTrader's windows (Get-EditorState). Either says open:
+#     editor_open; either cannot tell: unknown.
+# Read only. Returns @{ ok; code; why }: code '' (go), 'not_flat', 'bot_armed', 'editor_open' or 'unknown'. The code alone
+# goes into www\update.json (the page words it); the why, with counts only, into update.log and status.json.
+$script:GateSince = '0.6.27'
+function New-GateAnswer([string]$Code, [string]$Why) { return @{ ok = ($Code -eq ''); code = $Code; why = $Why } }
+
+# A count from copyGate: a whole number, 0 or more, else $null (not read).
+function Get-GateCount($Gate, [string]$Name) {
+  $x = Get-Field $Gate $Name $null
+  if ((($x -is [int]) -or ($x -is [long])) -and $x -ge 0) { return [long]$x }
+  return $null
+}
+
+function Get-CopyGate {
+  $d = Read-Diag -CopyGate
+  if (-not $d.ok) { return (New-GateAnswer 'unknown' "could not tell: $($d.detail)") }
+  $v = [string](Get-Field $d.doc 'version' '')
+  $g = Get-Field $d.doc 'copyGate'
+  if (-not ($g -is [System.Collections.IDictionary])) {
+    return (New-GateAnswer 'unknown' "could not tell: ChartBridge $v does not say whether every account is flat and no bot is armed ($($script:GateSince) and later do); copy one by hand once, when flat: update-pc.ps1 -InstallChartBridge, then F5")
+  }
+  if (Get-Field $g 'error') { return (New-GateAnswer 'unknown' "could not tell: ChartBridge could not read its accounts ($([string](Get-Field $g 'error')))") }
+  $n = @{}
+  foreach ($k in @('listed', 'notKnown', 'positions', 'working', 'agentsArmed')) {
+    $c = Get-GateCount $g $k
+    if ($null -eq $c) { return (New-GateAnswer 'unknown' "could not tell: /diag copyGate has no count $k") }
+    $n[$k] = $c
+  }
+  $bot = Get-Field $g 'botArmed' $null
+  if (-not ($bot -is [bool])) { return (New-GateAnswer 'unknown' 'could not tell: /diag copyGate does not say whether the personal bot is armed') }
+  if ($n['listed'] -lt 1) { return (New-GateAnswer 'unknown' 'could not tell: NinjaTrader lists no account yet') }
+  if ($n['notKnown'] -gt 0) { return (New-GateAnswer 'unknown' "could not tell: $($n['notKnown']) account(s) not connected now (or no longer listed), so their positions and orders are not known") }
+  if ($n['positions'] -gt 0 -or $n['working'] -gt 0) { return (New-GateAnswer 'not_flat' "not flat: $($n['positions']) account(s) with a position, $($n['working']) with an order that may still fill") }
+  if ($bot) { return (New-GateAnswer 'bot_armed' 'a bot is armed: the personal bot is not in Shadow') }
+  if ($n['agentsArmed'] -gt 0) { return (New-GateAnswer 'bot_armed' "a bot is armed: $($n['agentsArmed']) agent(s) (a lane's trader or the runner) not in Shadow") }
+  $ed = Get-Field $g 'editor' $null
+  $e = Get-EditorState
+  if (($ed -is [string]) -and $ed -eq 'open') { return (New-GateAnswer 'editor_open' "the NinjaScript Editor is open (it compiles as soon as a file in AddOns changes): close it (ChartBridge sees its window in NinjaTrader)") }
+  if ($e.known -and $e.open) { return (New-GateAnswer 'editor_open' "the NinjaScript Editor is open (it compiles as soon as a file in AddOns changes): close it ($($e.detail))") }
+  if (-not (($ed -is [string]) -and $ed -ceq 'closed')) { return (New-GateAnswer 'unknown' "could not tell whether the NinjaScript Editor is open: ChartBridge could not read its own windows (/diag copyGate editor: $(if ($null -eq $ed) { 'missing' } else { [string]$ed }))") }
+  if (-not $e.known) { return (New-GateAnswer 'unknown' "could not tell whether the NinjaScript Editor is open: $($e.detail)") }
+  return (New-GateAnswer '' "every account flat with no working order ($($n['listed']) listed), no bot armed, the NinjaScript Editor closed")
+}
+
+# One line for check and status: what the copy gate says now (read only).
+function Get-GateLine {
+  $g = Get-CopyGate
+  if ($g.ok) { return "yes: $($g.why)" }
+  return "waits ($($g.code)): $($g.why)"
+}
+
+# The NinjaScript Editor open or not, read from outside NinjaTrader: the titles of the top-level windows of NinjaTrader's
+# process (EnumWindows and GetWindowText, which reads another process's title without asking that process's own thread).
+# The editor's window is titled NinjaScript Editor; NinjaTrader's other windows (the Control Center, charts, NinjaScript
+# Output) are not. Every window of the process counts, hidden ones too (a hidden editor window is not known to be closed).
+# Not Windows, NinjaTrader not running, its windows not readable, or none of them with a title: not known (wait).
+$script:EditorTitle = 'NinjaScript Editor'
+$script:NtProcessName = 'NinjaTrader'
+function Get-EditorState {
+  if (-not $script:IsWin) { return @{ known = $false; open = $false; detail = 'not on Windows' } }
+  $ids = @()
+  try { $ids = @(Get-Process -Name $script:NtProcessName -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.Id }) } catch { $ids = @() }
+  if ($ids.Count -eq 0) { return @{ known = $false; open = $false; detail = 'NinjaTrader is not running' } }
+  $titles = @()
+  try { $titles = @(Get-WindowTitles $ids) }
+  catch { return @{ known = $false; open = $false; detail = "NinjaTrader's windows could not be read ($($_.Exception.Message))" } }
+  return (Test-EditorTitles $titles)
+}
+
+function Test-EditorTitles([string[]]$Titles) {
+  $named = @(@($Titles) | Where-Object { $_ -and $_.Trim() })
+  if ($named.Count -eq 0) { return @{ known = $false; open = $false; detail = 'no window of NinjaTrader with a title was found' } }
+  $ed = @($named | Where-Object { $_.IndexOf($script:EditorTitle, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
+  if ($ed.Count -gt 0) { return @{ known = $true; open = $true; detail = "$($ed.Count) of NinjaTrader's $($named.Count) titled windows is the NinjaScript Editor" } }
+  return @{ known = $true; open = $false; detail = "none of NinjaTrader's $($named.Count) titled windows is the NinjaScript Editor" }
+}
+
+# The window titles of the given processes (read only; Windows only). Compiled once per run by Add-Type (mscorlib types
+# only, so Windows PowerShell 5.1's default references do).
+$script:WindowListSource = @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class ChartEngineUpdaterWindows
+{
+    private delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool EnumWindows(EnumProc proc, IntPtr lParam);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int max);
+    public static string[] Titles(int[] processIds)
+    {
+        List<uint> want = new List<uint>();
+        foreach (int id in processIds) want.Add((uint)id);
+        List<string> found = new List<string>();
+        EnumProc proc = delegate(IntPtr h, IntPtr l)
+        {
+            uint pid;
+            GetWindowThreadProcessId(h, out pid);
+            if (want.Contains(pid))
+            {
+                StringBuilder sb = new StringBuilder(512);
+                GetWindowText(h, sb, sb.Capacity);
+                found.Add(sb.ToString());
+            }
+            return true;
+        };
+        if (!EnumWindows(proc, IntPtr.Zero)) throw new InvalidOperationException("EnumWindows failed, error " + Marshal.GetLastWin32Error());
+        GC.KeepAlive(proc);
+        return found.ToArray();
+    }
+}
+'@
+function Get-WindowTitles([int[]]$Ids) {
+  if (-not ('ChartEngineUpdaterWindows' -as [type])) { Add-Type -TypeDefinition $script:WindowListSource -Language CSharp }
+  return [ChartEngineUpdaterWindows]::Titles($Ids)
 }
 
 # ------------------------------------------------------------------------------------------------ a commit's files
@@ -1163,7 +1318,12 @@ function Get-ChartBridgeNotice($State, $Compiled) {
   # AddOns holds a mix of new and old ChartBridge files: that alone is said (never "press F5", never "ready")
   $mixed = $null
   if (Get-Field $cbs 'mixed') { $mixed = $true; $copied = $null; $ready = $null }
-  return @{ compiled = $Compiled.version; compiledFrom = $Compiled.source; staged = $sv; ready = $ready; copied = $copied; mixed = $mixed }
+  # plan step 5: why the ready one has not copied itself yet, from the last check that asked (its code for the page; the
+  # words, with counts only, for status.json)
+  $wait = $null; $waitWhy = $null
+  $sc = Get-Field $cbs 'selfCopy'
+  if ($ready -and $sc -and [string](Get-Field $sc 'version') -eq $ready) { $wait = [string](Get-Field $sc 'wait' 'unknown'); $waitWhy = [string](Get-Field $sc 'why' '') }
+  return @{ compiled = $Compiled.version; compiledFrom = $Compiled.source; staged = $sv; ready = $ready; copied = $copied; mixed = $mixed; wait = $wait; waitWhy = $waitWhy }
 }
 
 # www\update.json: the page polls it about once a minute. Versions and a build id only (www is served).
@@ -1175,7 +1335,7 @@ function Write-UpdateDoc($Page, [string]$PageState, $CbPart) {
   if ($null -eq $CbPart) {
     $cur = Read-JsonFile $path
     $CbPart = Get-Field $cur 'chartBridge' @{}
-    $CbPart = [ordered]@{ compiled = (Get-Field $CbPart 'compiled'); ready = (Get-Field $CbPart 'ready'); copied = (Get-Field $CbPart 'copied'); mixed = (Get-Field $CbPart 'mixed') }
+    $CbPart = [ordered]@{ compiled = (Get-Field $CbPart 'compiled'); ready = (Get-Field $CbPart 'ready'); copied = (Get-Field $CbPart 'copied'); mixed = (Get-Field $CbPart 'mixed'); wait = (Get-Field $CbPart 'wait') }
   }
   $doc = [ordered]@{
     schema = 1
@@ -1192,7 +1352,7 @@ function Write-UpdateDoc($Page, [string]$PageState, $CbPart) {
 function Write-UpdatePage($Page, [string]$PageState) { Write-UpdateDoc $Page $PageState $null }
 
 function Write-UpdateJson($State, $Notice) {
-  $cb = [ordered]@{ compiled = $Notice.compiled; ready = $Notice.ready; copied = $Notice.copied; mixed = $Notice.mixed }
+  $cb = [ordered]@{ compiled = $Notice.compiled; ready = $Notice.ready; copied = $Notice.copied; mixed = $Notice.mixed; wait = $Notice.wait }   # the wait's code only (www is served)
   # while a swap is open (cut off, or failed and not undone) the page part says so, never "installed"
   $j = Read-JsonFile $script:P.Journal
   if ($j) {
@@ -1419,7 +1579,7 @@ function Invoke-Pass([switch]$DryRun, [switch]$StageOnly, $State) {
   }
   if ($DryRun) {
     $r.outcome = 'would_update'
-    $r.reason = "would stage $short and install page $($info.pageVersion) if its files differ from www (ChartBridge $($r.compiled.version) >= $($info.minChartBridge)); ChartBridge in that commit: $($info.chartBridgeVersion) (never installed automatically)"
+    $r.reason = "would stage $short and install page $($info.pageVersion) if its files differ from www (ChartBridge $($r.compiled.version) >= $($info.minChartBridge)); ChartBridge in that commit: $($info.chartBridgeVersion) (copied by the update only when the copy gate says yes; never compiled)"
     return $r
   }
   $wwwBuild = Get-BuildId $script:P.Www @($r.stage.pageFiles)
@@ -1448,7 +1608,7 @@ function Complete-Run($State, $Result) {
   Update-MixedAddOns $State
   $notice = Get-ChartBridgeNotice $State $Result.compiled
   if ($notice.ready -and (Get-Field $State['chartBridge'] 'toastedFor') -ne $notice.ready) {
-    $msg = "ChartBridge $($notice.ready) is ready to install. When flat: update-pc.ps1 -InstallChartBridge, then F5 in the NinjaScript Editor."
+    $msg = "ChartBridge $($notice.ready) is ready. It copies itself at a scheduled check when every account is flat, no bot is armed and the NinjaScript Editor is closed (or by hand, when flat: update-pc.ps1 -InstallChartBridge); then press F5 in NinjaTrader when flat."
     Write-Log $msg
     [void](Show-Toast 'ChartBridge update ready' $msg)
     $State['chartBridge']['toastedFor'] = $notice.ready
@@ -1490,7 +1650,12 @@ function Invoke-Update([switch]$DryRun) {
     if ($DryRun) {
       if (Test-Path $script:P.Journal) { Write-Host 'check: a page install was cut off; the next update finishes or undoes it before anything else' }
       Write-Host "check (dry run, nothing changed): $($r.outcome): $($r.reason)"
+      Write-Host "check: ChartBridge's copy gate now (read only): $(Get-GateLine)"
     } else {
+      # plan step 5: a staged ChartBridge copies itself when the gate says yes (Invoke-SelfCopy); F5 stays Anthony's
+      $sc = Invoke-SelfCopy $state $r
+      if ($sc.done) { return $sc.code }
+      $r = $sc.r
       [void](Complete-Run $state $r)
     }
     return (Write-Verdict ($script:StopOutcomes -notcontains $r.outcome) "$($r.outcome): $($r.reason)")
@@ -1528,8 +1693,17 @@ function Invoke-Status {
     Write-Host "page:         $(Get-Field $pg 'version') from $(Get-Short (Get-Field $pg 'commit')) (build $(Get-Field $pg 'build')$when)"
   } else { Write-Host 'page:         not installed by this tool yet' }
   Write-Host "ChartBridge:  $(if ($c.version) { $c.version } else { 'unknown' }) ($($c.detail))"
-  if ($n.ready) { Write-Host "              ChartBridge $($n.ready) is staged and ready: when flat, update-pc.ps1 -InstallChartBridge, then F5" }
-  if ($n.copied) { Write-Host "              ChartBridge $($n.copied) was copied: press F5 in the NinjaScript Editor while flat" }
+  if ($n.ready) {
+    Write-Host "              ChartBridge $($n.ready) is staged and ready: it copies itself at a scheduled check when every account is flat, no bot is armed and the NinjaScript Editor is closed (or by hand, when flat: update-pc.ps1 -InstallChartBridge); then F5"
+    if ($n.wait) { Write-Host "              the last check waited: $($n.waitWhy)" }
+  }
+  if ($n.copied) { Write-Host "              ChartBridge $($n.copied) was copied: press F5 in NinjaTrader (the NinjaScript Editor) when flat" }
+  if (($state['chartBridge'] -is [System.Collections.IDictionary]) -and $state['chartBridge'].Contains('selfCopyHold')) {
+    $hold = [string]$state['chartBridge']['selfCopyHold']
+    if (ConvertTo-VersionOrNull $hold) { Write-Host "              held: rollback-chartbridge went back from ChartBridge $hold, so $hold and older never copy themselves (by hand: update-pc.ps1 -InstallChartBridge)" }
+    else { Write-Host "              held: a rollback-chartbridge hold is recorded but cannot be read ('$hold'), so no ChartBridge copies itself (by hand: update-pc.ps1 -InstallChartBridge)" }
+  }
+  Write-Host "copy gate:    $(Get-GateLine) (read now; asked before ChartBridge copies itself)"
   $ri = Get-Field $state['chartBridge'] 'installed'
   if ((Get-Field $ri 'rolledBackFrom') -and -not (Get-Field $ri 'confirmed' $false)) { Write-Host "              ChartBridge $(Get-Field $ri 'version') was put back by rollback-chartbridge (from $(Get-Field $ri 'rolledBackFrom')): press F5 in the NinjaScript Editor while flat" }
   $lr = $state['lastRun']
@@ -1739,8 +1913,8 @@ function Get-RetiredAddOns($State, [string[]]$Names) {
   return @($prev | Where-Object { ([string]$_) -match '^ChartBridge[A-Za-z0-9_]*\.cs$' -and $Names -notcontains $_ -and (Test-Path -LiteralPath (Join-Path $script:P.AddOns $_)) } | Select-Object -Unique)
 }
 
-function Install-AddOnFiles($Stage, $State, [string]$Source = '', [string]$Who = '-InstallChartBridge') {
-  if (-not $script:AddOnWriteAllowed) { throw 'refused: add-on (.cs) files are only copied by update-pc.ps1 -InstallChartBridge or rollback-chartbridge -Flat, after Anthony confirms he is flat' }
+function Install-AddOnFiles($Stage, $State, [string]$Source = '', [string]$Who = '-InstallChartBridge', [scriptblock]$Recheck = $null) {
+  if (-not $script:AddOnWriteAllowed) { throw 'refused: add-on (.cs) files are only copied by update-pc.ps1 -InstallChartBridge or rollback-chartbridge -Flat, after Anthony confirms he is flat, or by the scheduled check once its copy gate says yes (Invoke-SelfCopy)' }
   # where the new files come from: updater\staged\addons (-InstallChartBridge), or a kept set in previous-addons\
   # (rollback-chartbridge, release 1)
   if (-not $Source) { $Source = Join-Path $script:P.Staged 'addons' }
@@ -1763,6 +1937,7 @@ function Install-AddOnFiles($Stage, $State, [string]$Source = '', [string]$Who =
   $after = @{}
   foreach ($n in $names) { $after[$n] = [string](Get-Field $sums "addons/$n" '') }
   foreach ($n in $retired) { $after[$n] = 'missing' }
+  $waited = $null      # plan step 5: the scheduled check's gate said no when asked again (nothing replaced)
   try {
     New-Item -ItemType Directory -Force -Path $backup | Out-Null
     foreach ($n in $all) {
@@ -1772,8 +1947,6 @@ function Install-AddOnFiles($Stage, $State, [string]$Source = '', [string]$Who =
     foreach ($n in $all) {
       if ($before[$n] -ne 'missing' -and (Get-FileSha256 (Join-Path $backup $n)) -ne $before[$n]) { throw "the backup of $n does not match the file in AddOns" }
     }
-    # the last three backups, and always the one a recorded mix points to
-    Get-ChildItem -Directory $script:P.PrevAddOns | Where-Object { $_.FullName -ne $keep -and $keepAlso -notcontains $_.FullName.TrimEnd('\', '/') } | Sort-Object Name -Descending | Select-Object -Skip 3 | ForEach-Object { Remove-Dir $_.FullName }
     # all new files first under names NinjaTrader does not compile (.upd-tmp), then the replaces back to back
     foreach ($n in $names) {
       $tmpFile = Join-Path $script:P.AddOns "$n.upd-tmp"
@@ -1782,6 +1955,14 @@ function Install-AddOnFiles($Stage, $State, [string]$Source = '', [string]$Who =
       # as recorded), read again here, before any file in AddOns is replaced
       if (([string]$after[$n]) -match '^[0-9a-f]{64}$' -and (Get-FileSha256 $tmpFile) -ne $after[$n]) { throw "$n as copied does not match its sha256 (it changed after it was checked)" }
     }
+    # plan step 5: the scheduled check's own copy asks its gate once more, the last thing before the first replace (a trade
+    # opened, a bot armed or the editor opened since it first asked: nothing is replaced, and it waits for its next check)
+    if ($Recheck) {
+      $g = & $Recheck
+      if (-not $g -or -not $g.ok) { $waited = $g; if (-not $waited) { $waited = @{ ok = $false; code = 'unknown'; why = 'could not tell: the gate gave no answer' } }; throw "the copy gate said no when asked again: $($waited.why)" }
+    }
+    # the last three backups, and always the one a recorded mix points to
+    Get-ChildItem -Directory $script:P.PrevAddOns | Where-Object { $_.FullName -ne $keep -and $keepAlso -notcontains $_.FullName.TrimEnd('\', '/') } | Sort-Object Name -Descending | Select-Object -Skip 3 | ForEach-Object { Remove-Dir $_.FullName }
     # recorded before the first replace: a run cut off in the middle (a power loss) is found by the next run, which
     # compares AddOns with the set before and the set after (Update-MixedAddOns)
     $State['chartBridge']['copying'] = @{ at = (Get-NowMs); version = [string](Get-Field $Stage 'chartBridgeVersion'); commit = (Get-Field $Stage 'commit'); files = $all; addonFiles = $names; before = $before; after = $after; backup = $backup
@@ -1801,6 +1982,12 @@ function Install-AddOnFiles($Stage, $State, [string]$Source = '', [string]$Who =
     return @{ ok = $true; backup = $backup; before = $before; after = $after; files = $all; retired = $retired }
   } catch {
     $err = $_.Exception.Message
+    if ($waited -and $replaced.Count -eq 0) {
+      # plan step 5: no file was replaced; the temporary files and this copy's own backup folder go, AddOns is as before
+      foreach ($n in $all) { $f = Join-Path $script:P.AddOns "$n.upd-tmp"; try { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force } } catch { } }
+      try { Remove-Dir $backup } catch { }
+      return @{ ok = $false; waited = $waited; backup = $null; error = $err; mixed = @(); before = $before; after = $after; files = $all; who = $Who }
+    }
     Write-Log "${Who}: the add-on copy failed after $($replaced.Count) of $($all.Count) files ($err); putting back: $(@($replaced) -join ', ')" 'ERROR'
     $notBack = @()
     foreach ($n in @($replaced)) {
@@ -1824,7 +2011,9 @@ function Install-AddOnFiles($Stage, $State, [string]$Source = '', [string]$Who =
     try { $now = Get-AddOnHashes $all } catch { }
     $mixed = @()
     foreach ($n in $all) { if ($null -eq $now -or [string]$now[$n] -ne [string]$before[$n]) { $mixed += $n } }
-    return @{ ok = $false; backup = $backup; error = $err; mixed = $mixed; before = $before; after = $after; notBack = $notBack; files = $all; who = $Who }
+    # waited: $null here (not a wait: a failure). Read by Invoke-SelfCopy on every failed copy; under Set-StrictMode a key that is not
+    # there at all cannot be read (pwsh: "The property 'waited' cannot be found"), so it is always present (CI of #127)
+    return @{ ok = $false; waited = $null; backup = $backup; error = $err; mixed = $mixed; before = $before; after = $after; notBack = $notBack; files = $all; who = $Who }
   }
 }
 
@@ -1917,6 +2106,7 @@ function Invoke-InstallChartBridge {
     $state['chartBridge']['installed'] = @{ version = $sv; commit = (Get-Field $stage 'commit'); at = (Get-NowMs); confirmed = $false; files = @(Get-Field $stage 'addonFiles' @())   # 0.3.7: the list, so a later install knows what it drops
       backup = $kept; backupHashes = $keptSums; afterHashes = $copy.after }
     $state['chartBridge']['toastedFor'] = $sv
+    foreach ($k in @('selfCopyHold', 'selfCopy')) { if ($state['chartBridge'].Contains($k)) { $state['chartBridge'].Remove($k) } }   # plan step 5: Anthony's own install ends a hold
     Save-State $state
     Write-Log "ChartBridge $sv copied into $($script:P.AddOns) from $(Get-Short (Get-Field $stage 'commit')) by hand (-InstallChartBridge); the files it replaced are in $backup"
     # the scheduled task's own copy of this updater follows the commit Anthony just installed (never an older one)
@@ -1993,6 +2183,113 @@ function Complete-AddOnFailure($State, $Stage, $Copy, $Pass, $Compiled, [string]
   Write-Host '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
   Write-Host ''
   return (Write-Verdict $false $r2.reason)
+}
+
+# ------------------------------------------------------------------------------------------------ ChartBridge copies itself
+
+# Plan step 5 (Anthony 2026-11-29: "I am okay with the F5 being the only part that is not automated. but the rest of this
+# was/ should be . Usually chartbridge downloads itself and I just f5"). The scheduled check (update: the task's run, or
+# update run by hand; never check, status, repair or rollback) copies the staged ChartBridge into AddOns by itself, through
+# the same all-or-nothing copy as -InstallChartBridge (Install-AddOnFiles: the files it replaces kept in previous-addons\
+# first and recorded for rollback-chartbridge, every file checked against its sha256, a failure puts every file back, a
+# file the commit drops taken out with the rest), only when all of these hold, and otherwise waits for its next check,
+# saying why (update.log, status.json; the page gets the reason's code):
+#   - this check staged a green commit of main (the pass reached its page step), and its ChartBridge is newer than the one
+#     compiled here, read from /diag now (the "ready" notice: never an older or the same version);
+#   - nothing copied earlier still waits for F5 (one version at a time, so rollback-chartbridge always has the compiled set
+#     to go back to), AddOns is not mixed, updates are not paused, and no rollback-chartbridge holds that version back
+#     (selfCopyHold: a version at or below the one Anthony went back from waits for his -InstallChartBridge; a hold that
+#     cannot be read holds every version: Get-SelfCopyHeld);
+#   - Get-CopyGate says yes: every account flat with no working order, no bot armed, the NinjaScript Editor closed. It is
+#     asked again inside the copy, the last thing before the first file is replaced.
+# Could not tell is always a wait, never a copy. It compiles nothing: F5 stays Anthony's one hand step, and the page then
+# says "ChartBridge x.y.z copied: press F5 in NinjaTrader when flat" until the compiled version is x.y.z or newer. Unlike
+# -InstallChartBridge it changes nothing else: not the task's own copy of this updater, not the task, not the page files
+# (the pass already installed the page when it works with the ChartBridge running now; a page that needs the new one
+# follows on the first check after F5).
+# Returns @{ r = the result for Complete-Run; done = $false } or, after a copy that failed (said and recorded by
+# Complete-AddOnFailure, which completes the run), @{ done = $true; code }.
+$script:SelfCopyWho = 'the scheduled check (ChartBridge copies itself)'
+
+# The rollback hold (selfCopyHold, set by rollback-chartbridge, ended only by a hand -InstallChartBridge): why version $V
+# does not copy itself, or '' when the hold lets it. A hold that is set but cannot be read as a version (review 2 item 4)
+# holds every version: what it held back is not known.
+function Get-SelfCopyHeld($Cbs, [string]$V) {
+  if (-not (($Cbs -is [System.Collections.IDictionary]) -and $Cbs.Contains('selfCopyHold'))) { return '' }
+  $hold = [string]$Cbs['selfCopyHold']
+  $hv = ConvertTo-VersionOrNull $hold
+  if (-not $hv) { return "a rollback-chartbridge hold is recorded but cannot be read ('$hold'), so no ChartBridge copies itself until one is installed by hand (when flat: update-pc.ps1 -InstallChartBridge)" }
+  $vv = ConvertTo-VersionOrNull $V
+  if (-not $vv -or $vv -le $hv) { return "rollback-chartbridge went back from ChartBridge $hold, and $V is not newer: it is not copied by itself (by hand, when flat: update-pc.ps1 -InstallChartBridge)" }
+  return ''
+}
+
+# rollback-chartbridge -Flat: the hold after going back from version $From. The one that holds more wins: a hold that cannot be
+# read (it holds every version) stays; else the higher version; a $From that cannot be read holds every version.
+function Join-SelfCopyHold($Cbs, [string]$From) {
+  if (-not ($Cbs -is [System.Collections.IDictionary])) { return }
+  $hv = ConvertTo-VersionOrNull ([string]$Cbs['selfCopyHold'])
+  $fv = ConvertTo-VersionOrNull $From
+  if (-not $Cbs.Contains('selfCopyHold') -or ($hv -and (-not $fv -or $fv -gt $hv))) { $Cbs['selfCopyHold'] = [string]$From }
+}
+function Invoke-SelfCopy($State, $Pass) {
+  $out = @{ r = $Pass; done = $false; code = 0 }
+  $cbs = $State['chartBridge']
+  if ((@('needs_chartbridge', 'up_to_date', 'updated') -notcontains $Pass.outcome) -or -not $Pass.stage -or -not $Pass.compiled) { return $out }
+  Update-MixedAddOns $State
+  $notice = Get-ChartBridgeNotice $State $Pass.compiled
+  if (-not $notice.ready) { if ($cbs.Contains('selfCopy')) { $cbs.Remove('selfCopy') }; return $out }
+  $sv = [string]$notice.ready
+  $stage = Read-JsonFile (Join-Path $script:P.Staged 'stage.json')
+  $held = Get-SelfCopyHeld $cbs $sv
+  $gate = $null
+  if (-not $stage -or [string](Get-Field $stage 'commit') -ne [string]$Pass.target -or [string](Get-Field $stage 'chartBridgeVersion') -ne $sv -or -not (Test-StagedIntact $stage)) {
+    $gate = New-GateAnswer 'unknown' "could not tell: the staged files are not whole, or not this check's green commit"
+  } elseif ($held) {
+    $gate = New-GateAnswer 'held' $held
+  } elseif ($notice.copied) {
+    $gate = New-GateAnswer 'f5_pending' "ChartBridge $($notice.copied) was copied and waits for F5 in NinjaTrader; $sv copies itself after that"
+  } elseif ($Pass.compiled.source -ne 'diag') {
+    $gate = New-GateAnswer 'unknown' "could not tell: ChartBridge does not answer /diag now ($($Pass.compiled.detail))"
+  } else {
+    $gate = Get-CopyGate
+  }
+  if ($gate.ok) {
+    $script:AddOnWriteAllowed = $true
+    try { $copy = Install-AddOnFiles $stage $State '' $script:SelfCopyWho { Get-CopyGate } } finally { $script:AddOnWriteAllowed = $false }
+    if ($State['chartBridge'].Contains('copying')) { $State['chartBridge'].Remove('copying') }
+    if (-not $copy.ok -and $copy.waited) { $gate = $copy.waited }
+    elseif (-not $copy.ok) {
+      $code = Complete-AddOnFailure $State $stage $copy $Pass $Pass.compiled 'update-pc.ps1 update'
+      return @{ r = $null; done = $true; code = $code }
+    }
+  }
+  if (-not $gate.ok) {
+    $cbs['selfCopy'] = @{ version = $sv; wait = [string]$gate.code; why = [string]$gate.why; at = (Get-NowMs) }
+    Write-Log "ChartBridge $sv waits to copy itself: $($gate.why); the next scheduled check asks again"
+    $Pass.reason = "$($Pass.reason); ChartBridge $sv waits to copy itself: $($gate.why)"
+    return $out
+  }
+  # copied: recorded at once, as -InstallChartBridge records it (the set it replaced, each file's sha256 then and each it wrote)
+  if (Get-Field $cbs 'mixed') { $cbs.Remove('mixed'); Write-Log 'the ChartBridge files in AddOns are one whole set again' }
+  $kept = $copy.backup; $keptSums = $copy.before
+  $old = Get-Field $cbs 'installed'
+  if ((Test-SameHashes $copy.before $copy.after) -and (Get-Field $old 'backup') -and (Get-Field $old 'backupHashes')) { $kept = [string](Get-Field $old 'backup'); $keptSums = Get-Field $old 'backupHashes' }
+  $cbs['installed'] = @{ version = $sv; commit = (Get-Field $stage 'commit'); at = (Get-NowMs); confirmed = $false; files = @(Get-Field $stage 'addonFiles' @())
+    backup = $kept; backupHashes = $keptSums; afterHashes = $copy.after; by = 'self' }
+  $cbs['toastedFor'] = $sv
+  if ($cbs.Contains('selfCopy')) { $cbs.Remove('selfCopy') }
+  if ($Pass.outcome -eq 'needs_chartbridge') {
+    $State['pendingPage'] = @{ commit = (Get-Field $stage 'commit'); build = (Get-Field $stage 'build'); version = (Get-Field $stage 'pageVersion'); needs = (Get-Field $stage 'minChartBridge') }
+  }
+  Save-State $State
+  Write-Log "ChartBridge $sv copied into AddOns from $(Get-Short (Get-Field $stage 'commit')) by the scheduled check ($($gate.why)); the files it replaced are in $($copy.backup). Press F5 in NinjaTrader when flat"
+  [void](Show-Toast 'ChartBridge copied' "ChartBridge $sv copied: press F5 in NinjaTrader when flat.")
+  $r2 = New-Result
+  $r2.outcome = 'chartbridge_copied'; $r2.target = $Pass.target; $r2.ci = $Pass.ci; $r2.stage = $Pass.stage; $r2.compiled = $Pass.compiled; $r2.recovered = $Pass.recovered
+  $r2.reason = "ChartBridge $sv copied by itself ($($gate.why)): press F5 in NinjaTrader when flat. The page: $($Pass.reason)"
+  $out.r = $r2
+  return $out
 }
 
 # update-pc.ps1 repair (page files only, never ChartBridge): finish or undo a cut-off install; if neither is possible,
@@ -2147,6 +2444,9 @@ function Invoke-RollbackChartBridge {
     # forward again
     $state['chartBridge']['installed'] = @{ version = $set.version; commit = [string](Get-Field $set.stage 'commit' ''); at = (Get-NowMs); confirmed = $false; files = @($set.stage.addonFiles)
       backup = $copy.backup; backupHashes = $copy.before; afterHashes = $copy.after; rolledBackFrom = $set.from }
+    # plan step 5: the version gone back from (the highest such) never copies itself again; a newer one on main does, and
+    # -InstallChartBridge by hand clears this
+    Join-SelfCopyHold $state['chartBridge'] ([string]$set.from)
     Save-State $state
     Write-Log "rollback-chartbridge: ChartBridge $($set.version) put back into $($script:P.AddOns) from $($set.backup) by hand (-Flat); the files it replaced ($($set.from)) are in $($copy.backup)"
     $r = New-Result
@@ -2180,8 +2480,8 @@ function Invoke-Resume {
 # (2026-09-30): check at startup and on a daily schedule; 2026-10-23: twice a day, at 09:00 and 17:00 New York time.
 #   - At sign-in, after two minutes: the "startup" check (an at-startup trigger needs admin or SYSTEM).
 #   - One daily trigger per -DailyAt time, New York time (09:00 and 17:00 by default), converted to this PC's clock when
-#     registering. A run installs page files only (an open page keeps its loaded code until Anthony reloads it) and never
-#     ChartBridge, and the task starts hidden (no window).
+#     registering. A run installs page files (an open page keeps its loaded code until Anthony reloads it), copies a new
+#     ChartBridge only through the copy gate and never compiles it (F5 is Anthony's), and the task starts hidden (no window).
 #   - No "run as soon as possible after a missed start" (StartWhenAvailable): Task Scheduler would run a missed check
 #     whenever the PC is next awake, at any hour. The sign-in trigger already covers a PC that was off; one that slept
 #     through the daily time checks the next day.
