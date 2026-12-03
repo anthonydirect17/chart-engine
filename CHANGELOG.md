@@ -63,7 +63,14 @@
   `test/pc-updater.test.js`: the allowed git subcommands, the box job's name, useHttpPath read before the one ask, the
   token only after a 404 or 401 and then through the Actions API, one place that asks for it and one that sends it.
 
-## ChartBridge 0.6.28 and chart 1.64.1 (2026-12-03): the copy gate on the first real PC
+## ChartBridge 0.6.28 and chart 1.65.0 (2026-12-03): the copy gate on the first real PC; the Hidden accounts folded, and Undo for a Blown or Promoted mark
+
+One release of two parts. ChartBridge 0.6.28 (the copy gate on the first real PC, below) needs F5 once in NinjaTrader;
+on WORK it goes in by hand, as its last part says. The page part (the Hidden accounts folded, and Undo for a Blown or
+Promoted mark) is page only, no F5: the PC updater installs it by itself beside the ChartBridge each PC runs today.
+`live/COMPAT.json` `minChartBridge` stays 0.6.2.
+
+### ChartBridge 0.6.28: the copy gate on the first real PC (F5 once)
 
 In plain words: WORK was the first PC to run the copy gate (its report of 2026-12-03, counts only). NinjaTrader there lists
 112 accounts, and 100 of them are old or inactive accounts that are not connected. ChartBridge 0.6.27 counted every listed
@@ -74,9 +81,9 @@ WORK. And because that answer came first, the NinjaScript Editor was never read,
 Anthony's ruling of 2026-12-03 applies, word for word. Asked how old accounts should be handled, he chose "Ignore unticked
 accounts": "An account unticked on ChartBridge's Accounts tab (off, not trading) never holds the copy; only ticked ones it
 can't see do. Less upkeep; a little less strict." The last round applied it only to accounts NinjaTrader does not list;
-this one applies it the same way to accounts NinjaTrader lists but has not Connected now. The page is unchanged and works
-with any ChartBridge from 0.6.2 (`live/COMPAT.json` `minChartBridge` stays 0.6.2). ChartBridge 0.6.28 needs F5 once; the
-updater can copy it by itself only once the gate says yes, so on WORK it goes in by hand (below).
+this one applies it the same way to accounts NinjaTrader lists but has not Connected now. This part changes no page code;
+the page works with any ChartBridge from 0.6.2 (`live/COMPAT.json` `minChartBridge` stays 0.6.2). ChartBridge 0.6.28 needs
+F5 once; the updater can copy it by itself only once the gate says yes, so on WORK it goes in by hand (below).
 
 - **ChartBridge 0.6.28** (`nt8/ChartBridge.cs` `CopyGateJson`, `nt8/ChartBridgeAccounts.cs` `KnownNotConnected`, which
   replaces 0.6.27's `KnownNotListed`): `copyGate`'s `notKnown` counts an account that is not listed and Connected now, listed
@@ -88,7 +95,7 @@ updater can copy it by itself only once the gate says yes, so on WORK it goes in
   the copy. When the updater asks (`/diag?copyGate=1`), the NinjaScript Editor is read first and said in every answer,
   whatever the accounts answer, an error too (`{"error": ..., "editor": ...}`); a plain `/diag` still never reads it ("not
   asked"). Counts only, never a name; read only, no order path change.
-- **The updater** (`nt8/update-pc.ps1`, chart 1.64.1): `Get-CopyGate` reads the editor both ways (ChartBridge's own window
+- **The updater** (`nt8/update-pc.ps1`, chart 1.65.0): `Get-CopyGate` reads the editor both ways (ChartBridge's own window
   list and the window titles from outside) at every ask, before the answer, and its answer carries the editor in one word
   (`Get-EditorWord`: open when either read says open, closed only when both say closed, else unknown). `status` ("copy
   gate:") and `check` ("copy gate now") name it beside the accounts' answer, with both reads, for example "waits (unknown):
@@ -111,6 +118,47 @@ updater can copy it by itself only once the gate says yes, so on WORK it goes in
   "the NinjaScript Editor: closed (...)"). With the editor closed and every account flat, "copy gate:" should now say
   "yes" (or name a ticked account it cannot see: tick it off on the Accounts tab if it is old). A plain `/diag` (without
   `?copyGate=1`) always says "not asked"; that is expected.
+
+### The page: the Hidden accounts folded, and Undo for a Blown or Promoted mark (page only, no F5)
+
+In plain words (Anthony 2026-12-03, two screenshots of the Accounts panel: "they say hidden, but they are rigth here clearly on
+the list. I dont want to see them unless I open a collapsible tab in this panel"; "there should be a way to undo a blown mark ...
+now it starts in that hidden tab and I have to pull it out and re-tick its box"): the hidden accounts are one line, Hidden (N),
+until you open it; and an account marked Blown or Promoted has Undo beside its mark, which takes the mark away, brings it out of
+Hidden and ticks it to trade again if it was ticked before the mark.
+
+- **Hidden folded** (`live/accounts.js`, `live/accounts.css`): the Hidden list is one line, `Hidden (N)` with Open, closed by
+  default. Open shows the list as before (each account with Show). Open or closed is remembered on this PC with the panel's
+  other choices (`live-acc-open-v1`, now `{ sim, all, hidden }`); a PC that never opened it sees it closed. The Sim section is
+  a different part of the panel and is unchanged.
+- **Undo Blown, Undo Promoted:** beside the BLOWN or PROMOTED mark, in the account's settings (⋯), in its Hidden row and in
+  Not in NinjaTrader now. It asks first, in the page (never a browser dialog), and says what it will do. Then, in order:
+  The Desk's mark is taken away (`PUT /api/accounts/{account}/outcome` with `{"outcome": null}`, the same call as The Desk's
+  own Undo, so the Prop card comes back there); ChartBridge is asked to Show the account (`accountUnarchive`, once); and, only
+  if the account was ticked to trade before the mark, to tick it (`accountTrade` on, once, when it is listed and connected).
+  A refusal is shown on the Accounts tab and in the Log and never sent again. The Accounts tab keeps one line per Undo (what
+  was done, what waits, what was left) until it is closed.
+- **The record of the tick:** when this page marks an account Blown or Promoted it first notes, in this browser, how the
+  account stood: ticked or not, its group, its copier follower (`live-acc-outcome-prior-v1`). Undo reads it and then forgets
+  it. **A mark made before this release, on another PC or on The Desk has no record: Undo Shows the account and leaves it
+  unticked (the careful side), and says so.** The account in Anthony's report is such a mark: after Undo, tick it once by hand.
+- **What Undo never does:** it places, changes or cancels no order, arms nothing, and sends no group and no copier message.
+  Marking takes an account out of its group (and its bench place and own rules with it) and out of the copier; Undo does
+  not put it back by itself, because a join asks the highest close (a money number) and a follower turned on would arm the
+  copier. Instead the Undo line says the group it was in and offers **Put back in <group>**, which opens the Group list's own
+  join step (the rules and the highest close, asked as always); a copier follower is named, to add on the Copier tab. The
+  lane rule (ChartBridge 0.6.22) may put a typed eval or funded account back in its lane by itself once The Desk shows no
+  mark, unless it was taken out by hand (`lane-hand.txt`, 0.6.23); the line then says where it is. The self-copy gate's
+  ticked set is the trade ticks, so the tick restores it.
+- **A Show after the mark stays shown in that window:** once a window has seen a marked account hidden, the lifecycle never
+  hides it again in that page load (before, a window opened after the hide would hide it again at once when it was Shown by
+  hand). With the mark still on The Desk, a reload hides it again, as before: Undo is the way to bring it back for good.
+- **Tests:** `test/accounts-undo.test.js` (new: the record, its reading, the question's words, each next step, the feed end to
+  end with Show and the tick each sent once and never a group, copier or order message, no record, a refused Show, the window
+  that saw it hidden, the panel's source); `test/accounts-page.test.js` (the Show button's place); `test/accounts-smoke.mjs`
+  (Hidden closed, then opened and remembered; Undo Blown from Hidden in Chromium: the question, the PUT with no outcome, Show
+  and the tick on the fake ChartBridge, Put back in Lucid offered and opened, nothing else sent). Screenshots:
+  `accounts-1c-hidden-closed.png`, `accounts-1d-hidden-open.png`, `accounts-18-undo-ask-1366.png`, `accounts-19-undone-1366.png`.
 
 ## ChartBridge 0.6.27 and chart 1.64.0 (2026-12-02): ChartBridge copies itself; F5 is Anthony's one hand step
 

@@ -861,7 +861,7 @@ function Get-CompiledChartBridge($State) {
 #   - the NinjaScript Editor closed (an open editor compiles as soon as a file in AddOns changes), read twice and both must say
 #     closed: from inside NinjaTrader, ChartBridge's own window list, read only when asked (/diag?copyGate=1, always asked
 #     here; copyGate's editor: "closed"; "open", "unknown", "not asked", missing or anything else waits), and from outside, the titles of NinjaTrader's windows (Get-EditorState). Either says open:
-#     editor_open; either cannot tell: unknown. Both are read at every ask, whatever the accounts answer (chart 1.64.1, WORK
+#     editor_open; either cannot tell: unknown. Both are read at every ask, whatever the accounts answer (chart 1.65.0, WORK
 #     2026-12-03: an account not known stopped the old order before the editor was read), and the answer says the editor in
 #     one word (Get-EditorWord: open, closed or unknown), so status and check name it beside the accounts' answer.
 # Read only. Returns @{ ok; code; why; editor; editorWhy }: code '' (go), 'not_flat', 'bot_armed', 'editor_open' or
@@ -919,7 +919,7 @@ function Get-CopyGateAnswer($d, $g, $ed, $e) {
   return (New-GateAnswer '' "every account flat with no working order ($($n['listed']) listed), no bot armed, the NinjaScript Editor closed")
 }
 
-# The NinjaScript Editor in one word, for status and check (chart 1.64.1): open when either read says open, closed only when
+# The NinjaScript Editor in one word, for status and check (chart 1.65.0): open when either read says open, closed only when
 # both say closed (ChartBridge's own window list exactly "closed" and the titles read from outside with none the editor),
 # else unknown; the why names both reads (no account name is in either).
 function Get-EditorWord($Ed, $E) {
@@ -931,7 +931,7 @@ function Get-EditorWord($Ed, $E) {
 }
 
 # One line for check and status: what the copy gate says now (read only), and beside it the NinjaScript Editor's state,
-# read whatever the accounts answer (chart 1.64.1), so the editor check can be tried on any PC.
+# read whatever the accounts answer (chart 1.65.0), so the editor check can be tried on any PC.
 function Get-GateLine {
   $g = Get-CopyGate
   $ed = "; the NinjaScript Editor: $($g.editor) ($($g.editorWhy))"

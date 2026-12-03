@@ -1650,11 +1650,11 @@ Test 'ChartBridge copies itself: not flat, a working order, the personal bot or 
   Assert ((Get-Said) -match 'copy gate:\s+yes: every account flat[^\n]*; the NinjaScript Editor: closed \(inside NinjaTrader \(ChartBridge\): closed; from outside: stub: no NinjaScript Editor window\)') 'status reads the gate now, the editor named'
   Assert ((Get-AddOnsPrint) -eq $before) 'AddOns unchanged'
 }
-# chart 1.64.1 (WORK 2026-12-03: 112 accounts listed, 100 old ones not connected, so the gate waited and the editor was never
+# chart 1.65.0 (WORK 2026-12-03: 112 accounts listed, 100 old ones not connected, so the gate waited and the editor was never
 # read): ChartBridge 0.6.28 counts a listed account that is not Connected only when it is ticked, a seat, the pick or seen this
 # run (CopyGateHarness); the updater reads the editor both ways at every ask, and status and check name it beside the
 # accounts' answer, whatever that is. The code is still the first part that says wait.
-Test 'the copy gate (chart 1.64.1): 112 listed with none not known says yes; status and check name the NinjaScript Editor (open, closed, unknown) whatever the accounts say' {
+Test 'the copy gate (chart 1.65.0): 112 listed with none not known says yes; status and check name the NinjaScript Editor (open, closed, unknown) whatever the accounts say' {
   $before = Get-AddOnsPrint
   $closedOut = @{ known = $true; open = $false; detail = 'stub: no NinjaScript Editor window' }
   $script:FakeEditor = $closedOut

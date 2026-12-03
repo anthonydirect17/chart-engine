@@ -161,7 +161,7 @@ test('ChartBridge copies itself (plan step 5): only through the copy gate, asked
     "if (-not $e.known) { return (New-GateAnswer 'unknown'", "return (New-GateAnswer ''"].map(t => gate.indexOf(t));
   assert.ok(edOrder.every((v, i) => v > 0 && (i === 0 || v > edOrder[i - 1])), 'the editor: inside, outside, then yes only at the end: ' + edOrder.join(','));
   assert.strictEqual([...gate.matchAll(/New-GateAnswer ''/g)].length, 1, 'one way to yes');
-  // chart 1.64.1 (WORK 2026-12-03): both editor reads happen at every ask, before any answer, whatever the accounts say; the answer
+  // chart 1.65.0 (WORK 2026-12-03): both editor reads happen at every ask, before any answer, whatever the accounts say; the answer
   // carries the editor in one word, and status and check (Get-GateLine) name it beside the accounts' answer
   const top = body('function Get-CopyGate {', 'function Get-CopyGateAnswer(');
   const topOrder = ['$d = Read-Diag -CopyGate', "$ed = Get-Field $g 'editor' $null", '$e = Get-EditorState', '$a = Get-CopyGateAnswer $d $g $ed $e', '$w = Get-EditorWord $ed $e', "$a['editor'] = $w.word", 'return $a'].map(t => top.indexOf(t));

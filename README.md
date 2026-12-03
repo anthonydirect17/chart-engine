@@ -299,7 +299,7 @@ its own (once the repo is private it reads CI with this PC's chart-engine token,
   It never compiles: the page then says **ChartBridge x.y.z copied: press F5 in NinjaTrader when flat** until the
   compiled version is the new one. A ChartBridge older than 0.6.27 cannot answer the gate, so the first one, 0.6.27,
   goes in by hand once (`-InstallChartBridge`, below), as before. `status` and `check` print what the gate says now, and
-  beside it the NinjaScript Editor's state (open, closed or unknown, chart 1.64.1), whatever the accounts answer.
+  beside it the NinjaScript Editor's state (open, closed or unknown, chart 1.65.0), whatever the accounts answer.
 - **Your clone is never moved.** The updater only fetches `main` and stages what it needs under `updater\staged\`; it
   never checks out, pulls or merges. Pull the clone yourself when you want to (that changes nothing the task runs).
 - **The task runs its own copy** of the updater, `updater\bin\update-pc.ps1`: always the file of a commit on `main`
