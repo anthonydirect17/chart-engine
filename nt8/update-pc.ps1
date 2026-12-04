@@ -937,7 +937,10 @@ function Get-CopyGateAnswer($d, $g, $ed, $e) {
 # has nothing of it to drop. Returns @{ lost; rows; why } (not count: a hashtable's own Count): why is not null when the list cannot be read (could not tell).
 # Counts only, never a name.
 function Get-SeenNotConnected($Doc) {
-  $list = Get-Field $Doc 'accounts' $null
+  # read straight from the document, never through Get-Field: a function's return unrolls an empty array to nothing, so
+  # an empty list (no account seen connected yet) would read as no list at all (CI's first PowerShell run, 2026-12-04)
+  $list = $null
+  if ($Doc -is [System.Collections.IDictionary] -and $Doc.Contains('accounts')) { $list = $Doc['accounts'] }
   if (-not ($list -is [System.Array])) { return @{ lost = 0; rows = 0; why = '/diag does not list the accounts seen connected in this NinjaTrader session' } }
   $lost = 0; $rows = 0
   foreach ($a in $list) {

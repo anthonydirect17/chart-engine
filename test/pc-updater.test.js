@@ -149,7 +149,8 @@ test('ChartBridge copies itself (plan step 5): only through the copy gate, asked
   // whatever its rows say, and that list not readable is could not tell; before any not_flat answer
   assert.ok(!/\$n\['notKnown'\] -gt 0\) \{ return/.test(gate), 'notKnown alone never waits');
   const seen = body('function Get-SeenNotConnected(', 'function Get-EditorWord(');
-  assert.match(seen, /\$list = Get-Field \$Doc 'accounts' \$null\n  if \(-not \(\$list -is \[System\.Array\]\)\) \{ return @\{ lost = 0; rows = 0; why = /, 'no list: could not tell');
+  assert.match(seen, /if \(\$Doc -is \[System\.Collections\.IDictionary\] -and \$Doc\.Contains\('accounts'\)\) \{ \$list = \$Doc\['accounts'\] \}\n  if \(-not \(\$list -is \[System\.Array\]\)\) \{ return @\{ lost = 0; rows = 0; why = /, 'no list: could not tell');
+  assert.ok(!/Get-Field \$Doc 'accounts'/.test(seen), 'the list read straight, never through Get-Field (an empty list would unroll to nothing)');
   assert.match(seen, /if \(-not \(\$a -is \[System\.Collections\.IDictionary\]\)\) \{ return @\{ lost = 0; rows = 0; why = /, 'a row not readable: could not tell');
   assert.match(seen, /if \(-not \(\$c -is \[string\]\) -or -not \$c\) \{ return @\{ lost = 0; rows = 0; why = /, 'a row without its connection: could not tell');
   assert.match(seen, /if \(\$c -ceq 'Connected'\) \{ continue \}\n    \$lost\+\+/, 'every row not exactly Connected counts, whatever its rows say');
