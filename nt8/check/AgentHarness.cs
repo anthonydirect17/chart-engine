@@ -214,19 +214,24 @@ public static class AgentHarness
             EntryRules();     // 0.6.18: a trader's rules may allow a market entry and an entry with no target (both off by default)
             PlanFields028();  // 0.7.0: the spec runner's plan fields: a stop entry, managed exits, a time stop, each fill's plan id and commission
             PiecesFour();     // 0.7.0, the live pieces 4: the engine's own bars and levels, the Range and ATR trails, the first target at the nearest level
+            if (piecesFourRestart != null)   // 0.7.0, the live pieces 4: a restart of the order code, every account's state seeded again after
+            {
+                ChartBridgeSwitches.Note("strategies", "on");
+                Func<DateTime> cw = ChartBridgeServer.ClockForHarness; TimeZoneInfo zw = NinjaTrader.Core.GeneralOptionsClass.Zone;
+                try { piecesFourRestart(); }
+                finally
+                {
+                    ChartBridgeSwitches.Note("strategies", "off"); ChartBridgeOrders.StrategyClock = null; ChartBridgeOrders.StrategyInline = false; ChartBridgeOrders.RunStartEtForHarness = null; ChartBridgeServer.ClockForHarness = cw; NinjaTrader.Core.GeneralOptionsClass.Zone = zw;
+                    foreach (Account x in Account.All) ChartBridgeOrders.SeedNoted(x);
+                    Settle(sime);
+                }
+            }
             Pick();           // 0.6.21: the roster file a trader's runner runs, picked on the page; accountState's profit side
             DayStop();        // 0.6.19: the day's profit stop: the plan's dollar value, and the consistency mark on an account that is not funded
             DayLoss();        // 0.6.22: the day's loss stop: the plan's dollar value only (answers 31)
             Voice();          // 0.6.22: ChartBridge's own voice calls (answers 30): listen and play only
             PropAccounts();   // prop accounts: Auto through the 17:00 reset and one restore after a restart; the personal account, Sim and a no-setting install as before
             GoLive35();       // plan step 3.5 (0.6.25): one direction per firm, one PC per firm, the GO size is the file's
-            if (piecesFourRestart != null)   // 0.7.0, the live pieces 4: last, as it restarts the order code
-            {
-                ChartBridgeSwitches.Note("strategies", "on");
-                Func<DateTime> cw = ChartBridgeServer.ClockForHarness; TimeZoneInfo zw = NinjaTrader.Core.GeneralOptionsClass.Zone;
-                try { piecesFourRestart(); }
-                finally { ChartBridgeSwitches.Note("strategies", "off"); ChartBridgeOrders.StrategyClock = null; ChartBridgeOrders.StrategyInline = false; ChartBridgeOrders.RunStartEtForHarness = null; ChartBridgeServer.ClockForHarness = cw; NinjaTrader.Core.GeneralOptionsClass.Zone = zw; }
-            }
         }
         catch (Exception ex) { Check(false, "agent harness threw: " + ex); }
         finally
@@ -5599,7 +5604,8 @@ public static class AgentHarness
     // this C# (tests/chartbridge_model.py), which Bot-Lab proves against its engine trade for trade (tests/test_specrunner_live_pieces_5.py,
     // the same sha256 pinned there): every bar, ATR, level and pick here, and each trail's stop moves through the real order path.
     static Action piecesFourRestart;
-    const string EngineCasesSha = "cd913ebf466fae40a017024a4aaa47f81690f9c77570656763b094df01d5e1b6";
+    static Func<bool, bool, Action<string, double, double, Action<List<double[]>, string>>> historyOf;
+    const string EngineCasesSha = "5e937aa6046a0335735b9603e991429c0a7b359f9bc270c7d36e6b8c0904a8a0";
     static void PiecesFour()
     {
         ChartBridgeSwitches.Note("strategies", "on");
@@ -5790,11 +5796,17 @@ public static class AgentHarness
             ChartBridgeOrders.RunStartEtForHarness = () => double.PositiveInfinity;
         };
         // NinjaTrader's history for the backfill: the tape to the time asked, or (bad) one trade of its last minute a tick off
-        Func<bool, Action<string, double, double, Action<List<double[]>, string>>> history = bad => (root, from, to, answer) =>
+        // jitter (the review, R1): the history's times run -4 to +106 ms against the live feed's ((37 j) mod 111, less 4)
+        Func<bool, Action<string, double, double, Action<List<double[]>, string>>> history = bad => historyOf(bad, false);
+        historyOf = (bad, jitter) => (root, from, to, answer) =>
         {
             long upto = (long)Math.Round(to * 1000);
             List<double[]> h = new List<double[]>();
-            for (int j = 0; j < n && wall[j] <= upto; j++) if (wall[j] >= Math.Round(from * 1000)) h.Add(new[] { wall[j] / 1000.0, px[j], (double)vol[j] });
+            for (int j = 0; j < n; j++)
+            {
+                long hw = wall[j] + (jitter ? (37L * j) % 111 - 4 : 0);
+                if (hw <= upto && hw >= Math.Round(from * 1000)) h.Add(new[] { hw / 1000.0, px[j], (double)vol[j] });
+            }
             if (bad && h.Count > 0)
             {
                 int k = 0; while (k < n && wall[k] < upto - 60000) k++;
@@ -5874,7 +5886,8 @@ public static class AgentHarness
             }
             ChartBridgeOrders.StrategyInline = false;
         });
-        // run last of all (GoLive35 below): a restart of the order code forgets every other part's orders
+        // run right after PiecesFour (Run above), every account's state seeded again after it: a restart of the order code forgets
+        // every other part's orders
         piecesFourRestart = () => Part("0.7.0 pieces 4: a restBare split survives a restart: the rest's stop, no target, resumed", () =>
         {
             string[] c = rows.First(r => r[0] == "split");
@@ -5921,19 +5934,81 @@ public static class AgentHarness
             ChartBridgeOrders.StrategyInline = false;
             ChartBridgeOrders.EngHistory = null;
         });
+        Part("0.7.0 pieces 4 (the review, B1): after a feed drop the Range trail arms only from its own trades: a bar finished before the arm never moves the stop", () =>
+        {
+            // Bot-Lab's b1_day, made up: a long filled at F, its stop 100 ticks under (1R 100 ticks); up to F+85, back to F+20 (a
+            // Range 40 bar finishes up there with its low above the fill), up to F+100 (the arm), held; the drop 120 trades after the
+            // arm, 30 trades long; then up to F+150 and back to F+120. A trade a second, the session's open seen.
+            long[] wallWas = wall; double[] pxWas = px; long[] volWas = vol; int nWas = n;
+            try
+            {
+                List<int> walk = new List<int>();
+                for (int q = 0; q < 300; q++) { walk.Add(0); walk.Add(1); }
+                walk.Add(0);
+                int iFill = walk.Count - 1;
+                for (int q = 1; q <= 85; q++) walk.Add(q);
+                for (int q = 84; q >= 20; q--) walk.Add(q);
+                for (int q = 21; q <= 100; q++) walk.Add(q);
+                for (int q = 0; q < 375; q++) { walk.Add(100); walk.Add(101); }
+                for (int q = 102; q <= 150; q++) walk.Add(q);
+                for (int q = 149; q >= 120; q--) walk.Add(q);
+                const double F = 19800;
+                long w0 = wallWas[0];
+                n = walk.Count; wall = new long[n]; px = new double[n]; vol = new long[n];
+                for (int j = 0; j < n; j++) { wall[j] = w0 + 1000L * j; px[j] = F + walk[j] * 0.25; vol[j] = 1; }
+                int arm = walk.IndexOf(100), a = arm + 120, b = a + 30, end = n - 1;
+                string strat = trailStrat("buy", "19800", "19775", ",\"t1\":300,\"t1Share\":100,\"beAfter\":TICKS,\"bePlus\":0,\"beR\":1,\"rangeTrail\":40,\"rangeBehind\":1");
+                fresh();
+                List<string> want = run(iFill, end, strat, 1, F, null, null, 1);
+                Settle(sime);
+                fresh();
+                ChartBridgeOrders.EngHistory = history(false);
+                List<string> got = run(iFill, end, strat, 1, F, j =>
+                {
+                    if (j == a) ChartBridgeOrders.BarTrailFeedDropped("MNQ");
+                    return j < a || j >= b;
+                }, null, 1);
+                bool rebuilt = ChartBridgeOrders.EngRangeProven("MNQ");
+                Settle(sime);
+                Func<List<string>, string> after = xs => string.Join(";", xs.Where(x => int.Parse(x.Split(':')[0], CultureInfo.InvariantCulture) >= a));
+                Check(want.Count > 1 && want[0].EndsWith(":19800"), "pieces 4 (the review, B1): with no drop the first move is break-even at the arm: " + string.Join(";", want));
+                Check(after(got) == after(want) && after(want).Length > 0, "pieces 4 (the review, B1): after the drop the stop moves are the ones with no drop: got " + after(got) + ", want " + after(want));
+                Check(!got.Any(x => x.EndsWith(":19804.75") || x.EndsWith(":19810")), "pieces 4 (the review, B1): the bars finished up before the arm (their lows at F+41 and F+20) never move the stop: " + string.Join(";", got));
+                Check(rebuilt, "pieces 4 (the review, B1): the Range bars rebuilt from NinjaTrader's history after the drop");
+            }
+            finally { wall = wallWas; px = pxWas; vol = volWas; n = nWas; ChartBridgeOrders.StrategyInline = false; ChartBridgeOrders.EngHistory = null; }
+        });
+        Part("0.7.0 pieces 4 (the review, R3): a split's first target's fill reads the bars finished after its execution, and those within 0.2 s of it whose finishing trade is at or through its target", () =>
+        {
+            ChartBridgeOrders.EngBars b = new ChartBridgeOrders.EngBars();
+            b.SessionOpen(1);
+            double et0 = wall[0] / 1000.0, fet = double.NaN, fpx = double.NaN;
+            for (int j = 0; j < 200 && double.IsNaN(fet); j++)
+            {
+                bool d1, d5;
+                List<long[]> fin = b.Trade(1, et0 + j * 0.05, 20000 + j * 0.25, 1, out d1, out d5);
+                if (fin != null && fin.Count > 0) { fet = et0 + j * 0.05; fpx = 20000 + j * 0.25; }
+            }
+            Check(!double.IsNaN(fet), "R3: a Range 40 bar finished");
+            Check(b.FinSince(fet + 0.1, fpx + 0.25, true).Count == 0, "R3: a bar finished 0.1 s before the first's execution by a trade short of its target is not read");
+            Check(b.FinSince(fet + 0.1, fpx, true).Count == 1, "R3: a bar finished 0.1 s before the first's execution by a trade at its target is read");
+            Check(b.FinSince(fet - 0.3, fpx + 10, true).Count == 1, "R3: a bar finished 0.3 s after the first's execution is read whatever its price");
+            Check(b.FinSince(fet + 0.3, fpx, true).Count == 0, "R3: a bar finished 0.3 s before the first's execution is not read");
+            Check(b.FinSince(fet + 0.1, fpx - 0.25, false).Count == 0 && b.FinSince(fet + 0.1, fpx + 0.25, false).Count == 1, "R3: the same for a sell (its target under)");
+        });
         Part("0.7.0 pieces 4: a start part way into the session: held once NinjaTrader's history matches the live trades, never with one that differs", () =>
         {
             foreach (string[] c in rows.Where(r => r[0] == "fill"))
             {
                 fresh();
                 int start = int.Parse(c[1], CultureInfo.InvariantCulture);
-                bool bad = c[2] == "1";
+                bool bad = c[2] == "1", jitter = c[2] == "2";
                 long now = 0;
                 NinjaTrader.Core.GeneralOptionsClass.Zone = ChartBridgeTime.Eastern;
                 ChartBridgeServer.ClockForHarness = () => new DateTime(1970, 1, 1).AddMilliseconds(now);
                 ChartBridgeOrders.StrategyClock = () => now;
                 ChartBridgeOrders.RunStartEtForHarness = () => wall[start] / 1000.0 - 1;
-                ChartBridgeOrders.EngHistory = history(bad);
+                ChartBridgeOrders.EngHistory = historyOf(bad, jitter);
                 int held = -1;
                 for (int j = start; j < n && held < 0; j++)
                 {
@@ -5941,7 +6016,7 @@ public static class AgentHarness
                     ChartBridgeOrders.NoteLast("MNQ", px[j], wall[j] / 1000.0, vol[j]);
                     if (ChartBridgeOrders.EngSessionProven("MNQ", 1) && ChartBridgeOrders.EngSessionProven("MNQ", 5)) held = j;
                 }
-                Check((bad ? "failed" : held.ToString(CultureInfo.InvariantCulture)) == c[3] && (held >= 0) == !bad, "pieces 4: a start at trade " + start + (bad ? " with a history that differs" : "") + ": held from trade " + held + ", want " + c[3]);
+                Check((bad ? "failed" : held.ToString(CultureInfo.InvariantCulture)) == c[3] && (held >= 0) == !bad, "pieces 4: a start at trade " + start + (bad ? " with a history that differs" : jitter ? " with the history's times -4 to +106 ms off the live feed's (the review, R1)" : "") + ": held from trade " + held + ", want " + c[3]);
                 if (!bad)
                 {
                     // from then on the very bars the cases list (the engine's)
@@ -5975,6 +6050,20 @@ public static class AgentHarness
             lock (agentOut) after = agentOut.Where(x => x.StartsWith("{\"type\":\"welcome\"")).Skip(w0).ToList();
             Check(ChartBridgeOrders.EngSessionProven("MNQ", 1) && ChartBridgeOrders.EngRangeProven("MNQ"), "S3: started before 18:00, no drop: the first trade opens the session's bars");
             Check(after.Count >= 1 && after.Last().Contains("{\"root\":\"MNQ\",\"name\":\"MNQ 12-26\",\"tick\":0.25,\"pointValue\":2,\"rangeBars\":true,\"sessionBars\":true}"), "S3: a new welcome says rangeBars and sessionBars true: " + (after.Count > 0 ? after.Last() : "none"));
+            // the review, R2: a feed drop since the run began (here before any trade of the root) and the first trade is no open
+            fresh();
+            ChartBridgeOrders.RunStartEtForHarness = () => wall[0] / 1000.0 - 600;
+            ChartBridgeOrders.EngHistory = (root, f, t, answer) => answer(null, "not asked here");
+            ChartBridgeOrders.BarTrailFeedDropped(null);
+            ChartBridgeOrders.NoteLast("MNQ", px[0], wall[0] / 1000.0, vol[0]);
+            Check(!ChartBridgeOrders.EngSessionProven("MNQ", 1), "R2: a feed drop since the run began: the first trade does not open the session's bars");
+            fresh();
+            ChartBridgeOrders.RunStartEtForHarness = () => wall[0] / 1000.0 - 600;
+            ChartBridgeOrders.EngHistory = (root, f, t, answer) => answer(null, "not asked here");
+            int late = 0; while (late < n && wall[late] < wall[0] + 10000) late++;
+            now = wall[late];
+            ChartBridgeOrders.NoteLast("MNQ", px[late], wall[late] / 1000.0, vol[late]);
+            Check(!ChartBridgeOrders.EngSessionProven("MNQ", 1), "R2: a first trade 10 s after 18:00 is no open (5 s at most)");
             ChartBridgeOrders.EngHistory = null;
         });
         Part("0.7.0 pieces 4: the first target at the nearest level placed at a fill (the review, T1)", () =>

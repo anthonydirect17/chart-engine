@@ -132,12 +132,20 @@ stays 0.6.2).
   trail's stop moves through the order path), the model proved there against the engine trade for trade.
 - **The rebuild from NinjaTrader's history** (Anthony 2026-12-03: "why would we refuse it for the rest of the day just bc of a
   restart or a disconnection?"): after a start part way into a session or a feed drop, ChartBridge asks NinjaTrader for the
-  session's trades from its open (the tick history the NQ tick file is checked against), rebuilds the engine's bars and levels
-  from them, and trusts them only when, over their overlap with the live trades since, they give the very same bars (at least
-  one closed Range 40, 1 minute and 5 minute bar). Until then a running trail keeps its stop (a note per entry) and the pieces
+  session's trades from its open (the tick history the NQ tick file is checked against), and trusts it only when the live
+  trades since the gap are its very trades (price and volume in order, each time within 150 ms, over at least 60 seconds);
+  then it builds the engine's bars and levels from the history to the gap and the live trades after, outside the strategies'
+  lock (asked every 2 minutes, 15 times at most, then an alarm). Until then a running trail keeps its stop (a note per entry) and the pieces
   stay refused by name; a failed check is an alarm for the rest of the session; once it passes, every running trail takes the
   moves it missed. A new `welcome` goes to every agent whenever a root's `rangeBars` or `sessionBars` changes, and a ChartBridge
   started before 18:00 holds the session's bars from its first trade.
+- **The review's follow-up, fixed**: the catch-up arms a trail only from the trades it replays (a bar finished before the arm
+  never moves the stop; a split's runner only from its first target's execution time; after a restart armed only when the
+  saved best had reached the arm) (B1); the rebuild no longer holds the strategies' lock while it builds (B2); the check is on
+  the trades themselves, so the history's times may run 4 ms early to 106 ms late (R1); the first trade opens the session's
+  bars only with no feed drop since the run began and within 5 seconds of 18:00 (R2); a split's runner reads a bar finished
+  within 0.2 s before its first target's execution only when its finishing trade is at or through that target (R3); a new
+  `welcome` right after a rebuild holds.
 - **The order path's review of round 4, fixed**: a trail move let go keeps its level and is tried again (S1); a split's runner
   reads the Range bars from its first target's own execution time (S2); the start before 18:00 and the new welcome (S3); a
   fill's time from its execution (else the last trade's), and the ATR trail's best from the trades at or after it (N1, c); the

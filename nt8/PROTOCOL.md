@@ -4684,24 +4684,31 @@ restarted or lost the feed after 18:00 New York)" (then, while it rebuilds them,
 coming next), and ChartBridge sends every agent a new `welcome` whenever either changes for a root (the session's open, a feed
 drop, a rebuild checked), so a runner refuses those plans by name before it sends one and takes them again when they hold.
 The run's first trade opens the session's bars when ChartBridge started listening before that session's 18:00, saw no feed
-drop since and the trade is within 5 minutes of 18:00. The pieces read a 0.25 tick only ("... go on a root with a 0.25 tick
+drop since the run began (any root's) and the trade is within 5 seconds of 18:00. The pieces read a 0.25 tick only ("... go on a root with a 0.25 tick
 only").
 
 **The rebuild from NinjaTrader's history** (Anthony 2026-12-03: "why would we refuse it for the rest of the day just bc of a
 restart or a disconnection?"). After a start part way into a session or a feed drop, the first live trade asks NinjaTrader for
 the session's trades from its open (its own tick history, through the bars gate as the NQ tick file's final pull: the source that
-file is checked against, second by second, before the master day is kept), again every 2 minutes until it is decided. From the
-history's trades before the first live trade after the gap, ChartBridge builds the state there; from that state the history's
-trades and the live trades held since must give the very same bars over their overlap (every Range 40 bar, every 1 and 5 minute
-bar's end, close and ATR, and the levels at its end), with at least one closed bar of each kind. Then the bars are the
-history's to the gap and the live trades' since, held from that moment, and every running trail takes the moves it missed: the
-gap's trades through its own rule (a trail that a restart read back, from when its best was last saved in `managed.txt`), the
-level sent as any move, never at or through the last trade. Until then a running trail keeps its stop (one note per entry:
+file is checked against, second by second, before the master day is kept), again every 2 minutes until it is decided, 15 asks
+at most (then an alarm, refused for the session). The check is what the history can prove: the live trades held since the gap
+must be the history's very trades, from the history's trade that is the first live one, every price and volume in order and
+each time within 150 ms (the history stamps a trade 4 ms early to 106 ms late against the live feed), over at least 60
+seconds of history. Then the bars are built from the history's trades to the gap (the engine's own tape) and the live
+trades' since, held from that moment, and a new `welcome` goes out at once; and every running trail takes the moves it
+missed: the gap's trades through its own rule (a trail that a restart read back, from when its best was last saved in
+`managed.txt`), the level sent as any move, never at or through the last trade. In that catch-up a trail arms only from the
+trades it replays: a Range trail's break-even from a replayed trade's price (never from the stop already standing at the
+fill, nor from a live arm that came after that trade), a split's runner only from a trade at or after its first target's
+execution time (none when that time is not known); after a restart it starts armed only when the saved best had already
+reached the arm. The build, the check and the catch-up run outside the strategies' lock from a copy of the trades held; the
+lock is taken only to swap the bars in and feed the trades that came meanwhile. Until then a running trail keeps its stop (one note per entry:
 "the bars its ... trail reads are lost"); a check that fails is an alarm and the pieces stay refused for the rest of the
 session. The ATR trail's best price waits too, and is rebuilt in order by that replay. A move handed off and let go
 (rejected, a disconnect, the position not open, not confirmed) keeps its level and is tried again at a later trade. A split's
-runner is armed by its first target's fill: the Range bars finished at or after that target's own execution time count (kept a
-minute), so a fill report that comes after the market data reads the right bars. A fill's time is its execution's own (else the
+runner is armed by its first target's fill: the Range bars finished after that target's own execution time count, and those
+finished within 0.2 s of it whose finishing trade is at or through the target (the execution's stamp and the feed's times
+differ a little; kept a minute), so a fill report that comes after the market data reads the right bars. A fill's time is its execution's own (else the
 root's last trade's), and the ATR trail's best starts from the trades at or after it. The strategy keys
 (`rangeTrail`, `rangeBehind`, `atrTrail`, `atrMult`, `t1MinR`, `t1CapR`, `t1Prior`, `restBare`) are refused from the page and
 kept in `managed.txt`. Stop moves keep every Order Strategies rule (never loosened, never at or through the last trade, 500 ms
@@ -4712,8 +4719,9 @@ is picked from the prior day's levels alone, with an alarm. Proved in `check/Age
 `check/engine-cases.txt`, made-up cases from Bot-Lab's model of this code (`tests/chartbridge_model.py`), which Bot-Lab proves
 against its engine trade for trade (`tests/test_specrunner_live_pieces_5.py`; the sha256 pinned on both sides): every bar, ATR,
 level and pick on a tape with a 60 tick jump (phantom bars), the trails, a split's runner reported on time and late, a feed drop
-mid-trail with the history equal and with a trade a tick off, a start part way, a nearest-level target placed at a fill, and a
-restBare split read back after a restart.
+mid-trail with the history equal and with a trade a tick off, a start part way (with the history equal, a trade a tick off,
+and its times -4 to +106 ms off the live feed's), a nearest-level target placed at a fill, and a restBare split read back after a
+restart; and, made up in the harness itself, a Range trail whose catch-up must not take a bar finished before its arm.
 
 **Each fill to the agent.** The agent's `exec` adds `planId` (the plan of the trade ChartBridge booked the fill to: its entry's
 fill, its legs', its flat close, and a close made by hand on that trade, role `other`; null for a fill booked to no plan's
