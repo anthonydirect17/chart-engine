@@ -313,11 +313,44 @@ test('0.6.18: entry rules per trader: ChartBridgeOrders.cs differs from 0.6.17 i
   for (const [f, h] of Object.entries(harness)) assert.strictEqual(sha(read(f).replace(/\r/g, '')), h, f + ' is the 0.6.17 file');
 });
 
+test('0.7.0: the spec runner\'s plan fields: every add-on file but ChartBridge.cs, ChartBridgeAgents.cs, ChartBridgeStrategies.cs and ChartBridgeOrders.cs is the 0.6.28 file byte for byte; the order path differs from 0.6.28 (as from 0.6.27) in exactly four lines, listed (while ChartBridge is 0.7.0)', () => {
+  if (!/public const string Version = "0\.7\.0";/.test(read('ChartBridge.cs'))) return;   // a later release may change them
+  const sha = t => crypto.createHash('sha256').update(t).digest('hex');
+  const want = {
+    'ChartBridgeAccounts.cs': '38322aaa361ae75af38b03fc47f3b6ac4e4088895bcedbeabe9944f9efa93d88',
+    'ChartBridgeBars.cs': '7a9de59769499d804767461f67f8442c7a44a04b8b8bfae8cf6f4879b5186664',
+    'ChartBridgeBot.cs': 'aab143da2f351ed1862a91606d3fed5c01a9d952db07aa411276cbea293dcd2a',
+    'ChartBridgeCopier.cs': '72e1782b10e6689de51cd2f39535c0791347ec363ffbca6dcf0d6fd83fe00412',
+    'ChartBridgeGroups.cs': '1138f5c1f86a3edcec6ca586c1d6589e1ad9f7e7f057a8910527a432cd4b5f94',
+    'ChartBridgeMerge.cs': 'c760c7b875ea5a318270958711107ac26faff88503323808f93e59bc37e1261a',
+    'ChartBridgeOrderRecord.cs': 'de33b77a1d774d2ce8d11a5f3a8e927f1ff085c7d8f47259ff6a542d18ccc1f1',
+    'ChartBridgePin.cs': '8c6b28abf30cc716b7175fa3c1fd4e1cb9ca0c9407a19a03357830028481e3eb',
+    'ChartBridgeStops.cs': 'f2d74c58a904a5ba448ca5ebceb05f25b01d55642ddfdf1323b0c7dbf95f5d3c',
+    'ChartBridgeTape.cs': 'b5150cf7dbea2244da11d49511d163b4666a2403b9e21ebd10ea44a25da87fd1',
+    'ChartBridgeTicks.cs': 'def1e998f0e49dda1287d5422a6375ea8152646f62e86bc0c34d34b219cb7851',
+    'ChartBridgeV3.cs': '4ea9774ee3d30e619d1b849965b68565c24eed8f276194deaf93ee23242261dc',
+  };
+  const addons = JSON.parse(read('install-files.json')).addons.map(f => f.replace(/^nt8\//, ''));
+  assert.deepStrictEqual(addons.filter(f => !want[f]).sort(), ['ChartBridge.cs', 'ChartBridgeAgents.cs', 'ChartBridgeOrders.cs', 'ChartBridgeStrategies.cs'], 'every add-on file is checked or named as changed');
+  for (const [f, h] of Object.entries(want)) assert.strictEqual(sha(read(f).replace(/\r/g, '')), h, f + ' is the 0.6.28 file');
+  // the order path: the agent's kind and body line (a stop by its rules; a bracket or ChartBridge's own strategy, never both),
+  // two refusals of an agent-only or a trailing strategy, and the agent's name (" mx" with managed exits); every other line is 0.6.27's
+  const lines = read('ChartBridgeOrders.cs').replace(/\r/g, '').split('\n');
+  const mark = l => /ChartBridgeAgents\.MayStop\(agent\)|strat\.AgentOnly && agent == null|agent != null && \(strat\.TrailAfter|\(strat != null \? " mx" : ""\)/.test(l);
+  const at = lines.map((l, i) => (mark(l) ? i : -1)).filter(i => i >= 0);
+  assert.strictEqual(at.length, 4, 'four lines');
+  assert.match(lines[at[0]], /^\s*if \(agent != null && \(\(kind != "limit" && kind != "stopLimit" && !\(kind == "market" && ChartBridgeAgents\.MayMarket\(agent\)\) && !\(kind == "stop" && ChartBridgeAgents\.MayStop\(agent\)\)\) \|\| \(strategyBody == null\) == \(bracketBody == null\)\)\) return "an agent's entry is a limit or a stop-limit with a stop and a target";/);
+  assert.match(lines[at[1]], /^\s*if \(strat\.AgentOnly && agent == null\) return "t1Qty, t2Qty, firstBe, stopAt and the R levels go on an agent's plan only/);
+  assert.match(lines[at[2]], /^\s*if \(agent != null && \(strat\.TrailAfter > 0 \|\| strat\.BarTrail > 0 \|\| strat\.StopLimit >= 0\)\) return "an agent's managed exits are the split, thirds and break-even only";/);
+  assert.match(lines[at[3]], /^\s*if \(agent != null\) \{ name = "CB#" \+ tag \+ " ag:" \+ agent \+ " s" \+ stopTicks \+ " t" \+ targetTicks \+ \(strat != null \? " mx" : ""\); ChartBridgeAgents\.NotePlan\(tag, agentPlan\); \}/);
+  assert.strictEqual(sha(lines.filter((l, i) => !at.includes(i)).join('\n')), '9ef02fd6bc3b03aabc8afb1041efd20de8ec717065bb09c948df4a4f503a3ad0', 'ChartBridgeOrders.cs: every other line is the 0.6.27 line');
+});
+
 /* the review of 93 (NOTE 10): a pin test that returns early reads "ok"; that is how 0.6.20 lost this one. A ChartBridge version
    this file does not know now FAILS, so each release re-pins on purpose (add the version below with its listed changes). */
 test('the pin tests know this ChartBridge version (a new release re-pins on purpose)', () => {
   const v = (/public const string Version = "([0-9.]+)";/.exec(read('ChartBridge.cs')) || [])[1];
-  assert.ok(['0.6.19', '0.6.20', '0.6.21', '0.6.22', '0.6.23', '0.6.24', '0.6.25', '0.6.26', '0.6.27', '0.6.28'].includes(v), 'ChartBridge ' + v + ' is not pinned here: re-pin test/nt8-record.test.js for it');
+  assert.ok(['0.6.19', '0.6.20', '0.6.21', '0.6.22', '0.6.23', '0.6.24', '0.6.25', '0.6.26', '0.6.27', '0.6.28', '0.7.0'].includes(v), 'ChartBridge ' + v + ' is not pinned here: re-pin test/nt8-record.test.js for it');
 });
 
 test('0.6.19: the day\'s profit stop: only ChartBridgeAgents.cs changed; every other add-on file but ChartBridge.cs (its version) is the 0.6.18 file byte for byte, the groups and the order path included', () => {

@@ -86,7 +86,7 @@ export const KEYS = Object.assign({}, V2_KEYS, {
   agentAnswer: ['type', 'cid', 'agent', 'id', 'answer', 'at'],
   agentAccount: ['type', 'cid', 'agent', 'account', 'group', 'keepMode', 'league'],   // 0.6.0: group in place of account; 0.6.2: league (a league seat, Sim only)
   agentStandDownClear: ['type', 'cid', 'build', 'group'],   // 0.6.2 (SPEC CE-2): Anthony's Clear stand-down on the board
-  agentRules: ['type', 'cid', 'agent', 'roots', 'maxQtyNQ', 'maxQtyMNQ', 'maxQtyES', 'maxQtyMES', 'entryFrom', 'entryUntil', 'flatAt', 'maxExpireSec', 'maxTrades', 'maxLosses'],
+  agentRules: ['type', 'cid', 'agent', 'roots', 'maxQtyNQ', 'maxQtyMNQ', 'maxQtyES', 'maxQtyMES', 'entryFrom', 'entryUntil', 'flatAt', 'maxExpireSec', 'maxTrades', 'maxLosses', 'stopEntry'],   // 0.7.0: stopEntry (a page sends it only to ChartBridge 0.7.0 or later)
   // plan step 3.2 (Legion): Stop all automation and Kill all (no agent key), and "Flatten and turn him off" as one command
   agentStopAll: ['type', 'cid'],
   agentKillAllProp: ['type', 'cid'],
@@ -1152,7 +1152,8 @@ export class OrderDeskV3 extends OrderDesk {
    agent in shadow. The agent here is made up ("Demo Agent", id demo); nothing reaches a broker. */
 export const AGENT_KEYS = {
   agentHello: ['type', 'name', 'build'], beat: ['type'], subscribe: ['type', 'root', 'days', 'tickHours', 'sub'],
-  plan: ['type', 'id', 'root', 'side', 'kind', 'price', 'limitPrice', 'qty', 'stopTicks', 'targetTicks', 'expireSec', 'riskDollars', 'setup', 'reason', 'confidence'],
+  plan: ['type', 'id', 'root', 'side', 'kind', 'price', 'limitPrice', 'qty', 'stopTicks', 'targetTicks', 'expireSec', 'riskDollars', 'setup', 'reason', 'confidence',
+    'firstTicks', 'firstQty', 'secondTicks', 'secondQty', 'beTicks', 'timeStopSec', 'stopPrice', 'targetR', 'firstR', 'secondR', 'beR'],   // ChartBridge 0.7.0: the managed exits, the time stop and the stop at a price (each optional)
   skip: ['type', 'id', 'setup', 'reason'], withdraw: ['type', 'id', 'reason'], note: ['type', 'kind', 'text'], flatten: ['type'],
 };
 /* the size ceiling (a ChartBridge constant: raising it is a code change and a review): minis 2, micros 20 */
@@ -1162,6 +1163,48 @@ export const AGENT_CEILING = { NQ: 2, ES: 2, MNQ: 20, MES: 20 };
 export const AGENT_SHIPPED_CAP = { MNQ: 20 };
 export const AGENT_DEFAULT_RULES = { roots: ['NQ', 'MNQ'], maxQty: { NQ: 2, MNQ: 20 }, entryFrom: '09:45', entryUntil: '15:00', flatAt: '15:55', maxExpireSec: 1800, maxTrades: null, maxLosses: null };
 export const AGENT_NOTE_KINDS = ['look', 'thinking', 'lesson', 'notebook', 'status'];
+/* ChartBridge 0.7.0: the plan's managed exits and time stop, checked in ChartBridge's order and words (ChartBridgeAgent.ManagedProblem).
+   This fake checks and names them (the entry " mx"); it does not run the managed legs themselves (the split's buckets, the moves,
+   the time stop's close): its legs stay the plain bracket at targetTicks. nt8/check/AgentHarness.cs (PlanFields028) proves those. */
+export const AGENT_MANAGED_KEYS = ['firstTicks', 'firstQty', 'secondTicks', 'secondQty', 'beTicks', 'timeStopSec'];
+export const AGENT_PRICE_KEYS = ['stopPrice', 'targetR', 'firstR', 'secondR', 'beR'];   // 0.7.0: the stop at a price, the levels in R from it (numbers)
+export const AGENT_TIME_STOP = { min: 60, max: 82800 };
+export function agentManagedProblem(m, maxBracket, strategies) {
+  for (const k of AGENT_MANAGED_KEYS) if (m[k] !== undefined && (!isInt(m[k]) || m[k] < 1)) return isInt(m[k]) ? k + ' must be a whole number of 1 or more (leave it out for none)' : k + ' must be a whole number';
+  for (const k of AGENT_PRICE_KEYS) if (m[k] !== undefined && !(typeof m[k] === 'number' && Number.isFinite(m[k]) && m[k] > 0 && (k === 'stopPrice' || m[k] <= 100))) return k + (k === 'stopPrice' ? ' must be a price above 0' : ' must be a number above 0 and at most 100 (R)');
+  const has = k => m[k] !== undefined, priceStop = has('stopPrice');
+  const v = k => m[k] || 0, split = v('firstTicks') > 0 || v('firstQty') > 0, thirds = v('secondTicks') > 0 || v('secondQty') > 0, managed = v('firstTicks') > 0 || v('beTicks') > 0 || priceStop;
+  if ((managed || v('timeStopSec') > 0) && m.kind === 'stopLimit') return 'managed exits and a time stop go on a limit, stop or market plan (not a stop-limit)';
+  if (split) {
+    if (v('firstTicks') < 1 || v('firstQty') < 1) return 'firstTicks and firstQty go together (a split: both whole numbers of 1 or more)';
+    if (m.targetTicks < 1) return 'a split needs a target for the rest (targetTicks 1 or more)';
+    if (thirds && (v('secondTicks') < 1 || v('secondQty') < 1)) return 'secondTicks and secondQty go together (thirds: both whole numbers of 1 or more)';
+    if (thirds && v('secondTicks') <= v('firstTicks')) return 'secondTicks must be beyond firstTicks';
+    if (m.targetTicks <= (thirds ? v('secondTicks') : v('firstTicks'))) return 'targetTicks must be beyond ' + (thirds ? 'secondTicks' : 'firstTicks') + ' (the rest\'s target is the farthest)';
+    const need = v('firstQty') + (thirds ? v('secondQty') : 0);
+    if (m.qty <= need) return 'a split needs more contracts than its first targets take (' + need + '): a size of ' + m.qty + ' leaves none for the rest';
+    if (v('beTicks') > 0) return 'beTicks goes on a plan without a split (a split moves the other stops to their fills when the first target fills)';
+  } else if (thirds) return 'secondTicks and secondQty need firstTicks and firstQty (thirds are a split)';
+  const anyR = has('targetR') || has('firstR') || has('secondR') || has('beR');
+  if (anyR && !priceStop) return 'targetR, firstR, secondR and beR go with stopPrice (R is the fill\'s distance to the stop\'s price)';
+  if (priceStop) {
+    if (m.kind === 'stopLimit') return 'stopPrice goes on a limit, stop or market plan (not a stop-limit)';
+    const buy = m.side === 'buy';
+    if (!(buy ? m.stopPrice < m.price : m.stopPrice > m.price)) return 'stopPrice must be ' + (buy ? 'below' : 'above') + ' the plan\'s price (the stop is on the loss side)';
+    if (has('targetR') && !(m.targetTicks >= 1)) return 'targetR needs targetTicks (its planned distance)';
+    if (has('firstR') && v('firstTicks') < 1) return 'firstR needs firstTicks (its planned distance)';
+    if (has('secondR') && v('secondTicks') < 1) return 'secondR needs secondTicks (its planned distance)';
+    if (has('beR') && v('beTicks') < 1) return 'beR needs beTicks (its planned distance)';
+    if (has('firstR') && has('secondR') && !(m.secondR > m.firstR)) return 'secondR must be beyond firstR';
+    const inner = has('secondR') ? m.secondR : m.firstR;
+    if (inner !== undefined && has('targetR') && !(m.targetR > inner)) return 'targetR must be beyond ' + (has('secondR') ? 'secondR' : 'firstR') + ' (the rest\'s target is the farthest)';
+    if (v('firstTicks') > 0 && (has('firstR') !== has('targetR') || (v('secondTicks') > 0 && has('secondR') !== has('firstR')))) return 'with stopPrice a split\'s targets are all in R or all in ticks (firstR, secondR and targetR together)';
+  }
+  if (managed && !strategies) return 'managed exits need Order Strategies on (strategies = on in config.txt)';
+  if (maxBracket > 0 && (v('firstTicks') > maxBracket || v('secondTicks') > maxBracket || v('beTicks') > maxBracket)) return 'firstTicks, secondTicks and beTicks must be at most ' + maxBracket + ' (maxBracketTicks in config.txt)';
+  if (v('timeStopSec') > 0 && (v('timeStopSec') < AGENT_TIME_STOP.min || v('timeStopSec') > AGENT_TIME_STOP.max)) return 'timeStopSec must be from ' + AGENT_TIME_STOP.min + ' to ' + AGENT_TIME_STOP.max + ' seconds';
+  return null;
+}
 const AGENT_ID_RX = /^[a-z][a-z0-9]{0,11}$/;
 /* ChartBridge 0.5.0 as built (agent-channel 4d4a81f, nt8/ChartBridgeAgents.cs): a cancel not confirmed slows to every 30 s after
    10 tries and stops after 30 minutes; the flatten's NOT FLAT error every 10 s (every 60 s while the market is shut); the
@@ -1343,7 +1386,7 @@ Object.assign(OrderDeskV3.prototype, {
     const s = sessionMinute(nyMinutes(t));
     return s >= sessionMinute(hhmm(a.rules.flatAt)) || s < sessionMinute(hhmm(a.rules.entryFrom));
   },
-  agentRulesOut(a) { const r = a.rules; return { roots: r.roots.slice(), maxQty: Object.assign({}, r.maxQty), entryFrom: r.entryFrom, entryUntil: r.entryUntil, flatAt: r.flatAt, maxExpireSec: r.maxExpireSec, maxTrades: r.maxTrades, maxLosses: r.maxLosses }; },
+  agentRulesOut(a) { const r = a.rules; return Object.assign({ roots: r.roots.slice(), maxQty: Object.assign({}, r.maxQty), entryFrom: r.entryFrom, entryUntil: r.entryUntil, flatAt: r.flatAt, maxExpireSec: r.maxExpireSec, maxTrades: r.maxTrades, maxLosses: r.maxLosses }, r.stopEntry ? { stopEntry: true } : {}); },   // 0.7.0: stopEntry only when on
   agentMsg(a) {
     const m = { type: 'agent', agent: a.id, name: a.name, build: a.build, enabled: true, connected: a.connected, mode: a.mode, account: a.account, sim: this.agentSim(a),
       league: !!a.league && !a.groupView, rules: this.agentRulesOut(a),   // 0.6.2: league, in ChartBridge's order
@@ -1401,7 +1444,7 @@ Object.assign(OrderDeskV3.prototype, {
   },
   agentWelcome(a) {
     const rules = this.agentEnforcedRules(a); a.welcomeRules = JSON.stringify(rules);
-    return { type: 'welcome', version: '0.5.0', agent: a.id, mode: a.mode, account: a.account, sim: this.agentSim(a), rules,
+    return { type: 'welcome', version: '0.5.0', agent: a.id, mode: a.mode, account: a.account, sim: this.agentSim(a), strategies: this.sw.strategies !== false, rules,
       instruments: this.agentServed(a).map(r => ({ root: r, name: this.instruments[r].name, tick: this.instruments[r].tick, pointValue: this.instruments[r].pointValue })) };
   },
   agentNotify(a) { this.broadcastV3(this.agentMsg(a)); this.agentSendState(a); },
@@ -1608,6 +1651,7 @@ Object.assign(OrderDeskV3.prototype, {
     if (!isInt(m.maxExpireSec) || m.maxExpireSec < 60 || m.maxExpireSec > 1800) return 'maxExpireSec must be a whole number from 60 to 1800';
     if (!isInt(m.maxTrades) || m.maxTrades < 0 || m.maxTrades > 50) return 'maxTrades must be 0 (none) or a whole number from 1 to 50';
     if (!isInt(m.maxLosses) || m.maxLosses < 0 || m.maxLosses > 20) return 'maxLosses must be 0 (none) or a whole number from 1 to 20';
+    if (m.stopEntry !== undefined && typeof m.stopEntry !== 'boolean') return 'stopEntry must be true or false';   // 0.7.0
     if (a.trade || this.agentWorkingEntries(a).length || this.agentOpenProposals(a).length) {
       /* ChartBridge 0.5.4 (SameButWindow): the window alone may change; the roots, each size, maxExpireSec, maxTrades, maxLosses wait */
       const cur = a.rules, q = r => (m['maxQty' + r] === undefined ? AGENT_CEILING[r] : m['maxQty' + r]);
@@ -1619,7 +1663,7 @@ Object.assign(OrderDeskV3.prototype, {
   do_agentRules(m) {
     const a = this.agents.get(m.agent), roots = m.roots.split(',').map(x => x.trim());
     a.rules = { roots, maxQty: Object.fromEntries(roots.map(r => [r, m['maxQty' + r] === undefined ? AGENT_CEILING[r] : m['maxQty' + r]])), entryFrom: m.entryFrom, entryUntil: m.entryUntil, flatAt: m.flatAt, maxExpireSec: m.maxExpireSec,
-      maxTrades: m.maxTrades || null, maxLosses: m.maxLosses || null };
+      maxTrades: m.maxTrades || null, maxLosses: m.maxLosses || null, stopEntry: m.stopEntry === true };   // 0.7.0: left out, off
     /* a tighter rule can stand the agent down now; a rules change never lifts a stand-down (only 18:00 ET does: lead's default) */
     if (a.rules.maxLosses && a.losses >= a.rules.maxLosses && !a.standDown) a.standDown = a.losses + ' losing trades today: no new entries until 18:00 ET';
     this.agentLogLine(a, 'rules set by the page: ' + JSON.stringify(this.agentRulesOut(a)));
@@ -1765,7 +1809,9 @@ Object.assign(OrderDeskV3.prototype, {
   agentPlanFields(m) {
     const f = { root: m.root, side: m.side, kind: m.kind, price: m.price };
     if (m.limitPrice !== undefined) f.limitPrice = m.limitPrice;
-    return Object.assign(f, { qty: m.qty, stopTicks: m.stopTicks, targetTicks: m.targetTicks, expireSec: m.expireSec, riskDollars: m.riskDollars, setup: m.setup, reason: m.reason, confidence: m.confidence });
+    Object.assign(f, { qty: m.qty, stopTicks: m.stopTicks, targetTicks: m.targetTicks, expireSec: m.expireSec, riskDollars: m.riskDollars, setup: m.setup, reason: m.reason, confidence: m.confidence });
+    for (const k of AGENT_MANAGED_KEYS.concat(AGENT_PRICE_KEYS)) if (m[k] !== undefined) f[k] = m[k];   // 0.7.0: each only when the plan has it
+    return f;
   },
   agentRefusePlan(a, m, why) {
     a.stats.refused++;
@@ -1800,13 +1846,14 @@ Object.assign(OrderDeskV3.prototype, {
     // 3. root and kind
     if (!a.rules.roots.includes(m.root)) return m.root + ' is not one of ' + a.id + '\'s roots (' + a.rules.roots.join(', ') + ')';
     if (!this.instruments[m.root] || this.instruments[m.root].quoteOnly) return m.root + ' is not traded by ChartBridge';
-    if (m.kind !== 'limit' && m.kind !== 'stopLimit') return 'an agent\'s entry is a limit or a stop-limit';
+    if (m.kind !== 'limit' && m.kind !== 'stopLimit' && !(m.kind === 'stop' && a.rules.stopEntry === true)) return 'an agent\'s entry is a limit or a stop-limit (' + m.kind + ' refused)' + (m.kind === 'stop' ? ': a stop entry is not allowed by agent ' + a.id + '\'s rules (Stop entry, on the Agent tab)' : '');   // 0.7.0: a stop entry when its rules allow it
     if (m.kind === 'stopLimit' && !this.sw.orderTypes) return 'stop-limit orders are off (orderTypes = off in config.txt)';
     // 4. quantity, stop and target
     const own = Math.min(a.rules.maxQty[m.root], AGENT_CEILING[m.root] || 0), conf = this.agentCapFor(m.root), cap = Math.min(own, conf);   // the agent's, the ceiling and gate 3's config cap (0.5.3: MNQ 20, never maxQty.MNQ)
     if (!isInt(m.qty) || m.qty < 1 || m.qty > cap) return 'qty must be a whole number from 1 to ' + cap + ' (' + (conf < own ? 'maxQty.' + m.root + ' in config.txt' : this.agentCapWords(a, m.root, own)) + ')';   // 0.5.3 review: the cap that applied
     if (!isInt(m.stopTicks) || m.stopTicks < 1 || !isInt(m.targetTicks) || m.targetTicks < 1) return 'stopTicks and targetTicks must be whole numbers of 1 or more';
     if (this.config.maxBracketTicks > 0 && (m.stopTicks > this.config.maxBracketTicks || m.targetTicks > this.config.maxBracketTicks)) return 'stopTicks and targetTicks must be at most ' + this.config.maxBracketTicks + ' (maxBracketTicks in config.txt)';
+    { const mx = agentManagedProblem(m, this.config.maxBracketTicks, this.sw.strategies !== false); if (mx) return mx; }   // 0.7.0
     // 5. risk
     const ins = this.instruments[m.root], risk = m.stopTicks * ins.tick * ins.pointValue * m.qty;
     if (Math.abs(m.riskDollars - risk) > 0.01 + 1e-9) return 'riskDollars ' + m.riskDollars + ' is not stopTicks x tick x point value x qty (' + risk.toFixed(2) + ')';
@@ -1831,6 +1878,7 @@ Object.assign(OrderDeskV3.prototype, {
     if (!(last > 0) || !(this.now() - (this.lastAt[m.root] || -Infinity) <= 300000)) return 'the last trade on ' + m.root + ' is over 300 s old';
     const buy = m.side === 'buy';
     if (m.kind === 'limit') { if (buy ? m.price > last : m.price < last) return 'a ' + m.side + ' limit must be at or ' + (buy ? 'below' : 'above') + ' the last trade (' + fmt(last) + ')'; }
+    else if (m.kind === 'stop') { if (buy ? !(m.price > last) : !(m.price < last)) return 'a ' + (buy ? 'buy' : 'sell') + ' stop must be ' + (buy ? 'above' : 'below') + ' the last price ' + fmt(last); }   // 0.7.0: ChartBridge's gate 5 words
     else {
       if (buy ? !(m.price > last) : !(m.price < last)) return 'a ' + m.side + ' stop-limit\'s price must be ' + (buy ? 'above' : 'below') + ' the last trade (' + fmt(last) + ')';
       const off = Math.round((m.limitPrice - m.price) / tick) * (buy ? 1 : -1);
@@ -1868,7 +1916,7 @@ Object.assign(OrderDeskV3.prototype, {
     const o = this.newOrder({ cid: null, account: a.account, root: p.root, side: p.side, kind: p.kind, qty: p.qty, price: p.price, role: 'entry', agentId: a.id, planId: p.id, expiresAt });
     if (p.kind === 'stopLimit') { o.limitPrice = p.limitPrice; o.limitOffset = Math.round(Math.abs(p.limitPrice - p.price) / this.instruments[p.root].tick); }
     o.planned = { stopTicks: p.stopTicks, targetTicks: p.targetTicks };
-    o.tag = 'CB#' + o.id.toLowerCase() + ' ag:' + a.id + ' s' + p.stopTicks + ' t' + p.targetTicks;
+    o.tag = 'CB#' + o.id.toLowerCase() + ' ag:' + a.id + ' s' + p.stopTicks + ' t' + p.targetTicks + (p.firstTicks || p.beTicks || p.stopPrice !== undefined ? ' mx' : '');   // 0.7.0: " mx", managed exits
     a.stats.placed++;
     this.agentLogLine(a, p.id + ' placed: ' + o.tag);
     this.emitOrder(o); this.matchOne(o, this.last[o.root], true);
@@ -1937,7 +1985,7 @@ Object.assign(OrderDeskV3.prototype, {
       }
       if (a.conn && (a === a0 || (o.agentOwnedBefore || []).includes(a.id))) {
         this.send(a.conn, { type: 'exec', account: o.account, name: o.name, root: o.root, side: o.side, qty, p: price, t: +this.barTime().toFixed(3), u: this.now(), id: 'X' + this.execSeq, order: this.ntOrderId(o),
-          cbId: o.elsewhere ? null : o.id, role: this.agentExecRole(o, a) });
+          cbId: o.elsewhere ? null : o.id, role: this.agentExecRole(o, a), planId: o.planId || (tr && tr.planId) || null, commission: null });   // 0.7.0: the plan of the trade it went to; no commission here (null: not known)
       }
       if (a.conn && a.account === o.account && a.rules.roots.includes(o.root)) { const p = this.pos(o.account, o.root); this.send(a.conn, { type: 'position', account: o.account, root: o.root, qty: p.qty, avgPrice: p.qty ? p.avgPrice : null }); }
       if (tr && tr.qty === 0) {

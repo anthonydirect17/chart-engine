@@ -63,6 +63,102 @@
   `test/pc-updater.test.js`: the allowed git subcommands, the box job's name, useHttpPath read before the one ask, the
   token only after a 404 or 401 and then through the Actions API, one place that asks for it and one that sends it.
 
+## ChartBridge 0.7.0 and chart 1.67.0 (2026-12-03): plan fields for the spec runner: a stop entry, managed exits, a time stop, the stop at a price, the engine's trails and nearest level, each fill by plan id
+
+In plain words: Bot-Lab's spec runner trades only what ChartBridge can place exactly as the backtest does (Bot-Lab law 9.2,
+"What trades live"). Its round 2 found that most of the library's builds need four things the agent channel did not have:
+a stop entry, a split exit (part of the size off at a first target, the rest's stop moved to its fill), break-even, and a time
+stop. ChartBridge now places and runs each of them itself, as plain code inside the trader's rules; the runner still only
+sends plans (law 9A.5, "No AI in the order path"), never flattens and never moves a stop. And every fill reaches the agent
+with its plan id and its commission, so the runner works out its own trade's result after commissions (Anthony 2026-12-03,
+"Backtest's way"). Nothing about how orders are sized changes, and Kill all is untouched. ChartBridge 0.7.0 is copied by
+the PC updater and needs F5 when flat; the page works with any ChartBridge from 0.6.2 (`live/COMPAT.json` `minChartBridge`
+stays 0.6.2).
+
+- **A stop entry** (`kind: "stop"`): a stop market at the plan's `price`, its stop and target ticks from each fill as a
+  limit's, its `expireSec` as every entry's. A new trader rule, `stopEntry`, off by default and set on the page only (the
+  Agent tab's Stop entry switch, shown with ChartBridge 0.7.0 or later), as `marketEntry` is: without it the plan is refused
+  ("a stop entry is not allowed by agent <id>'s rules"), and the order path refuses it by itself too (`MayStop`). The market
+  already at or through the stop is refused at check 11, v2's gate 5 ("a buy stop must be above the last price ..."): the
+  runner skips that entry (the backtest would fill at once; a stop through the market is no order NinjaTrader takes).
+- **Managed exits** on a plan, each optional and checked at check 4 against the channel's limits: `firstTicks` and
+  `firstQty` (the split: the first `firstQty` contracts of each seat's entry, in fill order, get their target `firstTicks`
+  from their fill, the rest `targetTicks`; once a first target fills, every other stop of the entry moves to its own fill
+  price), `secondTicks` and `secondQty` (thirds: the next contracts' target), and `beTicks` (break-even alone: the stop to
+  its fill once a trade is `beTicks` or more in the trade's favour). Refused in plain words: a field that is not a whole
+  number of 1 or more, half of a pair, targets not going outward, a size with no contract left for the rest (ChartBridge
+  never resizes), break-even with a split, a stop-limit plan, over `maxBracketTicks`, and Order Strategies off. ChartBridge
+  places such a plan as its own agent Order Strategy entry (`CB#<tag> ag:<id> s<n> t<n> mx`): the per-pair legs, OCO, the
+  stop moves (never loosened, never at or through the last trade, 500 ms apart, a rejected move tried once more), the flat
+  rule and `managed.txt` across a restart are the Order Strategies' own. The strategy keys it uses for this, `t1Qty`,
+  `t2Qty`, `firstBe`, `stopAt` and the R levels, are refused from the page.
+- **The stop at a price** (Anthony 2026-12-03, "At the backtest's prices": "The stop stays exactly beyond the level and the
+  target at the backtest's price, as the build scored them. A slipped fill carries a little more or less risk on that
+  trade, but the levels the build is about stay where they are."): `stopPrice` puts the stop at that price (on its tick,
+  the loose side) instead of `stopTicks` from each fill, and `targetR`, `firstR`, `secondR` and `beR` put the target, the
+  split's targets and break-even that many R from each fill, R being the fill's distance to `stopPrice` (a level between two
+  ticks to the tick beyond, away from the entry). The tick fields stay the planned distances every check reads, so the
+  size rule is unchanged. A fill at or through `stopPrice` goes out at market at once (no stop through the market), as the
+  backtest's stop goes out on its next trade. A plan with `stopPrice` is a managed entry (Order Strategies on).
+- **A time stop** (`timeStopSec`, 60 to 82800): the plan's position on each seat is closed this many seconds after that
+  seat's trade opened (its first fill), by the trader's own flatten on that seat (its own orders cancelled, then a market
+  close), once per trade, its clock the opening execution's own time (a restart's replay never starts it late), a trade
+  reopened on the same entry its own clock, and done only once its flatten started or the trade closed (a flatten that
+  starts nothing is tried again). The day file keeps it (`#tstop`, `#tstopFill`, `#tstopDone`: comments to an older
+  ChartBridge), so a restart keeps the clock and never fires it twice. The agent's `welcome` says `strategies` (Order
+  Strategies on or off), so a runner knows before it sends a managed plan. The flat time, the kill switch and every other exit work as before; every
+  agent flatten now stops the managed entries' moves on that contract before it cancels their legs.
+- **Each fill to the agent** carries `planId` (the plan of the trade ChartBridge booked the fill to, a close made by hand on
+  that trade included; null for a fill on no plan's trade) and `commission` (NinjaTrader's, null when not known). The
+  pages' `exec` is unchanged.
+- **The page** (chart 1.67.0): the Agent tab's rules gain the Stop entry switch, sent only to ChartBridge 0.7.0 or later.
+- **Tests**: `nt8/check/AgentHarness.cs` (`PlanFields028`: every refusal, the stop entry and its legs, the split, thirds with
+  a part fill, break-even, the time stop alone and on a split, the stop at a price with its targets, split and break-even in
+  R from a slipped fill and a fill through it, each fill's plan id and commission, the agent channel restarting with a
+  managed entry open); `test/nt8-agents.test.js` (the source guards); `test/nt8-record.test.js` (every add-on file but
+  ChartBridge.cs, ChartBridgeAgents.cs, ChartBridgeStrategies.cs and ChartBridgeOrders.cs is the 0.6.28 file, and the order
+  path differs from 0.6.28 in exactly four listed lines); `test/agent.test.js` (the Stop entry switch); the
+  fake bridge (`test/fake-v3.mjs`) checks the new fields with ChartBridge's words (it does not run the managed legs).
+- **The live pieces 4, the exact way** (Anthony 2026-12-03, "Exact, but keep 500 ms": "Same, but the Range 40 trail keeps
+  ChartBridge's 500 ms minimum between stop moves (a small live timing difference from the backtest, accepted)."): the Range
+  40 trail (`rangeTicks`, `rangeBehind`), the ATR trail (`atrBarMinutes`, `atrMult`) and the split's first target at the
+  nearest level (`firstLevels`, `firstMinR`, `firstCapR`), each run as Bot-Lab's engine runs it. ChartBridge builds the engine's
+  own Range 40 bars (drawn edges, phantom bars counted), the session's 1 and 5 minute bars with NinjaTrader's ATR(14) and the
+  session's own levels (VWAP, developing POC, overnight, initial balance) from the trades it sees, and refuses a plan by name
+  while it does not hold them (the minute bars and levels need the session's open seen and every trade since; `welcome`'s
+  `instruments` say `rangeBars` and `sessionBars`). A split's rest may trail with no target. The stop moves keep the Order
+  Strategies' rules, the 500 ms between moves included. Proved against made-up cases from Bot-Lab's model of this code
+  (`nt8/check/engine-cases.txt`, pinned by sha256; `AgentHarness.cs` `PiecesFour`: every bar, ATR, level and pick, and each
+  trail's stop moves through the order path), the model proved there against the engine trade for trade.
+- **The rebuild from NinjaTrader's history** (Anthony 2026-12-03: "why would we refuse it for the rest of the day just bc of a
+  restart or a disconnection?"): after a start part way into a session or a feed drop, ChartBridge asks NinjaTrader for the
+  session's trades from its open (the tick history the NQ tick file is checked against), and trusts it only when the live
+  trades since the gap are its very trades (price and volume in order, each time within 150 ms, over at least 60 seconds);
+  then it builds the engine's bars and levels from the history to the gap and the live trades after, outside the strategies'
+  lock (asked every 2 minutes, 15 times at most, then an alarm). Until then a running trail keeps its stop (a note per entry) and the pieces
+  stay refused by name; a failed check is a warning and the next ask checks a fresh overlap (the live trades after it against a
+  new pull of the history), the alarm and a refusal for the session only when the 15 asks are used up; once it passes, every running trail takes the
+  moves it missed. A new `welcome` goes to every agent whenever a root's `rangeBars` or `sessionBars` changes, and a ChartBridge
+  started before 18:00 holds the session's bars from its first trade.
+- **The review's follow-up, fixed**: the catch-up arms a trail only from the trades it replays (a bar finished before the arm
+  never moves the stop; a split's runner only from a trade after its first target's execution by R3's rule; after a restart
+  armed only when the best saved in `managed.txt` had reached the arm, never this run's trades before the legs were read back)
+  (B1); no second ask of the history while an answer is being dealt with; the rebuild no longer holds the strategies' lock while it builds (B2); the check is on
+  the trades themselves, so the history's times may run 4 ms early to 106 ms late (R1); the first trade opens the session's
+  bars only with no feed drop since the run began and within 5 seconds of 18:00 (R2); a split's runner reads a bar finished
+  within 0.2 s before its first target's execution only when its finishing trade is at or through that target (R3); a new
+  `welcome` right after a rebuild holds. The order harness's storm case (`check/GapHarness.cs` Storm) raced itself under load:
+  RTY's first minute answer is kept off NinjaTrader's thread after `ready`, and when it landed during the reload, within the
+  harness's 1 ms `OverdueReaskMs` of RTY's new load, that load took it as fresh and asked NinjaTrader nothing (a crash, a
+  `.First` with no match). The harness now waits for the keep and starts the reload well after it, and gives NQ and ES a 60 s
+  limit so only RTY's 1.5 s limit can pass. Not a race in ChartBridge: a kept answer that fresh is meant to be used.
+- **The order path's review of round 4, fixed**: a trail move let go keeps its level and is tried again (S1); a split's runner
+  reads the Range bars from its first target's own execution time (S2); the start before 18:00 and the new welcome (S3); a
+  fill's time from its execution (else the last trade's), and the ATR trail's best from the trades at or after it (N1, c); the
+  pieces refused on a root whose tick is not 0.25 (N2); one note per entry when its trail's bars are lost (N3).
+- **Not built here, and why**: a stop-limit with managed exits, a trail for an agent other than the engine's three above, an ATR
+  trail on a split's runner, a Range trail of another size, and a split by share: the spec runner has no build that needs them.
+
 ## chart 1.66.1 (2026-12-03): a set chip on a selected drawing, and one Sets checklist a chart (page only, no F5)
 
 In plain words (Anthony 2026-12-03: "lets keep it simple - default chart drawings stay as is. each drawing on a chart lives on

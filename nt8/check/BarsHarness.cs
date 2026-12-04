@@ -555,7 +555,7 @@ public static class BarsHarness
                   "S2 OneSession: the request: MNQ 12-26, 1 minute, Last, DoNotMerge, the instrument's trading hours, from the day before the open to now (NinjaTrader's time): " + (r == null ? "none" : r.From + " to " + r.To));
             string b = d2.All().FirstOrDefault() ?? "";
             Check(b.StartsWith("{\"v\":1,\"source\":\"chartbridge\",\"bridge\":\"" + ChartBridgeServer.Version + "\",\"pc\":\"HOME\",\"contract\":\"MNQ 12-26\",\"root\":\"MNQ\",\"tick\":0.25,\"session\":\"2026-09-30\",\"tf\":\"1m\",\"stamp\":\"open\",\"bars\":[[") &&
-                  ChartBridgeServer.Version == "0.6.28", "S2 OneSession: contract v1 fields, bridge 0.6.28, pc HOME: " + (b.Length > 160 ? b.Substring(0, 160) : b));
+                  ChartBridgeServer.Version == "0.7.0", "S2 OneSession: contract v1 fields, bridge 0.7.0, pc HOME: " + (b.Length > 160 ? b.Substring(0, 160) : b));
             Check(Ts(b).Count > 0 && Ts(b)[0] == Ms(Utc(2026, 9, 29, 22, 0)) && b.Contains("[" + Ms(Utc(2026, 9, 29, 22, 0)) + ",25000,25001,24999.5,25000.25,10]"),
                 "S2 OneSession: the first bar is the 18:00 ET minute (NinjaTrader's 18:01 close stamp less 60 s), prices and volume exact");
         }
@@ -758,6 +758,8 @@ public static class BarsHarness
     // PlanOnce on its own thread (it waits for its request's answer), as the bars worker runs it.
     static Thread PlanAsync() { Thread t = new Thread(() => ChartBridgeBars.PlanOnce(null)); t.IsBackground = true; t.Start(); return t; }
 
+    // 0.7.0: its waits on what happens off this thread are 30 s (each returns as soon as it holds): once, on a fully loaded box, the
+    // bars went out just after a 3 s wait and the check failed (the reviewer, 2026-12-04).
     static void S5NeverBesideTheChart(string dir)
     {
         Instrument mnq = Inst("MNQ 12-26");
@@ -784,14 +786,15 @@ public static class BarsHarness
             a = Page(951, "1");
             AnswerChartMinutes(m0);
             BarsRequest w = null;
-            WaitFor(() => (w = Made(m0).FirstOrDefault(IsWindow)) != null, 3000);
+            WaitFor(() => (w = Made(m0).FirstOrDefault(IsWindow)) != null, 30000);
             ChartBridgeBars.PlanOnce(null);
             ChartBridgeBars.PlanOnce(null);
             Check(w != null && BarsMade(m0).Count == 0 && Diag().Contains("\"waitingForGate\":\"window MNQ is out\"") && Diag().Contains("\"state\":\"waiting for the gate: window MNQ is out\"") && Gate().Contains("\"barsQueued\":0"),
                 "S5 NeverBesideTheChart: while a Range window is out, no bars request is made, nothing piles up at the gate, /diag says why: " + Diag());
             if (w != null) w.Answer(TicksOf(tape, 0, 100), ErrorCode.NoError);
-            WaitFor(() => a.Ready, 3000);
+            WaitFor(() => a.Ready, 30000);
             ChartBridgeBars.PlanOnce(null);
+            WaitFor(() => BarsMade(m0).Count == 2 && desk.Count == 2, 30000);   // 0.7.0: sent and posted off this thread (a loaded box: after 3 s)
             Check(a.Ready && BarsMade(m0).Count == 2 && desk.Count == 2 && Diag().Contains("\"waitingForGate\":null"), "S5 NeverBesideTheChart: once the window is answered and the page ready, the bars go (" + BarsMade(m0).Count + ")");
             Drop(a); a = null;
 
@@ -805,18 +808,19 @@ public static class BarsHarness
             m0 = MadeCount();
             Thread plan = PlanAsync();
             BarsRequest br = null;
-            WaitFor(() => (br = BarsMade(m0).FirstOrDefault()) != null, 3000);
+            WaitFor(() => (br = BarsMade(m0).FirstOrDefault()) != null, 30000);
             b = Page(952, "2");
             AnswerChartMinutes(m0);
-            Thread.Sleep(400);
+            WaitFor(() => Gate().Contains("\"now\":\"bars 2026-09-28 MNQ 12-26\"") && Gate().Contains("\"windowsQueued\":1"), 30000);   // 0.7.0: the window queued
+            Thread.Sleep(400);   // and no window beside the bars request meanwhile
             bool none = !Made(m0).Any(IsWindow) && Gate().Contains("\"now\":\"bars 2026-09-28 MNQ 12-26\"") && Gate().Contains("\"windowsQueued\":1");
             if (br != null) AnswerBars(br);
             BarsRequest w2 = null;
-            bool after = WaitFor(() => (w2 = Made(m0).FirstOrDefault(IsWindow)) != null, 3000);
-            Check(br != null && none && after && plan.Join(3000) && ChartBridgeBarsQueue.IsDone("2026-09-28 MNQ 12-26"),
+            bool after = WaitFor(() => (w2 = Made(m0).FirstOrDefault(IsWindow)) != null, 30000);
+            Check(br != null && none && after && plan.Join(30000) && ChartBridgeBarsQueue.IsDone("2026-09-28 MNQ 12-26"),
                 "S5 NeverBesideTheChart: a window asked while a bars request is out waits in the gate's queue and goes right after its answer (never beside it)");
             if (w2 != null) w2.Answer(TicksOf(tape, 0, 150), ErrorCode.NoError);
-            WaitFor(() => b.Ready, 3000);
+            WaitFor(() => b.Ready, 30000);
             Drop(b); b = null;
             BarsRequest.AutoAnswer = AnswerLikeNt;
 
@@ -829,24 +833,24 @@ public static class BarsHarness
             m0 = MadeCount();
             LiveOn(mnq, tape, 150, 160);
             BarsRequest bf = null;
-            WaitFor(() => (bf = Made(m0).FirstOrDefault(IsBackfill)) != null, 3000);
+            WaitFor(() => (bf = Made(m0).FirstOrDefault(IsBackfill)) != null, 30000);
             ChartBridgeBars.PlanOnce(null);
             string waitOut = Diag();
             ChartBridgeServer.BackfillRetryMs = 1500;
             if (bf != null) bf.Answer(null, ErrorCode.Panic);   // fails once: asked again in 1.5 s here (60 s in NinjaTrader); the bars still wait
-            WaitFor(() => ((string)Priv("BooksJson")).Contains("failed once"), 3000);
+            WaitFor(() => ((string)Priv("BooksJson")).Contains("failed once"), 30000);
             ChartBridgeBars.PlanOnce(null);
             string waitRetry = Diag();
             Check(bf != null && BarsMade(m0).Count == 0 && waitOut.Contains("\"waitingForGate\":\"MNQ session backfill not done") && waitRetry.Contains("failed once"),
                 "S5 NeverBesideTheChart: while a session backfill is out, and while it waits to be asked again, no bars request is made: " + waitRetry);
             BarsRequest bf2 = null;
-            WaitFor(() => (bf2 = Made(m0).Where(IsBackfill).Skip(1).FirstOrDefault()) != null, 5000);
+            WaitFor(() => (bf2 = Made(m0).Where(IsBackfill).Skip(1).FirstOrDefault()) != null, 30000);
             if (bf2 != null) bf2.Answer(TicksOf(tape, 0, 160), ErrorCode.NoError);
-            WaitFor(() => ((string)Priv("BooksJson")).Contains("\"state\":\"done\""), 3000);
+            WaitFor(() => ((string)Priv("BooksJson")).Contains("\"state\":\"done\""), 30000);
             // the gate frees a moment after the backfill's state reads done: plan again until the bars request is made
             // (one plan right after "done" could still find the gate busy: a timing flake in the reviews and in 0.3.8's runs)
             for (int tries = 0; tries < 20 && BarsMade(m0).Count == 0; tries++) { ChartBridgeBars.PlanOnce(null); if (BarsMade(m0).Count == 0) Thread.Sleep(100); }
-            WaitFor(() => BarsMade(m0).Count == 1 && ChartBridgeBarsQueue.IsDone("2026-09-28 MNQ 12-26"), 3000);   // the bars thread sends it
+            WaitFor(() => BarsMade(m0).Count == 1 && ChartBridgeBarsQueue.IsDone("2026-09-28 MNQ 12-26"), 30000);   // the bars thread sends it
             Check(bf2 != null && BarsMade(m0).Count == 1 && ChartBridgeBarsQueue.IsDone("2026-09-28 MNQ 12-26"), "S5 NeverBesideTheChart: once the backfill is done, the bars go");
             ChartBridgeServer.BackfillOn = bfOnWas; ChartBridgeServer.BackfillRetryMs = 60000;
 
@@ -861,14 +865,15 @@ public static class BarsHarness
             a = Page(953, "3");
             AnswerChartMinutes(m0);
             BarsRequest ws = null;
-            bool stuck = WaitFor(() => (ws = Made(m0).FirstOrDefault(IsWindow)) != null, 3000) && WaitFor(() => Gate().Contains("\"stuck\":\"window MNQ\""), 3000);
-            WaitFor(() => a.Ready, 3000);
+            bool stuck = WaitFor(() => (ws = Made(m0).FirstOrDefault(IsWindow)) != null, 30000) && WaitFor(() => Gate().Contains("\"stuck\":\"window MNQ\""), 30000);
+            WaitFor(() => a.Ready, 30000);
             for (int i = 0; i < 5; i++) ChartBridgeBars.PlanOnce(null);
             Check(stuck && BarsMade(m0).Count == 0 && Gate().Contains("\"barsQueued\":0") && Diag().Contains("\"waitingForGate\":\"NinjaTrader has not answered an earlier request (window MNQ) yet\""),
                 "S5 NeverBesideTheChart: the gate stuck on a window: 5 passes make no bars request and queue nothing; /diag: " + Diag());
             if (ws != null) ws.Answer(TicksOf(tape, 0, 100), ErrorCode.NoError);   // the late answer frees the gate
-            WaitFor(() => Gate().Contains("\"stuck\":null"), 3000);
+            WaitFor(() => Gate().Contains("\"stuck\":null"), 30000);
             ChartBridgeBars.PlanOnce(null);
+            WaitFor(() => BarsMade(m0).Count == 1 && ChartBridgeBarsQueue.IsDone("2026-09-28 MNQ 12-26"), 30000);   // 0.7.0: the bars thread sends it
             Check(BarsMade(m0).Count == 1 && ChartBridgeBarsQueue.IsDone("2026-09-28 MNQ 12-26"), "S5 NeverBesideTheChart: once NinjaTrader answers the stuck window, the bars go");
             Drop(a); a = null;
             ChartBridgeServer.WindowTimeoutMs = wtoWas;
@@ -892,8 +897,8 @@ public static class BarsHarness
             a = Page(954, "4");
             AnswerChartMinutes(m0);
             BarsRequest wn = null;
-            bool windowWent = WaitFor(() => (wn = Made(m0).FirstOrDefault(IsWindow)) != null, 3000);
-            bool windowStuck = WaitFor(() => Gate().Contains("\"stuck\":\"window MNQ\""), 3000);   // the window keeps 0.3.5's rule
+            bool windowWent = WaitFor(() => (wn = Made(m0).FirstOrDefault(IsWindow)) != null, 30000);
+            bool windowStuck = WaitFor(() => Gate().Contains("\"stuck\":\"window MNQ\""), 30000);   // the window keeps 0.3.5's rule
             BarsRequest late = BarsMade(m0).FirstOrDefault();
             if (late != null) AnswerBars(late);   // the bars' late answer
             Thread.Sleep(200);
@@ -901,7 +906,7 @@ public static class BarsHarness
             bool dropped = Logged("bars 2026-09-28 MNQ 12-26: NinjaTrader answered after it was given up; not used") && ChartBridgeBarsQueue.Waiting() == 0 &&
                            !ChartBridgeBarsQueue.IsDone("2026-09-28 MNQ 12-26") && desk.Count == posts0;
             if (wn != null) wn.Answer(TicksOf(tape, 0, 100), ErrorCode.NoError);   // only the window's own answer frees it
-            bool unstuck = WaitFor(() => Gate().Contains("\"stuck\":null"), 3000);
+            bool unstuck = WaitFor(() => Gate().Contains("\"stuck\":null"), 30000);
             Check(freed && windowWent && windowStuck && stillStuck && dropped && unstuck,
                 "S5 NeverBesideTheChart: a bars request with no answer frees the gate at its limit (" + freed + "); the next window goes (" + windowWent +
                 "); its late answer is dropped, not copied or queued (" + dropped + "), and leaves the window's stuck gate alone (" + stillStuck +

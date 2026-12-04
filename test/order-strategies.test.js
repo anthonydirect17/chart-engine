@@ -551,7 +551,7 @@ test('the bar trail: an optional barTrail { bars, offsetTicks }, never null, nev
 
 test('the bar trail: the C# reads and refuses it with the same rules (ChartBridgeStrategies.cs)', () => {
   const cs = fs.readFileSync(path.join(__dirname, '..', 'nt8', 'ChartBridgeStrategies.cs'), 'utf8');
-  assert.match(cs, /"trailStep", "barTrail", "barTrailOffset", "barTrailType", "barTrailSize", "barTrailStart" \};/);
+  assert.match(cs, /"trailStep", "barTrail", "barTrailOffset", "barTrailType", "barTrailSize", "barTrailStart", "t1Qty", "t2Qty", "firstBe", "stopAt", "t1R", "t2R", "t3R", "beR", "rangeTrail", "rangeBehind", "atrTrail", "atrMult", "t1MinR", "t1CapR", "t1Prior", "restBare" \};/);   // 0.7.0: an agent's plan only
   assert.match(cs, /public const int BarTrailMax = 50, BarTrailOffsetMax = 100,/);
   assert.match(cs, /barTrail and trailAfter are refused together: one trail per strategy/);
   assert.match(cs, /if \(s\.BarTrail > 0 && p\.BarLevel > 0 && Tighter\(m\.Buy, p\.BarLevel, stopNow\)/, 'sent by MoveDue, under every rule of a move');
@@ -600,7 +600,7 @@ test('the bar trail\'s kind and start: in The Desk\'s document, to ChartBridge, 
   assert.equal(OS.checkWire({ name: 'S', stop: 8, barTrail: 2, barTrailOffset: 1, barTrailStart: 40 }, 30), 'barTrailStart must be at most 30 (maxBracketTicks in config.txt).');
   /* the C# has the same keys and limits */
   const cs = fs.readFileSync(path.join(__dirname, '..', 'nt8', 'ChartBridgeStrategies.cs'), 'utf8');
-  assert.match(cs, /"barTrail", "barTrailOffset", "barTrailType", "barTrailSize", "barTrailStart" \};/);
+  assert.match(cs, /"barTrail", "barTrailOffset", "barTrailType", "barTrailSize", "barTrailStart", "t1Qty", "t2Qty", "firstBe", "stopAt", "t1R", "t2R", "t3R", "beR", "rangeTrail", "rangeBehind", "atrTrail", "atrMult", "t1MinR", "t1CapR", "t1Prior", "restBare" \};/);   // 0.7.0: an agent's plan only
   assert.match(cs, /BarRangeMax = 400, BarStartMax = 2000;/);
   assert.match(cs, /BarMinuteSizes = \{ 1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 60 \};/);
   assert.deepEqual(OS.BAR_MINUTES, [1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 60]);
