@@ -5605,7 +5605,7 @@ public static class AgentHarness
     // the same sha256 pinned there): every bar, ATR, level and pick here, and each trail's stop moves through the real order path.
     static Action piecesFourRestart;
     static Func<bool, bool, Action<string, double, double, Action<List<double[]>, string>>> historyOf;
-    const string EngineCasesSha = "5e937aa6046a0335735b9603e991429c0a7b359f9bc270c7d36e6b8c0904a8a0";
+    const string EngineCasesSha = "4ae267288ad81906974be02d3ce59ef2401b7d85ca46ae9b4bc07254ef57c7cd";
     static void PiecesFour()
     {
         ChartBridgeSwitches.Note("strategies", "on");
@@ -5912,7 +5912,7 @@ public static class AgentHarness
                   !Logged("CB#" + tag + ": NO STOP") && !Logged("CB#" + tag + " has no target"), "pieces 4 (the review, T1): a restBare split read back after a restart: its two pairs, the rest a stop and no target, moves resumed");
             ChartBridgeOrders.StrategyInline = false;
         });
-        Part("0.7.0 pieces 4: a feed drop mid-trail: the stop kept, the bars rebuilt from NinjaTrader's history and checked, the moves it missed, then the engine's; a history that differs: refused, an alarm", () =>
+        Part("0.7.0 pieces 4: a feed drop mid-trail: the stop kept, the bars rebuilt from NinjaTrader's history and checked, the moves it missed, then the engine's; a history that differs: refused with a warning and asked again", () =>
         {
             foreach (string[] c in rows.Where(r => r[0] == "drop"))
             {
@@ -5928,7 +5928,7 @@ public static class AgentHarness
                 }, null, 1);
                 Check(string.Join(";", got) == moves(c[13]), "pieces 4: drop " + c[1] + (bad ? " (a history that differs)" : "") + ": got " + string.Join(";", got) + ", want " + moves(c[13]));
                 Check(Logged("the bars its " + (c[7] != "none" ? "Range 40" : "ATR") + " trail reads are lost"), "pieces 4 (the review, N3): the trail's lost bars said");
-                if (bad) Check(Logged("could not be rebuilt from NinjaTrader's history") && !ChartBridgeOrders.EngSessionProven("MNQ", 1), "pieces 4: a history that differs: an alarm, the session's bars not held");
+                if (bad) Check(Logged("did not match the live trades") && !ChartBridgeOrders.EngSessionProven("MNQ", 1), "pieces 4: a history that differs: a warning, asked again with a fresh overlap, the session's bars not held");
                 Settle(sime);
             }
             ChartBridgeOrders.StrategyInline = false;
@@ -6002,7 +6002,8 @@ public static class AgentHarness
             {
                 fresh();
                 int start = int.Parse(c[1], CultureInfo.InvariantCulture);
-                bool bad = c[2] == "1", jitter = c[2] == "2";
+                bool bad = c[2] == "1", jitter = c[2] == "2", missed = c[2] == "3";   // 3: the live feed misses the start's tenth trade after it
+                int warns0 = LogLines("did not match the live trades"), alarms0 = LogLines("could not be rebuilt from NinjaTrader's history");
                 long now = 0;
                 NinjaTrader.Core.GeneralOptionsClass.Zone = ChartBridgeTime.Eastern;
                 ChartBridgeServer.ClockForHarness = () => new DateTime(1970, 1, 1).AddMilliseconds(now);
@@ -6013,10 +6014,15 @@ public static class AgentHarness
                 for (int j = start; j < n && held < 0; j++)
                 {
                     now = wall[j];
+                    if (missed && j == start + 10) continue;
                     ChartBridgeOrders.NoteLast("MNQ", px[j], wall[j] / 1000.0, vol[j]);
                     if (ChartBridgeOrders.EngSessionProven("MNQ", 1) && ChartBridgeOrders.EngSessionProven("MNQ", 5)) held = j;
                 }
-                Check((bad ? "failed" : held.ToString(CultureInfo.InvariantCulture)) == c[3] && (held >= 0) == !bad, "pieces 4: a start at trade " + start + (bad ? " with a history that differs" : jitter ? " with the history's times -4 to +106 ms off the live feed's (the review, R1)" : "") + ": held from trade " + held + ", want " + c[3]);
+                Check((bad ? "failed" : held.ToString(CultureInfo.InvariantCulture)) == c[3] && (held >= 0) == !bad, "pieces 4: a start at trade " + start + (bad ? " with a history that differs" : jitter ? " with the history's times -4 to +106 ms off the live feed's (the review, R1)" : missed ? " with a live trade missed in the first overlap" : "") + ": held from trade " + held + ", want " + c[3]);
+                int warns = LogLines("did not match the live trades") - warns0, alarms = LogLines("could not be rebuilt from NinjaTrader's history") - alarms0;
+                if (missed) Check(warns == 1 && alarms == 0, "pieces 4 (Anthony 2026-12-03): a live trade missed in the first overlap: that check fails with a warning (" + warns + "), never the session's alarm (" + alarms + "), and the next ask, on a fresh overlap, holds");
+                // the first ask is a wait (the history no longer than the live trades), the last the alarm: a warning in between
+                if (bad) Check(warns == ChartBridgeOrders.EngAsksMax - 2 && alarms == 1 && LogLines("not proven in " + ChartBridgeOrders.EngAsksMax + " asks") >= 1, "pieces 4: a history that differs at every ask: a warning each time (" + warns + "), the alarm only when the " + ChartBridgeOrders.EngAsksMax + " asks are used up (" + alarms + ")");
                 if (!bad)
                 {
                     // from then on the very bars the cases list (the engine's)

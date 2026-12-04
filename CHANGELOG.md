@@ -136,7 +136,8 @@ stays 0.6.2).
   trades since the gap are its very trades (price and volume in order, each time within 150 ms, over at least 60 seconds);
   then it builds the engine's bars and levels from the history to the gap and the live trades after, outside the strategies'
   lock (asked every 2 minutes, 15 times at most, then an alarm). Until then a running trail keeps its stop (a note per entry) and the pieces
-  stay refused by name; a failed check is an alarm for the rest of the session; once it passes, every running trail takes the
+  stay refused by name; a failed check is a warning and the next ask checks a fresh overlap (the live trades after it against a
+  new pull of the history), the alarm and a refusal for the session only when the 15 asks are used up; once it passes, every running trail takes the
   moves it missed. A new `welcome` goes to every agent whenever a root's `rangeBars` or `sessionBars` changes, and a ChartBridge
   started before 18:00 holds the session's bars from its first trade.
 - **The review's follow-up, fixed**: the catch-up arms a trail only from the trades it replays (a bar finished before the arm
@@ -145,7 +146,11 @@ stays 0.6.2).
   the trades themselves, so the history's times may run 4 ms early to 106 ms late (R1); the first trade opens the session's
   bars only with no feed drop since the run began and within 5 seconds of 18:00 (R2); a split's runner reads a bar finished
   within 0.2 s before its first target's execution only when its finishing trade is at or through that target (R3); a new
-  `welcome` right after a rebuild holds.
+  `welcome` right after a rebuild holds. The order harness's storm case (`check/GapHarness.cs` Storm) raced itself under load:
+  RTY's first minute answer is kept off NinjaTrader's thread after `ready`, and when it landed during the reload, within the
+  harness's 1 ms `OverdueReaskMs` of RTY's new load, that load took it as fresh and asked NinjaTrader nothing (a crash, a
+  `.First` with no match). The harness now waits for the keep and starts the reload well after it, and gives NQ and ES a 60 s
+  limit so only RTY's 1.5 s limit can pass. Not a race in ChartBridge: a kept answer that fresh is meant to be used.
 - **The order path's review of round 4, fixed**: a trail move let go keeps its level and is tried again (S1); a split's runner
   reads the Range bars from its first target's own execution time (S2); the start before 18:00 and the new welcome (S3); a
   fill's time from its execution (else the last trade's), and the ATR trail's best from the trades at or after it (N1, c); the

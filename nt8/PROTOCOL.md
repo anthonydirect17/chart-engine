@@ -4691,7 +4691,7 @@ only").
 restart or a disconnection?"). After a start part way into a session or a feed drop, the first live trade asks NinjaTrader for
 the session's trades from its open (its own tick history, through the bars gate as the NQ tick file's final pull: the source that
 file is checked against, second by second, before the master day is kept), again every 2 minutes until it is decided, 15 asks
-at most (then an alarm, refused for the session). The check is what the history can prove: the live trades held since the gap
+a gap at most (then an alarm, refused for the session). The check is what the history can prove: the live trades held since the gap
 must be the history's very trades, from the history's trade that is the first live one, every price and volume in order and
 each time within 150 ms (the history stamps a trade 4 ms early to 106 ms late against the live feed), over at least 60
 seconds of history. Then the bars are built from the history's trades to the gap (the engine's own tape) and the live
@@ -4703,8 +4703,12 @@ fill, nor from a live arm that came after that trade), a split's runner only fro
 execution time (none when that time is not known); after a restart it starts armed only when the saved best had already
 reached the arm. The build, the check and the catch-up run outside the strategies' lock from a copy of the trades held; the
 lock is taken only to swap the bars in and feed the trades that came meanwhile. Until then a running trail keeps its stop (one note per entry:
-"the bars its ... trail reads are lost"); a check that fails is an alarm and the pieces stay refused for the rest of the
-session. The ATR trail's best price waits too, and is rebuilt in order by that replay. A move handed off and let go
+"the bars its ... trail reads are lost"). A check that fails is a warning, never the session's alarm while asks are left
+(Anthony 2026-12-03: "why would we refuse it for the rest of the day just bc of a restart or a disconnection?"): the live trades
+held so far are let go, the pieces stay refused by name with the state in the refusal ("did not match ...; asked again in 120 s
+with the live trades after it (ask n of 15)"), and the next ask checks a fresh overlap, the live trades seen after that answer
+against a new pull of the history, with the same strict check (a missing live trade is never let through). Only when the gap's
+15 asks are used up is it the alarm, and the pieces stay refused for the rest of the session. The ATR trail's best price waits too, and is rebuilt in order by that replay. A move handed off and let go
 (rejected, a disconnect, the position not open, not confirmed) keeps its level and is tried again at a later trade. A split's
 runner is armed by its first target's fill: the Range bars finished after that target's own execution time count, and those
 finished within 0.2 s of it whose finishing trade is at or through the target (the execution's stamp and the feed's times
@@ -4720,7 +4724,8 @@ is picked from the prior day's levels alone, with an alarm. Proved in `check/Age
 against its engine trade for trade (`tests/test_specrunner_live_pieces_5.py`; the sha256 pinned on both sides): every bar, ATR,
 level and pick on a tape with a 60 tick jump (phantom bars), the trails, a split's runner reported on time and late, a feed drop
 mid-trail with the history equal and with a trade a tick off, a start part way (with the history equal, a trade a tick off,
-and its times -4 to +106 ms off the live feed's), a nearest-level target placed at a fill, and a restBare split read back after a
+its times -4 to +106 ms off the live feed's, and a live trade missed in the first overlap: refused with a warning, then held on
+a fresh overlap), a nearest-level target placed at a fill, and a restBare split read back after a
 restart; and, made up in the harness itself, a Range trail whose catch-up must not take a bar finished before its arm.
 
 **Each fill to the agent.** The agent's `exec` adds `planId` (the plan of the trade ChartBridge booked the fill to: its entry's

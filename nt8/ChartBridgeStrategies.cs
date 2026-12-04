@@ -1295,11 +1295,11 @@ namespace NinjaTrader.NinjaScript.AddOns
         // not ChartBridge's own), the first live trade asks NinjaTrader for the session's trades from its open (NinjaTrader's own
         // tick history: the source the NQ tick file's final pull is checked against, second by second, before the master day is
         // kept). From them the Range 40 bars, the 1 and 5 minute bars with their ATR(14) and the session's levels are built exactly
-        // as from live trades, and checked before they are trusted: from the same state at the first live trade after the gap, the
-        // history's trades and the live trades held since must give the very same bars over their overlap (every Range 40 bar, every
-        // 1 and 5 minute bar's close, high, low and ATR, and the levels at its end), with at least one closed bar of each kind in it.
-        // Until then (asked again every EngFillEveryMs while the overlap is too short), and for the rest of the session when the
-        // check fails (an alarm), the pieces stay refused by name and a running trail keeps its stop. Once it passes, the bars are
+        // as from live trades, and checked before they are trusted (the review, R1: EngMatch): the live trades held since the gap
+        // must be the history's very trades (price and volume in order, each time within EngMatchSec, over EngOverlapMinSec at least).
+        // Until then (asked again every EngFillEveryMs while the overlap is too short or after a check that failed, then with a fresh
+        // overlap: a warning), and for the rest of the session when the EngAsksMax asks are used up (an alarm), the pieces stay refused
+        // by name and a running trail keeps its stop. Once it passes, the bars are
         // the history's to the gap and the live trades' since, and every running trail takes the moves it missed (the trades of the
         // gap, through its own rule), sent as any move. The history source is a hook (EngHistory): NinjaTrader's tick request
         // through the gate (ChartBridge.cs), or the harness's.
@@ -1319,7 +1319,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             public string Root;
             public long Day;
             public double FromEt, OpenEt;             // the first live trade after the gap; the session's open (18:00 New York)
-            public readonly List<double[]> Held = new List<double[]>();   // {et, price, volume} of every live trade since FromEt
+            public readonly List<double[]> Held = new List<double[]>();   // {et, price, volume} of every live trade since FromEt (let go after a failed check)
             public bool InFlight, Done;
             public double AskedMs = double.MinValue;
             public int Asks;
@@ -1339,6 +1339,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 EngFills[root] = f;
             }
             if (f.Failed != null) return null;
+            if (f.Held.Count == 0) f.FromEt = et;   // the first live trade after the gap, or after a failed check (a fresh overlap)
             if (f.Held.Count >= EngFillHeldMax) { f.Failed = "over " + EngFillHeldMax + " live trades held while it waited"; f.State = "failed: " + f.Failed; return null; }
             f.Held.Add(new[] { et, price, vol });
             if (f.InFlight || now - f.AskedMs < EngFillEveryMs) return null;
@@ -1394,12 +1395,20 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
             if (verdict != null)
             {
+                // Anthony 2026-12-03 ("why would we refuse it for the rest of the day just bc of a restart or a disconnection?"): a
+                // failed check is a warning, not the session's alarm. The live trades held so far are let go and the next ask checks
+                // a fresh overlap: the live trades seen after this answer against a new pull of the history (the same strict check).
+                // Only when the gap's asks are used up (EngAsksMax) is it the alarm, refused for the session.
+                string warn = null;
                 lock (StratLock)
                 {
                     if (!EngCurrent(f)) return;
-                    f.Failed = verdict.Substring(8); f.State = verdict; f.Held.Clear();
+                    f.Held.Clear(); f.FromEt = double.NaN;
+                    f.State = verdict + "; asked again in " + (EngFillEveryMs / 1000) + " s with the live trades after it (ask " + f.Asks + " of " + EngAsksMax + ")";
+                    alarm = EngAskedOut(f);
+                    if (alarm == null) warn = f.Root + ": the engine's own bars from NinjaTrader's history did not match the live trades (" + verdict.Substring(8) + "); asked again in " + (EngFillEveryMs / 1000) + " s with the live trades after it (ask " + f.Asks + " of " + EngAsksMax + "); until then the Range 40 trail, the ATR trail and the first target at the nearest level stay refused, and a running trail keeps its stop";
                 }
-                Alarm(f.Root + ": the engine's own bars could not be rebuilt from NinjaTrader's history: " + f.Failed + "; the Range 40 trail, the ATR trail and the first target at the nearest level stay refused this session, and a running trail keeps its stop");
+                if (alarm != null) Alarm(alarm); else Warn(warn);
                 return;
             }
             // held: the history's bars to the gap (the engine's own tape), the live trades' after it

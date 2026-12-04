@@ -362,29 +362,46 @@ public static class GapHarness
             int r0 = Made();
             Priv("Subscribe", pages["RTY"], "RTY", 5, 0);
             Reqs(r0).First(IsMinute).Answer(NtMinutes(tapes["RTY"], Et(9, 31, 0), Et(10, 40, 0)), ErrorCode.NoError);
-            WaitFor(() => { lock (got["RTY"]) return got["RTY"].Any(x => x.Contains("\"type\":\"ready\"")); }, 3000);
+            WaitFor(() => { lock (got["RTY"]) return got["RTY"].Any(x => x.Contains("\"type\":\"ready\"")); }, 30000);
+            // 0.7.0, the crash under load (a .First with no match below): that answer is kept off NinjaTrader's thread (Task.Run,
+            // KeepNtMinutes), after "ready". With the thread pool starved it could land during the reload, stamped within the 1 ms
+            // OverdueReaskMs set below of RTY's new load, which then took it as fresh (FromKept: by design, no request) and asked
+            // NinjaTrader nothing: two minute requests, not three. The harness raced itself, not ChartBridge (a kept answer that
+            // fresh is meant to be used). Now the keep is waited for, and the reload starts well over 1 ms after it.
+            RootBook rtyBook = ChartBridgeServer.BookOf("RTY", ins["RTY"]);
+            Check(WaitFor(() => { lock (rtyBook.Sync) return rtyBook.NtMinutes != null && rtyBook.NtMinutesAtMs >= 0; }, 30000), "storm: RTY's first answer kept before the reload");
+            Thread.Sleep(20);
             foreach (string r in roots) lock (got[r]) got[r].Clear();
             // the reload of every window: all subscribe at once, trades keep coming on another thread meanwhile (RTY's earlier answer
             // no longer fresh, so it is asked and its kept answer stands in when the answer is late)
-            ChartBridgeServer.MinuteTimeoutMs = 1500; ChartBridgeServer.OverdueReaskMs = 1;
+            // 0.7.0: NQ and ES are answered (after 400 ms) inside a 60 s limit and only RTY's 1.5 s limit is meant to pass, so a
+            // loaded machine cannot push NQ's or ES's answer past its limit (each load's limit is fixed when it subscribes)
+            ChartBridgeServer.OverdueReaskMs = 1;
             simNow = Et(11, 8, 0);
             r0 = Made();
-            foreach (string r in roots) Priv("Subscribe", pages[r], r, 5, 0);
+            ChartBridgeServer.MinuteTimeoutMs = 60000;
+            foreach (string r in roots) if (r != "RTY") Priv("Subscribe", pages[r], r, 5, 0);
+            ChartBridgeServer.MinuteTimeoutMs = 1500;
+            Priv("Subscribe", pages["RTY"], "RTY", 5, 0);
             List<object[]> flow = roots.SelectMany(r => tapes[r].Where(t => t.T >= Et(11, 8, 0)).Select(t => new object[] { r, t })).OrderBy(a => ((Trade)a[1]).T).ToList();
             Thread feeder = new Thread(() => { foreach (object[] a in flow) { Trade t = (Trade)a[1]; Priv("OnMarketData", null, new MarketDataEventArgs { Instrument = ins[(string)a[0]], MarketDataType = MarketDataType.Last, Price = t.P, Volume = t.V, Time = t.T }); if (t.V == 7) Thread.Sleep(60); } });
             feeder.Start();
             Thread.Sleep(400);   // NinjaTrader slow: the answers come while the trades flow
             List<BarsRequest> mins = Reqs(r0).Where(IsMinute).ToList();
-            Check(mins.Count == 3, "storm: three minute requests at once (" + mins.Count + ")");
+            Check(mins.Count == 3 && mins.Any(q => q.Instrument == ins["RTY"]), "storm: three minute requests at once (" + mins.Count + ")");
+            if (!mins.Any(q => q.Instrument == ins["RTY"])) return;
             foreach (BarsRequest q in mins) { string r = roots.First(x => ins[x] == q.Instrument); if (r != "RTY") q.Answer(NtMinutes(tapes[r], Et(9, 31, 0), Et(10, 40, 0)), ErrorCode.NoError); }
             BarsRequest rty = mins.First(q => q.Instrument == ins["RTY"]);
-            foreach (string r in roots) WaitFor(() => { lock (got[r]) return got[r].Any(x => x.Contains("\"type\":\"ready\"")); }, 5000);
+            foreach (string r in roots) WaitFor(() => { lock (got[r]) return got[r].Any(x => x.Contains("\"type\":\"ready\"")); }, 30000);
             feeder.Join();
             rty.Answer(NtMinutes(tapes["RTY"], Et(9, 31, 0), Et(10, 45, 0)), ErrorCode.NoError);   // after its limit: kept, not sent
+            RootBook rbLate = ChartBridgeServer.BookOf("RTY", ins["RTY"]);
+            WaitFor(() => { lock (rbLate.Sync) return rbLate.NtMinutes != null && rbLate.NtMinutes.Time[rbLate.NtMinutes.Count - 1] == Et(10, 45, 0); }, 30000);   // kept off NinjaTrader's thread
             Thread.Sleep(100);
             Check(!Reqs(r0).Any(IsLastTrades), "storm: no 20,000-trade request (the book has every forming minute)");
             foreach (string r in roots)
             {
+                lock (pages[r].Pending) { }   // MarkReady is done: "ready", the released trades and the seam are all out
                 List<string> l; lock (got[r]) l = got[r].ToList();
                 Wire w = Read(l);
                 List<double> starts = w.Bars.Select(b => b[0]).ToList();
