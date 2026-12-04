@@ -2784,7 +2784,7 @@ function mount(container, options) {
       }
       return null;
     }
-    function fillTagTip(pt) { const hit = fillAt(pt, true); return !hit ? '' : hit.trade ? FTC.tagText(hit.trade) : FTC.missText(FT.state()); }
+    function fillTagTip(pt) { const hit = fillAt(pt, true); return !hit ? '' : hit.trade ? FTC.tagText(hit.trade) : FTC.missText(FT.state(), FT.whyOf(hit.mark.id)); }
     /* 1.63.0: a plain click on a fill The Desk knows (no key held, no tool, no drag): the tag's one-click fix */
     let tagDown = null;
     host.addEventListener('pointerdown', e => {

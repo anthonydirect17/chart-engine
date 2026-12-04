@@ -3566,8 +3566,9 @@ A v3 page that signs in gets every agent's `agent`, its open proposals, its last
 `heartbeatLost`, `flattenedAt`, `secretFile`. 0.6.2: and `league` (true for a league seat, false otherwise; the welcome's own flag, never an account name). These messages ride the order lane (never behind market data).
 
 **Fills to The Desk.** ChartBridge's fills to The Desk (`POST /api/fills`, `postFills = true`) add `by` when ChartBridge knows
-the source: exactly `agent:<id>`, `bot` or `copier`; no `by` key at all otherwise (The Desk refuses any other value, an empty
-string included). Every other byte of the fill is as before. The agent runner's day record (`POST /api/agents/day`) is the
+the source: exactly `agent:<id>`, `bot` or `copier`; 0.7.2: `page` for an entry the chart page's ticket placed (read from the
+order's name, `PageEntryRx` in `ChartBridge.cs`; its exits, stops and targets carry none); no `by` key at all otherwise (The Desk
+refuses any other value, an empty string included). Every other byte of the fill is as before. The agent runner's day record (`POST /api/agents/day`) is the
 runner's and The Desk's (contract section 8), not ChartBridge's.
 
 #### Agent channel as built (ChartBridge 0.5.0, `nt8/ChartBridgeAgents.cs`)

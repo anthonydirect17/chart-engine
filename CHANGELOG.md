@@ -1,5 +1,29 @@
 # Changelog
 
+## ChartBridge 0.7.2 and chart 1.67.2 (2026-12-04): a page entry's fill says it is Anthony's; the hover says why a fill has no tag
+
+ChartBridge 0.7.2 is copied by the PC updater and needs F5 in NinjaTrader once flat. The page part (the hover) needs no F5.
+`live/COMPAT.json` `minChartBridge` stays 0.6.2. With The Desk's change of the same day (its own pull request).
+
+In plain words: on 2026-12-04 Anthony closed a hand trade on a prop account (sell 1, sell 1, buy 2 on MNQ) and the chart's
+fill hover still said "No tag on The Desk for this fill". The Desk had the trade (the prop calendar listed it), but its setup
+tags count only his own trades on the accounts ticked for Stats, and with his personal account named a trade on any other
+account is his only when its fills say so (The Desk's ruling E of 2026-11-18). ChartBridge never said so: its fills to The
+Desk named the bot, the copier and the agents, and nothing for his own orders. Anthony 2026-12-04: "My hand trades, any
+account", placed from "The chart page's ticket", counted in Stats too.
+
+- **ChartBridge 0.7.2:** a fill whose order is an entry the chart page's ticket placed goes to The Desk with `"by":"page"`
+  (`PageBy`, read from the order's own name, `PageEntryRx`: `CB#<tag>`, ` atm` when resting, ` s<stop> t<target>` or a
+  strategy's ` sg s<stop>`, then ` sl` or ` mit`), only when ChartBridge names no agent, bot or copier for it. A group entry's
+  member orders are his too (the same name). Only the entry: an exit, stop or target stays as before (no `by`), since one
+  `page` fill makes the trade his at The Desk and a wrong `page` on an agent's exit would make that agent's trade mixed.
+  NinjaTrader keeps the order names, so after F5 the session's fills sent again say `page` and The Desk adds it to the fills
+  it already has (`_add_by`). The order path's own source (`ChartBridgeV3.SourceOf`) is unchanged; nothing else changes.
+- **Chart 1.67.2:** a fill with no tag says The Desk's reason on the hover: still open ("Tag: comes when this trade closes"),
+  the chart bot's, the copier's, an agent's, mixed, or not marked his (`GET /api/chart-tags` `not_tagged`). An older Desk
+  sends no reasons and the hover says what 1.66.0 said.
+- Tests: `test/fill-tags.test.js` (the name rule on every ChartBridge order name, the reasons, an older Desk).
+
 ## ChartBridge 0.7.1 and chart 1.67.1 (2026-12-04): the engine's bars for NQ, MNQ, ES and MES only; the rebuild's check in any order within a second
 
 ChartBridge only: the page is unchanged (its version moves with the release, as 1.64.1 did). ChartBridge 0.7.1 is copied
