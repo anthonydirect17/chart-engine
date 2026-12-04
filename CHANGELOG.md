@@ -1,5 +1,80 @@
 # Changelog
 
+## ChartBridge 0.7.1 and chart 1.67.1 (2026-12-04): the engine's bars for NQ, MNQ, ES and MES only; the rebuild's check in any order within a second
+
+ChartBridge only: the page is unchanged (its version moves with the release, as 1.64.1 did). ChartBridge 0.7.1 is copied
+by the PC updater and needs F5 in NinjaTrader once flat; until then 0.7.0 keeps doing both things below. `live/COMPAT.json`
+`minChartBridge` stays 0.6.2.
+
+### The engine's own bars for the agent channel's four roots only
+
+In plain words: on a trading PC on 2026-12-04 at 08:36:49 New York the chart page showed a banner: "ZB: the engine's own bars
+from NinjaTrader's history did not match the live trades (... history 105.84375 x 1 at 08:31:24, live 105.9375 x 5); asked
+again in 120 s with the live trades after it (ask 3 of 15); until then the Range 40 trail, the ATR trail and the first target
+at the nearest level stay refused, and a running trail keeps its stop". No agent trades ZB (an agent may trade NQ, MNQ, ES and
+MES only), so the banner was noise, and each ask pulled ZB's whole session from NinjaTrader through the shared bars gate.
+
+- **Cause:** ChartBridge 0.7.0 built the engine's own bars (the Range 40 bars, the 1 and 5 minute bars with their ATR and the
+  session's levels, all on a 0.25 tick) for every root it serves, ZB, YM, GC and RTY included, and after a start part way into
+  the session asked NinjaTrader for each root's history every 2 minutes, up to 15 times, with a warning each time and the
+  session's alarm at the 15th.
+- **Fix:** one set of the engine's roots, NQ, MNQ, ES and MES (`EngRoots`), and (belt and braces) the served contract's tick
+  0.25 when it is at hand. Any other root builds no engine bars and asks nothing: no rebuild, no warning, no alarm, and
+  `rangeBars` and `sessionBars` false (the pieces refused by name, as for a tick that is not 0.25). The bar trail of the Order
+  Strategies is not these bars and is unchanged. Nothing changes for NQ, MNQ, ES and MES.
+
+### The rebuild's check pairs the trades in any order within a second
+
+In plain words: on the same PC, around the 08:30 jobs report, the rebuild's check failed on the roots that matter: at 08:38:44
+ES ("at 08:31:28: history 7393.5 x 1 at 08:31:28, live 7393.25 x 1", ask 4 of 15) and at 08:41:03 MNQ ("at 08:30:49: history
+27301.5 x 1 at 08:30:49, live 27299.75 x 1", ask 5 of 15). The trades were the same; NinjaTrader's history and the live feed put
+a fast second's trades in a different order. 0.7.0 asked for the same trades in the same order, each within 150 ms, so in a
+fast market it failed every ask, and at the 15th the pieces would have been refused for NQ and MNQ for the whole session.
+
+- **The check now** (`EngMatch`): every live trade held since the gap is paired, one to one, with a distinct history trade of the
+  same price and the same volume whose time is within 1 s of it, in any order. Why 1 s: the history stamps a trade 4 ms early to
+  106 ms late against the live feed (measured), and in a burst the two feeds order and stamp the same second's trades
+  differently (both live cases above were inside one second), so the window covers the skew and a whole second's reshuffle with
+  room, while a trade's twin is still sought only among trades of its own price and volume. A live trade within 1 s of the
+  history's end is not asked to pair (it may be beyond the history asked for).
+- **Still refused:** a live trade with no history twin (a history one trade a tick off, another contract month at any offset);
+  history trades with no live twin over 5 percent of the history's trades in the overlap (the wrong contract or a broken history;
+  a few the live feed missed are allowed, as the history is the engine's tape and a dropped trade is the live feed's); a price
+  off the 0.25 tick in either; and the history must still reach 60 s past the first live trade. The gap is placed at the history
+  trade whose pairing leaves the fewest unpaired (the earliest of equals); the bars are then the history's to the gap and the
+  live trades' after, as before. A live trade missed in the first overlap no longer costs a warning and an ask: it is a history
+  trade with no live twin, held at the first ask when under 5 percent.
+- **History not caught up is not a failed check** (the same morning, ask 8 of 15 on several roots: NQ at 08:46:43 "at 08:32:06:
+  history 27303 x 2 at 08:31:31, live 27255.25 x 1", the history's trade 35 s before the live one and 48 points away: NinjaTrader's
+  history had not reached the live trades during the rush; SI and YM the same). Only the time the history covers is checked: a
+  live trade within 1 s of the history's end or past it is not asked to pair, and a hole in the history where the live feed
+  traded (two history trades more than 2 s apart with a live trade more than 1 s from both) means not caught up. Such an answer,
+  like a history not had or not yet 60 s long, keeps the live trades and is asked again in 2 minutes, and does not count against
+  the 15 checks (a failed check does); answers that decide nothing are counted on their own, and after 30 (an hour of asks: a
+  history that has not caught up in an hour is not a rush's lag, and the shared gate is not asked forever) it is the session's
+  alarm too. The safety rules are unchanged: the pieces stay refused until the bars hold, and a running trail keeps its stop.
+- **Quiet notes, one banner** (Anthony trading live: a banner every 2 minutes per root was a nuisance): a failed check and an
+  answer that waits are now a `NOTE:` line in NinjaTrader's Output window only, no banner on the pages; the one banner left is
+  the alarm "... could not be rebuilt from NinjaTrader's history ... this session", once per root. A running trail whose bars
+  are lost still says so once per entry.
+- **Bot-Lab:** its model of this code (`tests/chartbridge_model.py`, `match`) still has 0.7.0's in-order rule; it is not changed
+  here. The pinned cases file (`nt8/check/engine-cases.txt`) is unchanged; its row for a live trade missed in the first overlap
+  (held from trade 13335 after a warning) is now read as held at the first ask (12524, the row with nothing missed), with no warning.
+
+- **Tests:** `nt8/check/AgentHarness.cs`: ZB (at the banner's 105.84375) and YM trading beside NQ make no history ask, no rebuild
+  and no warning or alarm, keep no engine bars, never say `rangeBars` or `sessionBars` (in the 17:00 to 18:00 break NQ's welcome
+  still does), and NQ asks, holds from the same trade and has the very same bars and levels as with NQ alone; MNQ on a 0.5 tick
+  builds none. The check: the same trades in order (held), a burst of 20 trades in one second in the reverse order live (held), the
+  ES and MNQ shapes above (held), one history trade the live feed missed (held), 15 of 200 missed (refused), a history one trade a
+  tick off (refused), another contract month (refused), a price off the tick in the history or live (refused), a twin 1.2 s away
+  (refused), under 60 s of history (waits), a history 35 s short of the live trades or with a 35 s hole where the live feed traded
+  (waits), live trades past the history's end (held on the covered part); end to end, a 35 s hole at two asks in a row waits
+  quietly (three notes, no banner, no failed check) and holds at the fourth ask; a history that differs at every ask gives 14
+  quiet notes and the alarm at the 15th failed check, never a banner before it. Run against 0.7.0's code, the roots checks, the
+  held cases, the waits and the quiet notes fail.
+  `test/nt8-record.test.js`: every add-on file but ChartBridge.cs and ChartBridgeStrategies.cs is the 0.7.0 file; the four roots
+  in one set and the one call of each. Version pins moved to 0.7.1 and 1.67.1.
+
 ## Unreleased (2026-12-04): the copy gate counts only accounts connected in this NinjaTrader session (WORK's 100 old accounts)
 
 `nt8/update-pc.ps1`, its tests and docs only (no page change, no ChartBridge change, no version bump, as the 2026-11-04

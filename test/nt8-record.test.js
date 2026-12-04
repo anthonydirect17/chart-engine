@@ -346,11 +346,43 @@ test('0.7.0: the spec runner\'s plan fields: every add-on file but ChartBridge.c
   assert.strictEqual(sha(lines.filter((l, i) => !at.includes(i)).join('\n')), '9ef02fd6bc3b03aabc8afb1041efd20de8ec717065bb09c948df4a4f503a3ad0', 'ChartBridgeOrders.cs: every other line is the 0.6.27 line');
 });
 
+test('0.7.1: the engine\'s bars for NQ, MNQ, ES and MES only, and the order-free check: every add-on file but ChartBridge.cs and ChartBridgeStrategies.cs is the 0.7.0 file byte for byte (while ChartBridge is 0.7.1)', () => {
+  if (!/public const string Version = "0\.7\.1";/.test(read('ChartBridge.cs'))) return;   // a later release may change them
+  const sha = t => crypto.createHash('sha256').update(t).digest('hex');
+  const want = {
+    'ChartBridgeAccounts.cs': '38322aaa361ae75af38b03fc47f3b6ac4e4088895bcedbeabe9944f9efa93d88',
+    'ChartBridgeAgents.cs': 'b463f87a26c91943724deba575f125143d41810b1212e03f2d9b446cc992a821',
+    'ChartBridgeBars.cs': '7a9de59769499d804767461f67f8442c7a44a04b8b8bfae8cf6f4879b5186664',
+    'ChartBridgeBot.cs': 'aab143da2f351ed1862a91606d3fed5c01a9d952db07aa411276cbea293dcd2a',
+    'ChartBridgeCopier.cs': '72e1782b10e6689de51cd2f39535c0791347ec363ffbca6dcf0d6fd83fe00412',
+    'ChartBridgeGroups.cs': '1138f5c1f86a3edcec6ca586c1d6589e1ad9f7e7f057a8910527a432cd4b5f94',
+    'ChartBridgeMerge.cs': 'c760c7b875ea5a318270958711107ac26faff88503323808f93e59bc37e1261a',
+    'ChartBridgeOrderRecord.cs': 'de33b77a1d774d2ce8d11a5f3a8e927f1ff085c7d8f47259ff6a542d18ccc1f1',
+    'ChartBridgeOrders.cs': '4e01b0f56f802dd9430d1689fb12cdcde3a5d886daf1d88f7971a986f5c09d16',
+    'ChartBridgePin.cs': '8c6b28abf30cc716b7175fa3c1fd4e1cb9ca0c9407a19a03357830028481e3eb',
+    'ChartBridgeStops.cs': 'f2d74c58a904a5ba448ca5ebceb05f25b01d55642ddfdf1323b0c7dbf95f5d3c',
+    'ChartBridgeTape.cs': 'b5150cf7dbea2244da11d49511d163b4666a2403b9e21ebd10ea44a25da87fd1',
+    'ChartBridgeTicks.cs': 'def1e998f0e49dda1287d5422a6375ea8152646f62e86bc0c34d34b219cb7851',
+    'ChartBridgeV3.cs': '4ea9774ee3d30e619d1b849965b68565c24eed8f276194deaf93ee23242261dc',
+  };
+  const addons = JSON.parse(read('install-files.json')).addons.map(f => f.replace(/^nt8\//, ''));
+  assert.deepStrictEqual(addons.filter(f => !want[f]).sort(), ['ChartBridge.cs', 'ChartBridgeStrategies.cs'], 'every add-on file is checked or named as changed');
+  for (const [f, h] of Object.entries(want)) assert.strictEqual(sha(read(f).replace(/\r/g, '')), h, f + ' is the 0.7.0 file');
+  // the four roots, one set, and nothing builds the engine's bars or asks for their rebuild outside it
+  const st = read('ChartBridgeStrategies.cs');
+  assert.match(st, /internal static readonly HashSet<string> EngRoots = new HashSet<string>\(StringComparer\.Ordinal\) \{ "NQ", "MNQ", "ES", "MES" \};/);
+  assert.match(st, /eng = EngRoot\(root\) \? EngOf\(root\) : null;\n\s*if \(eng != null && !\(had && d < was\)\)/);
+  assert.strictEqual((st.match(/EngOf\(/g) || []).length, 2, 'EngOf: its definition and the one call behind EngRoot');
+  assert.strictEqual((st.match(/EngGapLocked\(/g) || []).length, 2, 'EngGapLocked: its definition and the one call inside the engine roots\' branch');
+  assert.match(st, /if \(!EngRoot\(root\)\) return false;   \/\/ 0\.7\.1/, 'the welcome never says a root outside the four holds the bars');
+  assert.match(st, /public const double EngMatchSec = 1;/); assert.match(st, /public const double EngMissMax = 0\.05;/);
+});
+
 /* the review of 93 (NOTE 10): a pin test that returns early reads "ok"; that is how 0.6.20 lost this one. A ChartBridge version
    this file does not know now FAILS, so each release re-pins on purpose (add the version below with its listed changes). */
 test('the pin tests know this ChartBridge version (a new release re-pins on purpose)', () => {
   const v = (/public const string Version = "([0-9.]+)";/.exec(read('ChartBridge.cs')) || [])[1];
-  assert.ok(['0.6.19', '0.6.20', '0.6.21', '0.6.22', '0.6.23', '0.6.24', '0.6.25', '0.6.26', '0.6.27', '0.6.28', '0.7.0'].includes(v), 'ChartBridge ' + v + ' is not pinned here: re-pin test/nt8-record.test.js for it');
+  assert.ok(['0.6.19', '0.6.20', '0.6.21', '0.6.22', '0.6.23', '0.6.24', '0.6.25', '0.6.26', '0.6.27', '0.6.28', '0.7.0', '0.7.1'].includes(v), 'ChartBridge ' + v + ' is not pinned here: re-pin test/nt8-record.test.js for it');
 });
 
 test('0.6.19: the day\'s profit stop: only ChartBridgeAgents.cs changed; every other add-on file but ChartBridge.cs (its version) is the 0.6.18 file byte for byte, the groups and the order path included', () => {
