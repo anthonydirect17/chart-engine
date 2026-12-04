@@ -993,8 +993,13 @@ namespace NinjaTrader.NinjaScript.AddOns
                     EnsureBars(root);
                     // 0.7.0, the live pieces 4: the engine's own bars and levels, from every trade (a late trade of an earlier session builds
                     // nothing; a session open with the feed known down, or the first trade of this run, never makes them the session's own)
-                    eng = EngOf(root);
-                    if (!(had && d < was))
+                    // 0.7.1 (a trading PC, 2026-12-04, ZB): only for the agent channel's roots (EngRoot: NQ, MNQ, ES, MES, a 0.25 tick); any
+                    // other root builds none, so it never asks NinjaTrader for its session's history, warns or raises the alarm
+                    // (the review of 1aba5f6: the answer kept per root, read again only at the root's first trade or a session's open)
+                    bool engRoot;
+                    if (open || !had || !EngRootIs.TryGetValue(root, out engRoot)) { engRoot = EngRoot(root); EngRootIs[root] = engRoot; }
+                    eng = engRoot ? EngOf(root) : null;
+                    if (eng != null && !(had && d < was))
                     {
                         if (open) { if (gap) eng.Reset(); else eng.SessionOpen(d); }
                         // 0.7.0 (the review, S3): the run's first trade is this session's open when ChartBridge started before the
@@ -1271,6 +1276,20 @@ namespace NinjaTrader.NinjaScript.AddOns
             public void SessionOpen(long d) { Range40.SessionOpen(d); Atr1.SessionOpen(d); Atr5.SessionOpen(d); Profile.SessionOpen(); }
         }
         private static readonly Dictionary<string, EngBars> EngByRoot = new Dictionary<string, EngBars>();   // StratLock
+        // 0.7.1 (a trading PC, 2026-12-04: "ZB: the engine's own bars from NinjaTrader's history did not match the live trades"): the
+        // engine's own bars, and their rebuild from NinjaTrader's history, are kept for the agent channel's roots only, the shared
+        // contracts with a 0.25 tick (an agent may trade no other, RulesProblem; the pieces need a 0.25 tick, PiecesFourProblem's N2).
+        // Before, every root ChartBridge serves built them (on a 0.25 tick, wrong for ZB, YM, GC or RTY) and asked NinjaTrader for its
+        // whole session's history every 2 minutes through the shared bars gate, warned at each ask and raised the alarm at the 15th.
+        internal static readonly HashSet<string> EngRoots = new HashSet<string>(StringComparer.Ordinal) { "NQ", "MNQ", "ES", "MES" };
+        private static readonly Dictionary<string, bool> EngRootIs = new Dictionary<string, bool>();   // StratLock: EngRoot's answer, per root
+        // One of EngRoots, and (belt and braces) its served instrument's tick 0.25 when the instrument is at hand.
+        internal static bool EngRoot(string root)
+        {
+            if (root == null || !EngRoots.Contains(root)) return false;
+            Instrument inst = ChartBridgeServer.ServedInstrumentFor(root);
+            return inst == null || inst.MasterInstrument == null || Math.Abs(inst.MasterInstrument.TickSize - 0.25) <= 1e-12;
+        }
         private static EngBars EngOf(string root) { EngBars b; if (!EngByRoot.TryGetValue(root, out b)) { b = new EngBars(); EngByRoot[root] = b; } return b; }
         // For the agent channel's plan checks (StratLock taken here): whether each kind is the engine's own now.
         internal static bool EngRangeProven(string root) { lock (StratLock) { EngBars b; return EngByRoot.TryGetValue(root ?? "", out b) && b.Range40.Proven; } }
@@ -1279,6 +1298,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         // session's first trade comes next and they hold from it. A runner that starts then is not refused for the whole session.
         internal static bool EngWelcome(string root, bool session)
         {
+            if (!EngRoot(root)) return false;   // 0.7.1: no engine bars for any other root, ever
             if (session ? EngSessionProven(root, 1) && EngSessionProven(root, 5) : EngRangeProven(root)) return true;
             lock (StratLock) { if (EngByRoot.ContainsKey(root ?? "")) return false; }
             double et = EtNowSeconds();
@@ -1295,14 +1315,20 @@ namespace NinjaTrader.NinjaScript.AddOns
         // tick history: the source the NQ tick file's final pull is checked against, second by second, before the master day is
         // kept). From them the Range 40 bars, the 1 and 5 minute bars with their ATR(14) and the session's levels are built exactly
         // as from live trades, and checked before they are trusted (the review, R1: EngMatch): the live trades held since the gap
-        // must be the history's very trades (price and volume in order, each time within EngMatchSec, over EngOverlapMinSec at least).
-        // Until then (asked again every EngFillEveryMs while the overlap is too short or after a check that failed, then with a fresh
-        // overlap: a warning), and for the rest of the session when the EngAsksMax asks are used up (an alarm), the pieces stay refused
+        // must be the history's very trades (0.7.1: each paired with a history trade of its price and volume within EngMatchSec, in any
+        // order, few history trades left unpaired, over EngOverlapMinSec at least).
+        // Until then (asked again while the overlap is too short or not caught up, or after a check that failed, then with a fresh
+        // overlap; 0.7.1: 2, 4 and 8 minutes apart, then every 15, a quiet note each), and for the rest of the session when
+        // EngAsksMax checks have failed or EngWaitsMax answers decided nothing (an alarm), the pieces stay refused
         // by name and a running trail keeps its stop. Once it passes, the bars are
         // the history's to the gap and the live trades' since, and every running trail takes the moves it missed (the trades of the
         // gap, through its own rule), sent as any move. The history source is a hook (EngHistory): NinjaTrader's tick request
         // through the gate (ChartBridge.cs), or the harness's.
         public const double EngFillEveryMs = 120000;
+        // 0.7.1 (the review of 1aba5f6, S1: up to 45 asks of the whole session through the shared gate, for up to 4 roots): the
+        // next ask after the asks so far: 2 minutes after the first, then 4, then 8, then every 15
+        internal static double EngNextMs(int asks) { return asks <= 1 ? EngFillEveryMs : asks == 2 ? 2 * EngFillEveryMs : asks == 3 ? 4 * EngFillEveryMs : 900000; }
+        private static string EngAgainIn(EngFill f) { return "asked again in " + (EngNextMs(f.Asks) / 1000).ToString("0", CultureInfo.InvariantCulture) + " s"; }
         public const double EngOpenSec = 5;     // the review, S3 and R2: a first trade this long after 18:00 at most is the session's open
         public const double EngStampSec = 0.2;  // the review, R3: an execution's stamp against the feed's times
         // The review, R3 (and the reviewer's last check, the catch-up's split arm): a trade at et, price, counts as after a split's
@@ -1312,9 +1338,27 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             return et > firstEt + EngStampSec || (et >= firstEt - EngStampSec && (double.IsNaN(target) || (buy ? price >= target - 1e-9 : price <= target + 1e-9)));
         }
-        public const double EngMatchSec = 0.15; // the review, R1: a trade's time in NinjaTrader's history against the live feed's (measured -4 to +106 ms)
+        // 0.7.1: the second around a live trade the check reads: the skew's sample (a price and volume once within it), a hole (two
+        // history trades over twice this apart with a live trade inside), the history's end (a live trade this near it may be
+        // beyond it); the twin itself is within EngPairSec of the live time plus the skew
+        public const double EngMatchSec = 1;
+        public const double EngMissMax = 0.01;   // 0.7.1: the share of the overlap's history trades with no live twin, at most (the
+                                                 // evidence is trades out of order, not missing; more would let spurious prints through)
+        public const double EngCheckSec = 120;   // 0.7.1: the overlap checked, from the first live trade (the history after the gap is unused)
+        public const double EngHoleOldSec = 600; // 0.7.1: a hole in the history this much older than its end will not fill: a failed check
+        // 0.7.1 (the review of 55fc527): a live trade's twin is within this of its time plus the feeds' skew (measured: the history
+        // 4 ms early to 106 ms late, a spread of 110 ms around its middle; about three times that, for a news rush), and the skew
+        // itself is held to within it
+        public const double EngPairSec = 0.3;
+        public const int EngStartsMax = 16;      // 0.7.1: the starts tried for each price and volume (its history trades nearest its first live one)
         public const double EngOverlapMinSec = 60;   // the review, R1: the overlap the rebuild's check reads, at least
-        public const int EngAsksMax = 15;       // the review: asks before the rebuild gives up (an alarm)
+        public const int EngAsksMax = 15;       // the review: checks that fail before the rebuild gives up (an alarm); 0.7.1: failed checks only
+        // 0.7.1 (2026-12-04, the jobs report's rush: NQ's history 35 s short of the live trades at ask 8): an answer that decides
+        // nothing (NinjaTrader's history not had, not reaching 60 s past the gap, or a hole where the live feed has trades) is not a
+        // failed check and does not use up EngAsksMax; such answers are counted on their own, up to EngWaitsMax (with the asks backed
+        // off to every 15 minutes, about two and a half hours), then the alarm (a history that has not caught up by then is not a
+        // rush's lag, and the shared gate is not asked forever)
+        public const int EngWaitsMax = 12;
         private static bool FeedDroppedThisRun;  // the review, R2: any feed drop since this run began (a run's first trade is then never an open)
         private static readonly Dictionary<string, bool[]> EngTold = new Dictionary<string, bool[]>();   // StratLock: {rangeBars, sessionBars} last said
         public static Func<double> RunStartEtForHarness;   // test hook: when this run began listening (New York wall seconds)
@@ -1329,6 +1373,11 @@ namespace NinjaTrader.NinjaScript.AddOns
             public bool InFlight, Done;
             public double AskedMs = double.MinValue;
             public int Asks;
+            public int Fails, Waits;                  // 0.7.1: checks that failed (EngAsksMax), answers that decided nothing (EngWaitsMax)
+            // 0.7.1 (the review of 1aba5f6, S1): the history had before KeptTo (a minute before the gap), kept, so a later ask pulls
+            // only from KeptTo to now through the shared gate, not the whole session again
+            public List<double[]> Kept;
+            public double KeptTo = double.NaN;
             public string Failed, State = "asking NinjaTrader for the session's trades";
         }
         private static readonly Dictionary<string, EngFill> EngFills = new Dictionary<string, EngFill>();   // StratLock
@@ -1348,7 +1397,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (f.Held.Count == 0) f.FromEt = et;   // the first live trade after the gap, or after a failed check (a fresh overlap)
             if (f.Held.Count >= EngFillHeldMax) { f.Failed = "over " + EngFillHeldMax + " live trades held while it waited"; f.State = "failed: " + f.Failed; return null; }
             f.Held.Add(new[] { et, price, vol });
-            if (f.InFlight || now - f.AskedMs < EngFillEveryMs) return null;
+            if (f.InFlight || now - f.AskedMs < EngNextMs(f.Asks)) return null;
             f.InFlight = true; f.AskedMs = now; f.Asks++;
             return f;
         }
@@ -1356,9 +1405,9 @@ namespace NinjaTrader.NinjaScript.AddOns
         private static void EngAsk(EngFill f)
         {
             Action<string, double, double, Action<List<double[]>, string>> h = EngHistory ?? EngHistoryAsk;
-            double to;
-            lock (StratLock) to = f.Held.Count > 0 ? f.Held[f.Held.Count - 1][0] : f.FromEt;
-            try { h(f.Root, f.OpenEt, to, (trades, why) => EngAnswer(f, trades, why)); }
+            double to, from;
+            lock (StratLock) { to = f.Held.Count > 0 ? f.Held[f.Held.Count - 1][0] : f.FromEt; from = double.IsNaN(f.KeptTo) ? f.OpenEt : f.KeptTo; }
+            try { h(f.Root, from, to, (trades, why) => EngAnswer(f, trades, why)); }
             catch (Exception ex) { EngAnswer(f, null, "the request failed: " + ex.Message); }
         }
 
@@ -1376,15 +1425,17 @@ namespace NinjaTrader.NinjaScript.AddOns
         private static void EngAnswerBody(EngFill f, List<double[]> hist, string why)
         {
             string alarm = null, said = null;
-            List<double[]> live;
+            List<double[]> live, kept = null;
+            double keptTo = double.NaN;
             List<KeyValuePair<MEntry, MPair>> trails = new List<KeyValuePair<MEntry, MPair>>();
             double from = double.PositiveInfinity;
             lock (StratLock)
             {
                 EngFill cur;
                 if (!EngFills.TryGetValue(f.Root, out cur) || cur != f || f.Done || f.Failed != null) return;
-                if (why != null || hist == null || f.Held.Count == 0) { f.State = "NinjaTrader's history not had (" + (why ?? "no answer") + "); asked again in " + (EngFillEveryMs / 1000) + " s"; alarm = EngAskedOut(f); }
+                if (why != null || hist == null || f.Held.Count == 0) { f.Waits++; f.State = "NinjaTrader's history not had (" + (why ?? "no answer") + "); " + EngAgainIn(f) + " (wait " + f.Waits + " of " + EngWaitsMax + ")"; alarm = EngAskedOut(f); }
                 live = new List<double[]>(f.Held);
+                kept = f.Kept; keptTo = f.KeptTo;
                 foreach (MEntry m in ManagedByTag.Values)
                     if (m.Root == f.Root && m.S != null && !m.NoMoves && (m.S.RangeTrail > 0 || m.S.AtrTrail > 0))
                         foreach (MPair p in m.Pairs)
@@ -1399,13 +1450,39 @@ namespace NinjaTrader.NinjaScript.AddOns
             // off the lock: the check, the bars at the gap and the catch-up's trades
             Action<string> building = EngBuildingForHarness;
             if (building != null) building(f.Root);
-            List<double[]> h = hist.Where(x => x[0] >= f.OpenEt && SessionDay(x[0]) == f.Day).ToList();
+            List<double[]> h = kept != null ? new List<double[]>(kept) : new List<double[]>();
+            h.AddRange(hist.Where(x => x[0] >= f.OpenEt && SessionDay(x[0]) == f.Day && (double.IsNaN(keptTo) || x[0] >= keptTo)));
+            h = h.Select((x, i) => new KeyValuePair<int, double[]>(i, x)).OrderBy(p => p.Value[0]).ThenBy(p => p.Key).Select(p => p.Value).ToList();   // in time order (stable)
             int k;
-            string verdict = EngMatch(h, live, out k);
+            List<int> tape;
+            string verdict = EngMatch(h, live, out k, out tape);
             if (verdict != null && !verdict.StartsWith("failed"))
             {
-                lock (StratLock) { if (EngCurrent(f)) { f.State = verdict + "; asked again in " + (EngFillEveryMs / 1000) + " s"; alarm = EngAskedOut(f); } }
-                if (alarm != null) Alarm(alarm);
+                // S1: after a wait only (the review of 55fc527: never history from a failed check), keep the history before a minute
+                // ahead of this overlap's first live trade; the next ask pulls from there
+                double cut = live.Min(x => x[0]) - 60;
+                if ((double.IsNaN(keptTo) || cut > keptTo) && h.Count > 0 && h[h.Count - 1][0] >= cut)
+                {
+                    List<double[]> keep = h.Where(x => x[0] < cut).ToList();
+                    lock (StratLock) { if (EngCurrent(f)) { f.Kept = keep; f.KeptTo = cut; } }
+                }
+            }
+            if (verdict != null && !verdict.StartsWith("failed"))
+            {
+                // 0.7.1: NinjaTrader's history has not caught up (or is not long enough yet): the live trades are kept, asked again, a
+                // quiet note in the Output window (no banner), not a failed check
+                string waitNote = null;
+                lock (StratLock)
+                {
+                    if (EngCurrent(f))
+                    {
+                        f.Waits++;
+                        f.State = verdict + "; " + EngAgainIn(f) + " (wait " + f.Waits + " of " + EngWaitsMax + ")";
+                        alarm = EngAskedOut(f);
+                        if (alarm == null) waitNote = "NOTE: " + f.Root + ": the engine's own bars wait for NinjaTrader's history (" + f.State + "); until then the Range 40 trail, the ATR trail and the first target at the nearest level stay refused, and a running trail keeps its stop";
+                    }
+                }
+                if (alarm != null) Alarm(alarm); else if (waitNote != null) ChartBridgeServer.Log(waitNote);
                 return;
             }
             if (verdict != null)
@@ -1413,24 +1490,28 @@ namespace NinjaTrader.NinjaScript.AddOns
                 // Anthony 2026-12-03 ("why would we refuse it for the rest of the day just bc of a restart or a disconnection?"): a
                 // failed check is a warning, not the session's alarm. The live trades held so far are let go and the next ask checks
                 // a fresh overlap: the live trades seen after this answer against a new pull of the history (the same strict check).
-                // Only when the gap's asks are used up (EngAsksMax) is it the alarm, refused for the session.
+                // Only when the gap's failed checks reach EngAsksMax is it the alarm, refused for the session. 0.7.1 (Anthony trading
+                // live, 2026-12-04: a banner every 2 minutes per root is a nuisance): a failed check is a quiet note in the Output
+                // window, no banner; the one banner is the alarm.
                 string warn = null;
                 lock (StratLock)
                 {
                     if (!EngCurrent(f)) return;
                     f.Held.Clear(); f.FromEt = double.NaN;
-                    f.State = verdict + "; asked again in " + (EngFillEveryMs / 1000) + " s with the live trades after it (ask " + f.Asks + " of " + EngAsksMax + ")";
+                    f.Kept = null; f.KeptTo = double.NaN;   // the review of 55fc527, S1: the next ask pulls the whole session again
+                    f.Fails++;
+                    f.State = verdict + "; " + EngAgainIn(f) + " with the live trades after it (failed check " + f.Fails + " of " + EngAsksMax + ")";
                     alarm = EngAskedOut(f);
-                    if (alarm == null) warn = f.Root + ": the engine's own bars from NinjaTrader's history did not match the live trades (" + verdict.Substring(8) + "); asked again in " + (EngFillEveryMs / 1000) + " s with the live trades after it (ask " + f.Asks + " of " + EngAsksMax + "); until then the Range 40 trail, the ATR trail and the first target at the nearest level stay refused, and a running trail keeps its stop";
+                    if (alarm == null) warn = "NOTE: " + f.Root + ": the engine's own bars from NinjaTrader's history did not match the live trades (" + verdict.Substring(8) + "); " + EngAgainIn(f) + " with the live trades after it (failed check " + f.Fails + " of " + EngAsksMax + "); until then the Range 40 trail, the ATR trail and the first target at the nearest level stay refused, and a running trail keeps its stop";
                 }
-                if (alarm != null) Alarm(alarm); else Warn(warn);
+                if (alarm != null) Alarm(alarm); else ChartBridgeServer.Log(warn);
                 return;
             }
             // held: the history's bars to the gap (the engine's own tape), the live trades' after it
             EngBars at = new EngBars { KeepRecent = false };
             at.SessionOpen(f.Day);
             bool d1, d5;
-            for (int q = 0; q < k; q++) at.Trade(f.Day, h[q][0], h[q][1], (long)h[q][2], out d1, out d5);
+            foreach (int q in tape) at.Trade(f.Day, h[q][0], h[q][1], (long)h[q][2], out d1, out d5);
             EngBars eb = at.Clone();
             eb.KeepRecent = true;
             foreach (double[] x in live) eb.Trade(f.Day, x[0], x[1], (long)x[2], out d1, out d5);
@@ -1438,7 +1519,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             EngBars replay = new EngBars { KeepRecent = false };
             replay.SessionOpen(f.Day);
             List<EngEv> evs = new List<EngEv>();
-            for (int q = 0; q < k; q++) { EngEv e = EngEvOf(replay, f.Day, h[q], true); if (trails.Count > 0 && h[q][0] > from) evs.Add(e); }
+            foreach (int q in tape) { EngEv e = EngEvOf(replay, f.Day, h[q], true); if (trails.Count > 0 && h[q][0] > from) evs.Add(e); }
             foreach (double[] x in live) evs.Add(EngEvOf(replay, f.Day, x, false));
             double tr = live[0][0];
             lock (StratLock)
@@ -1496,44 +1577,200 @@ namespace NinjaTrader.NinjaScript.AddOns
         // StratLock held: the asks are used up (EngAsksMax): failed, its alarm text; else null.
         private static string EngAskedOut(EngFill f)
         {
-            if (f.Asks < EngAsksMax || f.Done || f.Failed != null) return null;
-            f.Failed = "not proven in " + EngAsksMax + " asks of NinjaTrader's history (" + f.State + ")"; f.State = "failed: " + f.Failed; f.Held.Clear();
+            if ((f.Fails < EngAsksMax && f.Waits < EngWaitsMax) || f.Done || f.Failed != null) return null;
+            f.Failed = (f.Fails >= EngAsksMax ? "not proven in " + EngAsksMax + " checks of NinjaTrader's history, each failed" : "NinjaTrader's history did not catch up with the live trades in " + EngWaitsMax + " asks") + " (" + f.State + ")"; f.State = "failed: " + f.Failed; f.Held.Clear();
             return f.Root + ": the engine's own bars could not be rebuilt from NinjaTrader's history: " + f.Failed + "; the Range 40 trail, the ATR trail and the first target at the nearest level stay refused this session, and a running trail keeps its stop";
         }
 
-        // The review, R1: the rebuild's check, on what NinjaTrader's history can prove. The live trades held since the gap must be the
-        // history's very trades over their overlap: the same prices and volumes in the same order, each time within EngMatchSec (the
-        // history's time runs a little early or late against the live feed's), from the history's trade that is the first live one,
-        // over at least EngOverlapMinSec. null: held, and k the history's first trade after the gap (its trades before k are the
-        // engine's tape to the gap); "failed: why"; else why it waits.
-        internal static string EngMatch(List<double[]> h, List<double[]> live, out int k)
+        // The review, R1, and 0.7.1 (a trading PC, 2026-12-04, around the 08:30 jobs report: "ES: ... differ over their overlap (at
+        // 08:31:28: history 7393.5 x 1 at 08:31:28, live 7393.25 x 1)", ask 4 of 15; MNQ the same at 08:30:49, ask 5 of 15): the
+        // rebuild's check, on what NinjaTrader's history can prove. The same trades come in both feeds, but in a fast market the two
+        // order and stamp them differently within the same second, so 0.7.0's rule (the same trades in the same order, each within
+        // 0.15 s) failed every ask. Now, over the first EngCheckSec of the overlap (the history after the gap is never used: the bars
+        // are the history's to the gap and the live trades' after it), every live trade is paired, one to one, with a history trade
+        // of the same price and the same volume, in any order across prices and volumes:
+        //  - the feeds' skew (the history's time less the live feed's; measured -4 to +106 ms) is the mean of the middle half over
+        //    live trades whose price and volume occur once in the history within EngMatchSec of them, held to within EngPairSec (0
+        //    with under 5);
+        //  - for each price and volume, its live trades in time order take its history trades in time order (two trades of one
+        //    price and volume cannot be told apart, so this order is the pairing), each the earliest free one within EngPairSec of
+        //    the live time plus the skew (a history trade passed over is one the live feed missed): from a given start this pairs
+        //    as many as any pairing can. Its start, among its history trades nearest its first live trade (EngStartsMax), is the
+        //    one that leaves the fewest live trades unpaired and whose pairs' mean offset is nearest the skew (a start one trade
+        //    early or late shifts every pair by one spacing), so the history trades of that price and volume before the gap, and
+        //    only they, go to the tape, even when such trades come a few ms apart;
+        //  - a live trade within EngMatchSec of the history's end may be beyond it and is not asked to pair.
+        // The engine's tape to the gap (tape): every history trade before its price and volume's first paired one and before the
+        // first live trade's twin plus EngPairSec (a price and volume the checked live trades never had: before that twin), so a
+        // second reshuffled across the gap is neither counted twice nor lost. History trades after it with no live twin are allowed
+        // up to EngMissMax of the history's trades there (more: the wrong contract or a broken history); a price off the 0.25
+        // tick, in either, is refused; and the history reaches at least EngOverlapMinSec past the first live trade. A history that
+        // ends before that, or has a hole where the live feed traded, has not caught up (NinjaTrader's history in a news rush):
+        // that answer waits, unless the hole is over EngHoleOldSec older than the history's end (then the history will never have
+        // those trades: a failed check, so the next ask has a fresh overlap). k: the first live trade's twin. About linear, on
+        // integer keys made once (the review of 1aba5f6, B1).
+        // null: held, k and tape (history indices, in order); "failed: why"; else why it waits.
+        internal static string EngMatch(List<double[]> h, List<double[]> live, out int k) { List<int> tape; return EngMatch(h, live, out k, out tape); }
+        internal static string EngMatch(List<double[]> h, List<double[]> live, out int k, out List<int> tape)
         {
-            k = -1;
+            k = -1; tape = null;
             if (live.Count == 0) return "no live trade held yet";
-            double tr = live[0][0];
-            if (h.Count == 0 || h[h.Count - 1][0] < tr + EngOverlapMinSec) return "NinjaTrader's history does not reach " + EngOverlapMinSec + " s past the live trades yet";
-            int q0 = 0;
-            while (q0 < h.Count && h[q0][0] < tr - EngMatchSec) q0++;
-            string first = null;
-            for (int q = q0; q < h.Count && h[q][0] <= tr + EngMatchSec; q++)
+            int nh = h.Count, nl = live.Count;
+            for (int q = 0; q < nh; q++) if (OffTick(h[q][1])) return "failed: NinjaTrader's history has a price off the 0.25 tick (" + R17(h[q][1]) + " at " + EtClock(h[q][0]) + ")";
+            for (int i = 0; i < nl; i++) if (OffTick(live[i][1])) return "failed: a live trade's price is off the 0.25 tick (" + R17(live[i][1]) + " at " + EtClock(live[i][0]) + ")";
+            int[] lo = new int[nl];
+            double[] lt = new double[nl];
+            for (int i = 0; i < nl; i++) { lo[i] = i; lt[i] = live[i][0]; }
+            Array.Sort((double[])lt.Clone(), lo);
+            Array.Sort(lt);
+            double tr = lt[0];
+            if (nh == 0 || h[nh - 1][0] < tr + EngOverlapMinSec) return "NinjaTrader's history does not reach " + EngOverlapMinSec + " s past the live trades yet";
+            double hLast = h[nh - 1][0];
+            double checkTo = Math.Min(tr + EngCheckSec, hLast);
+            int qa = LowerBound(h, tr - EngMatchSec), qz = qa;
+            while (qz < nh && h[qz][0] <= checkTo + EngMatchSec) qz++;   // the history read: [qa, qz)
+            for (int q = Math.Max(qa - 1, 0); q + 1 < qz; q++)
             {
-                string why = EngSame(h, q, live);
-                if (why == null) { k = q; return null; }
-                if (first == null) first = why;
+                if (h[q + 1][0] - h[q][0] <= 2 * EngMatchSec) continue;
+                int i = Array.BinarySearch(lt, h[q][0] + EngMatchSec + 1e-6);
+                if (i < 0) i = ~i;
+                if (i < nl && lt[i] < h[q + 1][0] - EngMatchSec - 1e-6 && lt[i] <= checkTo)
+                {
+                    string at = "no trade in it from " + EtClock(h[q][0]) + " to " + EtClock(h[q + 1][0]) + ", where the live feed has trades";
+                    if (hLast - h[q + 1][0] > EngHoleOldSec) return "failed: NinjaTrader's history and the live trades differ over their overlap (" + at + ", and its history " + R17(EngHoleOldSec / 60) + " minutes on still has none)";
+                    return "NinjaTrader's history has not caught up with the live trades (" + at + ")";
+                }
             }
-            return "failed: NinjaTrader's history and the live trades differ over their overlap (" + (first ?? "the first live trade after the gap is not in the history") + ")";
-        }
-        private static string EngSame(List<double[]> h, int q, List<double[]> live)
-        {
-            int n = Math.Min(h.Count - q, live.Count);
-            for (int i = 0; i < n; i++)
+            if (qz <= qa) return "failed: NinjaTrader's history and the live trades differ over their overlap (no history trade near the first live trade)";
+            // integer keys, once, and each price and volume's history trades (members, their times mt) and live trades, in order
+            int w = qz - qa;
+            Dictionary<long, int> gid = new Dictionary<long, int>();
+            int[] grp = new int[w];
+            for (int q = 0; q < w; q++) { long key = TradeKey(h[qa + q]); int g; if (!gid.TryGetValue(key, out g)) { g = gid.Count; gid[key] = g; } grp[q] = g; }
+            int ng = gid.Count;
+            int[] gStart = new int[ng + 1], members = new int[w], rank = new int[w];
+            for (int q = 0; q < w; q++) gStart[grp[q] + 1]++;
+            for (int g = 0; g < ng; g++) gStart[g + 1] += gStart[g];
+            int[] fill = new int[ng];
+            for (int q = 0; q < w; q++) { int g = grp[q]; rank[q] = gStart[g] + fill[g]; members[gStart[g] + fill[g]++] = q; }
+            for (int g = 0; g < ng; g++) Array.Sort(members, gStart[g], gStart[g + 1] - gStart[g], Comparer<int>.Create((x, y) => { int c = h[qa + x][0].CompareTo(h[qa + y][0]); return c != 0 ? c : x.CompareTo(y); }));
+            for (int m = 0; m < w; m++) rank[members[m]] = m;
+            double[] mt = new double[w];
+            for (int m = 0; m < w; m++) mt[m] = h[qa + members[m]][0];
+            int nc = 0;
+            while (nc < nl && lt[nc] <= checkTo) nc++;
+            int[] lg = new int[nc];
+            for (int c = 0; c < nc; c++) { int g; lg[c] = gid.TryGetValue(TradeKey(live[lo[c]]), out g) ? g : -1; }
+            int[] lCount = new int[ng + 1], lMem = new int[nc], lFill = new int[ng];
+            for (int c = 0; c < nc; c++) if (lg[c] >= 0) lCount[lg[c] + 1]++;
+            for (int g = 0; g < ng; g++) lCount[g + 1] += lCount[g];
+            for (int c = 0; c < nc; c++) if (lg[c] >= 0) lMem[lCount[lg[c]] + lFill[lg[c]]++] = c;
+            // the skew
+            List<double> offs = new List<double>();
+            for (int c = 0; c < nc; c++)
             {
-                double[] a = h[q + i], b = live[i];
-                if (Math.Abs(a[1] - b[1]) > 1e-9 || Math.Abs(a[2] - b[2]) > 1e-9 || Math.Abs(a[0] - b[0]) > EngMatchSec + 1e-6)
-                    return "at " + EtClock(b[0]) + ": history " + R17(a[1]) + " x " + R17(a[2]) + " at " + EtClock(a[0]) + ", live " + R17(b[1]) + " x " + R17(b[2]);
+                int g = lg[c];
+                if (g < 0) continue;
+                int l1 = LowerBound(mt, gStart[g], gStart[g + 1], lt[c] - EngMatchSec - 1e-6), h1 = LowerBound(mt, gStart[g], gStart[g + 1], lt[c] + EngMatchSec + 1e-6);
+                if (h1 - l1 == 1) offs.Add(mt[l1] - lt[c]);
             }
+            double skew = 0;
+            if (offs.Count >= 5)
+            {
+                offs.Sort();   // the mean of the middle half
+                int o1 = offs.Count / 4, o2 = offs.Count - offs.Count / 4;
+                double sum = 0;
+                for (int o = o1; o < o2; o++) sum += offs[o];
+                skew = Math.Max(-EngPairSec, Math.Min(EngPairSec, sum / (o2 - o1)));
+            }
+            // each price and volume: its first history trade paired (the best fit), then in order, the earliest free in the window
+            const double eps = 1e-6;
+            int[] first = new int[ng];
+            bool[] paired = new bool[w];
+            int[] twinOf = new int[nc];
+            for (int c = 0; c < nc; c++) twinOf[c] = -1;
+            for (int g = 0; g < ng; g++)
+            {
+                first[g] = -1;
+                int la = lCount[g], lb = lCount[g + 1];
+                if (la == lb) continue;
+                double c0 = lt[lMem[la]] + skew;
+                int a = gStart[g], b = gStart[g + 1];
+                // the starts: its history trades within EngPairSec of its first live trade's time plus the skew, the EngStartsMax nearest
+                List<int> cands = new List<int>();
+                for (int m = LowerBound(mt, a, b, c0 - EngPairSec - eps); m < b && mt[m] <= c0 + EngPairSec + eps; m++) cands.Add(m);
+                if (cands.Count > EngStartsMax) { cands.Sort((x, y) => Math.Abs(mt[x] - c0).CompareTo(Math.Abs(mt[y] - c0))); cands.RemoveRange(EngStartsMax, cands.Count - EngStartsMax); cands.Sort(); }
+                int best = -1, bestUnp = int.MaxValue;
+                double bestErr = double.PositiveInfinity;
+                foreach (int m in cands)
+                {
+                    int unp;
+                    double err = PairGroup(mt, la, lb, lMem, lt, skew, m, b, hLast, null, null, null, out unp);
+                    if (unp < bestUnp || (unp == bestUnp && err < bestErr - 1e-12)) { best = m; bestUnp = unp; bestErr = err; }
+                }
+                first[g] = best;   // -1: its first live trade has no twin (said below)
+                if (best >= 0) { int unp; PairGroup(mt, la, lb, lMem, lt, skew, best, b, hLast, members, paired, twinOf, out unp); }
+            }
+            for (int c = 0; c < nc; c++)
+            {
+                if (twinOf[c] >= 0 || lt[c] > hLast - EngMatchSec) continue;   // paired, or maybe beyond the history asked for
+                double[] b0 = live[lo[c]];
+                return "failed: NinjaTrader's history and the live trades differ over their overlap (at " + EtClock(lt[c]) + ": live " + R17(b0[1]) + " x " + R17(b0[2]) + " has no trade of that price and volume in NinjaTrader's history within " + R17(EngPairSec) + " s of it)";
+            }
+            if (twinOf[0] < 0) return "failed: NinjaTrader's history and the live trades differ over their overlap (at " + EtClock(tr) + ": the first live trade after the gap is not in the history)";
+            int k0 = twinOf[0];
+            double edge = h[qa + k0][0] + EngPairSec;
+            // the tape: everything before qa, then each trade before its price and volume's first paired one (or, with none, before
+            // the first live trade's twin), and never at or after that twin plus EngPairSec
+            List<int> tp = new List<int>(qa + 64);
+            for (int q = 0; q < qa; q++) tp.Add(q);
+            double overTo = Math.Min(checkTo, lt[nc - 1]) - EngMatchSec;
+            int over = 0, miss = 0;
+            for (int q = 0; q < w; q++)
+            {
+                int g = grp[q];
+                double t = h[qa + q][0];
+                bool before = first[g] >= 0 ? rank[q] < first[g] : q < k0;
+                if (before && t < edge) { tp.Add(qa + q); continue; }
+                if (q >= k0 && t <= overTo) { over++; if (!paired[q]) miss++; }
+            }
+            if (over > 0 && miss > EngMissMax * over)
+                return "failed: NinjaTrader's history and the live trades differ over their overlap (" + miss + " of the history's " + over + " trades from " + EtClock(h[qa + k0][0]) + " have no live twin, over " + R17(EngMissMax * 100) + " percent)";
+            k = qa + k0; tape = tp;
             return null;
         }
+        // One price and volume's live trades (lMem la to lb, in time order) paired in order from its history trade m (to b), each
+        // with the earliest free one within EngPairSec of its time plus the skew (history trades passed over: missed by the live
+        // feed). Returns |the mean of (history time - (live time + skew))| over the pairs: near 0 when every pair is a trade and its
+        // twin, about one spacing off when the pairs are shifted by one (in a burst, trades of one price and volume a few ms apart
+        // cannot be told apart one by one, but over all of them the shift shows); and unp the live trades left with no twin
+        // (those within EngMatchSec of the history's end not counted). With paired and twinOf, the pairs are kept.
+        private static double PairGroup(double[] mt, int la, int lb, int[] lMem, double[] lt, double skew, int m, int b, double hLast, int[] members, bool[] paired, int[] twinOf, out int unp)
+        {
+            const double eps = 1e-6;
+            int p = m, n = 0;
+            double err = 0;
+            unp = 0;
+            for (int j = la; j < lb; j++)
+            {
+                int c = lMem[j];
+                double ctr = lt[c] + skew;
+                while (p < b && mt[p] < ctr - EngPairSec - eps) p++;
+                if (p < b && mt[p] <= ctr + EngPairSec + eps)
+                {
+                    err += mt[p] - ctr; n++;
+                    if (paired != null) { paired[members[p]] = true; twinOf[c] = members[p]; }
+                    p++;
+                }
+                else if (lt[c] <= hLast - EngMatchSec) unp++;
+            }
+            return n == 0 ? double.PositiveInfinity : Math.Abs(err / n);
+        }
+        private static int LowerBound(double[] x, int a, int b, double v) { while (a < b) { int m = (a + b) >> 1; if (x[m] < v) a = m + 1; else b = m; } return a; }
+        // a trade's key: its price in ticks and its volume (volumes under 10^7)
+        private static long TradeKey(double[] x) { return (long)Math.Round(x[1] / 0.25) * 10000000L + (long)Math.Round(x[2]); }
+        private static int LowerBound(List<double[]> h, double t) { int lo = 0, hi = h.Count; while (lo < hi) { int m = (lo + hi) >> 1; if (h[m][0] < t) lo = m + 1; else hi = m; } return lo; }
+        private static bool OffTick(double price) { return Math.Abs(price / 0.25 - Math.Round(price / 0.25)) > 1e-6; }
 
         // One trade of the catch-up through the rebuilt bars: its price, the Range bars it finished and the 1 and 5 minute bars it
         // completed (each a snapshot of its ATR there).
@@ -2746,7 +2983,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         private static void ClearStrategies()
         {
-            lock (StratLock) { ManagedByTag.Clear(); ManagedLines.Clear(); SinceStart.Clear(); BarsByRoot.Clear(); RootSession.Clear(); RootLastEt.Clear(); BarGapSince.Clear(); EngByRoot.Clear(); EngFills.Clear(); EngTold.Clear(); FeedDroppedThisRun = false; BarKindsPlacing.Clear(); RecentlyDone.Clear(); managedCount = 0; managedReadFailed = false; saveDirty = false; saveFailed = null; lastSaveMs = 0; }
+            lock (StratLock) { ManagedByTag.Clear(); ManagedLines.Clear(); SinceStart.Clear(); BarsByRoot.Clear(); RootSession.Clear(); RootLastEt.Clear(); BarGapSince.Clear(); EngByRoot.Clear(); EngFills.Clear(); EngTold.Clear(); EngRootIs.Clear(); FeedDroppedThisRun = false; BarKindsPlacing.Clear(); RecentlyDone.Clear(); managedCount = 0; managedReadFailed = false; saveDirty = false; saveFailed = null; lastSaveMs = 0; }
         }
 
         // LoadPlans (a pool thread, at start, before plansLoaded is set): read the lines into memory.
