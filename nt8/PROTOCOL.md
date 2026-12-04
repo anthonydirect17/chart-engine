@@ -4699,10 +4699,12 @@ trades' since, held from that moment, and a new `welcome` goes out at once; and 
 missed: the gap's trades through its own rule (a trail that a restart read back, from when its best was last saved in
 `managed.txt`), the level sent as any move, never at or through the last trade. In that catch-up a trail arms only from the
 trades it replays: a Range trail's break-even from a replayed trade's price (never from the stop already standing at the
-fill, nor from a live arm that came after that trade), a split's runner only from a trade at or after its first target's
-execution time (none when that time is not known); after a restart it starts armed only when the saved best had already
-reached the arm. The build, the check and the catch-up run outside the strategies' lock from a copy of the trades held; the
-lock is taken only to swap the bars in and feed the trades that came meanwhile. Until then a running trail keeps its stop (one note per entry:
+fill, nor from a live arm that came after that trade), a split's runner only from a trade after its first target's
+execution by the fill report's rule below (more than 0.2 s after it, or within 0.2 s and at or through the target; none when
+that time is not known); after a restart it starts armed only when the best saved in `managed.txt` had already reached the
+arm (never this run's trades before the legs were read back). The build, the check and the catch-up run outside the
+strategies' lock from a copy of the trades held; the lock is taken only to swap the bars in and feed the trades that came
+meanwhile, and no second ask goes out until an answer has been dealt with. Until then a running trail keeps its stop (one note per entry:
 "the bars its ... trail reads are lost"). A check that fails is a warning, never the session's alarm while asks are left
 (Anthony 2026-12-03: "why would we refuse it for the rest of the day just bc of a restart or a disconnection?"): the live trades
 held so far are let go, the pieces stay refused by name with the state in the refusal ("did not match ...; asked again in 120 s

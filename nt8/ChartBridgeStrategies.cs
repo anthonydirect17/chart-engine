@@ -1241,8 +1241,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             // execution's stamp and the feed's times differ by a little); each {open, high, low, close} in ticks.
             public List<long[]> FinSince(double et, double target, bool buy)
             {
-                return recentFin.Where(x => x[0] > et + EngStampSec || (x[0] >= et - EngStampSec && (double.IsNaN(target) || (buy ? x[5] >= target - 1e-9 : x[5] <= target + 1e-9))))
-                                .Select(x => new[] { (long)x[1], (long)x[2], (long)x[3], (long)x[4] }).ToList();
+                return recentFin.Where(x => AfterFirst(x[0], x[5], et, target, buy)).Select(x => new[] { (long)x[1], (long)x[2], (long)x[3], (long)x[4] }).ToList();
             }
             // the best price (highest for a buy) of the trades at or after et, NaN with none
             public double BestSince(double et, bool buy) { double b = double.NaN; foreach (double[] x in recentTrades) if (x[0] >= et && (double.IsNaN(b) || (buy ? x[1] > b : x[1] < b))) b = x[1]; return b; }
@@ -1306,6 +1305,13 @@ namespace NinjaTrader.NinjaScript.AddOns
         public const double EngFillEveryMs = 120000;
         public const double EngOpenSec = 5;     // the review, S3 and R2: a first trade this long after 18:00 at most is the session's open
         public const double EngStampSec = 0.2;  // the review, R3: an execution's stamp against the feed's times
+        // The review, R3 (and the reviewer's last check, the catch-up's split arm): a trade at et, price, counts as after a split's
+        // first target filled at firstEt (target its price, NaN not known) when it is more than EngStampSec after it, or within
+        // EngStampSec of it and at or through the target (the execution's stamp and the feed's times differ a little).
+        internal static bool AfterFirst(double et, double price, double firstEt, double target, bool buy)
+        {
+            return et > firstEt + EngStampSec || (et >= firstEt - EngStampSec && (double.IsNaN(target) || (buy ? price >= target - 1e-9 : price <= target + 1e-9)));
+        }
         public const double EngMatchSec = 0.15; // the review, R1: a trade's time in NinjaTrader's history against the live feed's (measured -4 to +106 ms)
         public const double EngOverlapMinSec = 60;   // the review, R1: the overlap the rebuild's check reads, at least
         public const int EngAsksMax = 15;       // the review: asks before the rebuild gives up (an alarm)
@@ -1359,7 +1365,15 @@ namespace NinjaTrader.NinjaScript.AddOns
         // The answer: checked, then trusted or not (see above). Off NinjaTrader's thread. The review, B2: the rebuild runs off
         // StratLock from a snapshot of the live trades held; the lock is taken only to read that snapshot and, once held, to swap
         // the bars in with the trades that came since and give the running trails their missed moves.
+        // The reviewer's last check (2026-12-04): the fill stays InFlight until the answer has been dealt with (a finally), so no
+        // second ask goes out while this one builds off the lock; a second answer that failed would let the held trades go under it.
         internal static void EngAnswer(EngFill f, List<double[]> hist, string why)
+        {
+            try { EngAnswerBody(f, hist, why); }
+            finally { lock (StratLock) f.InFlight = false; }
+        }
+        public static Action<string> EngBuildingForHarness;   // test hook: called off the lock, before the rebuild's check and build
+        private static void EngAnswerBody(EngFill f, List<double[]> hist, string why)
         {
             string alarm = null, said = null;
             List<double[]> live;
@@ -1367,7 +1381,6 @@ namespace NinjaTrader.NinjaScript.AddOns
             double from = double.PositiveInfinity;
             lock (StratLock)
             {
-                f.InFlight = false;
                 EngFill cur;
                 if (!EngFills.TryGetValue(f.Root, out cur) || cur != f || f.Done || f.Failed != null) return;
                 if (why != null || hist == null || f.Held.Count == 0) { f.State = "NinjaTrader's history not had (" + (why ?? "no answer") + "); asked again in " + (EngFillEveryMs / 1000) + " s"; alarm = EngAskedOut(f); }
@@ -1384,6 +1397,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (alarm != null) { Alarm(alarm); return; }
             if (why != null || hist == null || live.Count == 0) return;
             // off the lock: the check, the bars at the gap and the catch-up's trades
+            Action<string> building = EngBuildingForHarness;
+            if (building != null) building(f.Root);
             List<double[]> h = hist.Where(x => x[0] >= f.OpenEt && SessionDay(x[0]) == f.Day).ToList();
             int k;
             string verdict = EngMatch(h, live, out k);
@@ -2083,7 +2098,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 bool armed = replay ? p.ReplayArmed : p.RtArmed;
                 if (!armed)
                 {
-                    if (s.FirstBe) armed = replay ? !double.IsNaN(m.FirstOffEt) && replayEt >= m.FirstOffEt : m.FirstOff;
+                    if (s.FirstBe) armed = replay ? !double.IsNaN(m.FirstOffEt) && AfterFirst(replayEt, price, m.FirstOffEt, m.FirstTargetPx, m.Buy) : m.FirstOff;
                     else if (Math.Round(sg * (price - p.Fill) / tick, 6) >= BeAfterOf(s, p.Fill, m.Buy, tick) || (!replay && sg * (stopNow - p.Fill) >= -eps))
                     {
                         armed = true;
@@ -2493,8 +2508,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                 {
                     double saved;
                     if (line == null || !line.Best.TryGetValue("f" + l.F + "k" + l.K, out saved)) saved = l.P;
+                    double fileBest = saved;   // the reviewer's last check: the replay's arm reads managed.txt's best only, never this run's trades before the legs were read back
                     if (hl != null) saved = buy ? Math.Max(saved, hl[0]) : Math.Min(saved, hl[1]);
-                    m.Pairs.Add(p = new MPair { K = l.K, F = l.F, Qty = l.Q, Fill = l.P, Best = saved, TrailBest = saved, SavedBest = saved, SinceEt = line != null ? ChartBridgeTime.EtSeconds(new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMilliseconds(line.At)) : 0 });   // 0.7.0: the ATR trail's best from the saved best (its fill time is not kept: FillEt 0, EngReplayTrade)
+                    m.Pairs.Add(p = new MPair { K = l.K, F = l.F, Qty = l.Q, Fill = l.P, Best = saved, TrailBest = saved, SavedBest = fileBest, SinceEt = line != null ? ChartBridgeTime.EtSeconds(new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMilliseconds(line.At)) : 0 });   // 0.7.0: the ATR trail's best from the saved best (its fill time is not kept: FillEt 0, EngReplayTrade)
                 }
                 if (l.Role == "stop") p.Stop = l.Order; else p.Target = l.Order;
             }

@@ -141,8 +141,9 @@ stays 0.6.2).
   moves it missed. A new `welcome` goes to every agent whenever a root's `rangeBars` or `sessionBars` changes, and a ChartBridge
   started before 18:00 holds the session's bars from its first trade.
 - **The review's follow-up, fixed**: the catch-up arms a trail only from the trades it replays (a bar finished before the arm
-  never moves the stop; a split's runner only from its first target's execution time; after a restart armed only when the
-  saved best had reached the arm) (B1); the rebuild no longer holds the strategies' lock while it builds (B2); the check is on
+  never moves the stop; a split's runner only from a trade after its first target's execution by R3's rule; after a restart
+  armed only when the best saved in `managed.txt` had reached the arm, never this run's trades before the legs were read back)
+  (B1); no second ask of the history while an answer is being dealt with; the rebuild no longer holds the strategies' lock while it builds (B2); the check is on
   the trades themselves, so the history's times may run 4 ms early to 106 ms late (R1); the first trade opens the session's
   bars only with no feed drop since the run began and within 5 seconds of 18:00 (R2); a split's runner reads a bar finished
   within 0.2 s before its first target's execution only when its finishing trade is at or through that target (R3); a new

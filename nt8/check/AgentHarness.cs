@@ -5603,7 +5603,7 @@ public static class AgentHarness
     // engine's rule and picks the first target at its fill. check/engine-cases.txt holds made-up cases written by Bot-Lab's model of
     // this C# (tests/chartbridge_model.py), which Bot-Lab proves against its engine trade for trade (tests/test_specrunner_live_pieces_5.py,
     // the same sha256 pinned there): every bar, ATR, level and pick here, and each trail's stop moves through the real order path.
-    static Action piecesFourRestart;
+    static Action piecesFourRestart, piecesFourRestartSplit, piecesFourRestartBest;
     static Func<bool, bool, Action<string, double, double, Action<List<double[]>, string>>> historyOf;
     const string EngineCasesSha = "4ae267288ad81906974be02d3ce59ef2401b7d85ca46ae9b4bc07254ef57c7cd";
     static void PiecesFour()
@@ -5888,7 +5888,31 @@ public static class AgentHarness
         });
         // run right after PiecesFour (Run above), every account's state seeded again after it: a restart of the order code forgets
         // every other part's orders
-        piecesFourRestart = () => Part("0.7.0 pieces 4: a restBare split survives a restart: the rest's stop, no target, resumed", () =>
+        piecesFourRestart = () => { piecesFourRestartSplit(); piecesFourRestartBest(); };
+        piecesFourRestartBest = () => Part("0.7.0 pieces 4 (the reviewer's last check): after a restart the catch-up's arm reads managed.txt's best only, never this run's trades before the legs were read back", () =>
+        {
+            string[] c = rows.First(r => r[0] == "trail" && r[7] != "none");
+            fresh();
+            int fill = int.Parse(c[2], CultureInfo.InvariantCulture);
+            bool buy = c[3] == "1";
+            run(fill, fill + 3, trailStrat(buy ? "buy" : "sell", c[4], c[5], ",\"t1\":300,\"t1Share\":100,\"beAfter\":TICKS,\"bePlus\":0,\"beR\":" + c[7] + ",\"rangeTrail\":40,\"rangeBehind\":1"), 1, Dn(c[4]), null, null, 1);
+            string tag = Tag(sime.Orders.Last(o => ChartBridgeAgents.IsEntryName(o.Name)));
+            Dictionary<Account, double> since = new Dictionary<Account, double>((Dictionary<Account, double>)typeof(ChartBridgeOrders).GetField("ConnectedSince", PS).GetValue(null));
+            ChartBridgeOrders.Clear();
+            foreach (KeyValuePair<Account, double> kv in since) ((Dictionary<Account, double>)typeof(ChartBridgeOrders).GetField("ConnectedSince", PS).GetValue(null))[kv.Key] = kv.Value;
+            double far = Dn(c[4]) + (buy ? 1 : -1) * 290 * 0.25;   // this run's trade before the legs are read back, far in the trade's favour
+            ChartBridgeOrders.NoteLast("MNQ", far, wall[fill + 3] / 1000.0, 1);
+            ChartBridgeOrders.LoadPlansNow();
+            ChartBridgeOrders.CheckLegs(wall[fill + 3]);
+            object m = typeof(ChartBridgeOrders).GetMethod("ManagedOf", PS).Invoke(null, new object[] { tag });
+            System.Collections.IList pairs = m == null ? null : (System.Collections.IList)m.GetType().GetField("Pairs").GetValue(m);
+            object p1 = pairs == null ? null : pairs.Cast<object>().FirstOrDefault();
+            double savedBest = p1 == null ? double.NaN : (double)p1.GetType().GetField("SavedBest").GetValue(p1), best = p1 == null ? double.NaN : (double)p1.GetType().GetField("Best").GetValue(p1);
+            Check(p1 != null && !double.IsNaN(savedBest) && Math.Abs(savedBest - far) > 1 && Math.Abs(best - far) < 1e-9,
+                "pieces 4 (the reviewer's last check): read back after a restart, the replay's arm reads managed.txt's best (" + savedBest + "), not this run's trade before the legs were read back (" + far + "; the pair's best " + best + ")" + (m == null ? "; not read back: " + FileText("managed.txt") : ""));
+            ChartBridgeOrders.StrategyInline = false;
+        });
+        piecesFourRestartSplit = () => Part("0.7.0 pieces 4: a restBare split survives a restart: the rest's stop, no target, resumed", () =>
         {
             string[] c = rows.First(r => r[0] == "split");
             fresh();
@@ -5995,6 +6019,11 @@ public static class AgentHarness
             Check(b.FinSince(fet - 0.3, fpx + 10, true).Count == 1, "R3: a bar finished 0.3 s after the first's execution is read whatever its price");
             Check(b.FinSince(fet + 0.3, fpx, true).Count == 0, "R3: a bar finished 0.3 s before the first's execution is not read");
             Check(b.FinSince(fet + 0.1, fpx - 0.25, false).Count == 0 && b.FinSince(fet + 0.1, fpx + 0.25, false).Count == 1, "R3: the same for a sell (its target under)");
+            // the reviewer's last check: the catch-up's split arm reads the same rule (AfterFirst, TrailDue's replay)
+            Check(!ChartBridgeOrders.AfterFirst(1000.1, 20009.75, 1000, 20010, true) && ChartBridgeOrders.AfterFirst(999.9, 20010, 1000, 20010, true) &&
+                  ChartBridgeOrders.AfterFirst(1000.3, 20009.75, 1000, 20010, true) && !ChartBridgeOrders.AfterFirst(999.7, 20010, 1000, 20010, true) &&
+                  !ChartBridgeOrders.AfterFirst(1000.1, 20010.25, 1000, 20010, false) && ChartBridgeOrders.AfterFirst(1000.1, 20009.75, 1000, 20010, false),
+                  "R3: the catch-up arms a split's runner by the same rule: a trade 0.1 s after the first's execution short of its target does not arm it, one at its target 0.1 s before does, one 0.3 s after does, one 0.3 s before does not");
         });
         Part("0.7.0 pieces 4: a start part way into the session: held once NinjaTrader's history matches the live trades, never with one that differs", () =>
         {
@@ -6039,6 +6068,35 @@ public static class AgentHarness
                 }
             }
             ChartBridgeOrders.EngHistory = null;
+        });
+        Part("0.7.0 pieces 4 (the reviewer's last check): no second ask of NinjaTrader's history while an answer is being dealt with off the lock", () =>
+        {
+            int start = int.Parse(rows.First(r => r[0] == "fill")[1], CultureInfo.InvariantCulture);
+            fresh();
+            long now = 0;
+            NinjaTrader.Core.GeneralOptionsClass.Zone = ChartBridgeTime.Eastern;
+            ChartBridgeServer.ClockForHarness = () => new DateTime(1970, 1, 1).AddMilliseconds(now);
+            ChartBridgeOrders.StrategyClock = () => now;
+            ChartBridgeOrders.RunStartEtForHarness = () => wall[start] / 1000.0 - 1;
+            int asks = 0, asksDuring = -1;
+            Action<string, double, double, Action<List<double[]>, string>> h = historyOf(false, false);
+            ChartBridgeOrders.EngHistory = (root, f, t, answer) => { asks++; h(root, f, t, answer); };
+            int later = start; while (later < n && wall[later] < wall[start] + 130000) later++;
+            ChartBridgeOrders.EngBuildingForHarness = root =>
+            {
+                if (asksDuring >= 0 || later >= n) return;
+                int a0 = asks;
+                now = wall[later];   // a live trade over 2 minutes later comes while this answer is built off the lock
+                ChartBridgeOrders.NoteLast("MNQ", px[later], wall[later] / 1000.0, vol[later]);
+                asksDuring = asks - a0;
+            };
+            try
+            {
+                now = wall[start];
+                ChartBridgeOrders.NoteLast("MNQ", px[start], wall[start] / 1000.0, vol[start]);
+            }
+            finally { ChartBridgeOrders.EngBuildingForHarness = null; ChartBridgeOrders.EngHistory = null; }
+            Check(asks == 1 && asksDuring == 0, "pieces 4 (the reviewer's last check): a live trade due to ask again while an answer is built off the lock asks nothing (asks " + asks + ", during the build " + asksDuring + ")");
         });
         Part("0.7.0 pieces 4 (the review, S3): ChartBridge started before 18:00 holds the session's bars from its first trade, and says so in a new welcome", () =>
         {
