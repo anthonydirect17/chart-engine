@@ -5810,10 +5810,16 @@ public static class AgentHarness
             }
             if (bad && h.Count > 0)
             {
-                int k = 0; while (k < n && wall[k] < upto - 60000) k++;
-                int idx = h.FindIndex(x => Math.Round(x[0] * 1000) >= wall[Math.Min(k, n - 1)]);
-                if (idx < 0) idx = h.Count - 1;
-                h[idx] = new[] { h[idx][0], h[idx][1] + 0.25, h[idx][2] };
+                // 0.7.1: the first trade of every minute a tick off (0.7.1 checks the overlap's first 120 s, so a history that differs
+                // at every ask differs in every minute; 0.7.0's case changed one trade a minute before the end)
+                long minute = long.MinValue;
+                for (int idx = 0; idx < h.Count; idx++)
+                {
+                    long mm = (long)Math.Floor(h[idx][0] / 60);
+                    if (mm == minute) continue;
+                    minute = mm;
+                    h[idx] = new[] { h[idx][0], h[idx][1] + 0.25, h[idx][2] };
+                }
             }
             answer(h, null);
         };
@@ -6055,8 +6061,9 @@ public static class AgentHarness
                 int warns = LogLines("did not match the live trades") - warns0, alarms = LogLines("could not be rebuilt from NinjaTrader's history") - alarms0;
                 if (missed) Check(warns == 0 && alarms == 0, "pieces 4 (0.7.1): a live trade missed in the first overlap: held at the first ask with no warning (" + warns + ") and no alarm (" + alarms + ")");
                 // the first ask is a wait (the history no longer than the live trades), the last the alarm: a warning in between
-                // 0.7.1: the first ask's wait is not a failed check; each failed check is a quiet note (no banner), the alarm at the 15th
-                if (bad) Check(warns == ChartBridgeOrders.EngAsksMax - 1 && alarms == 1 && LogLines("not proven in " + ChartBridgeOrders.EngAsksMax + " checks") >= 1 && Banners("did not match the live trades") == banners0, "pieces 4: a history that differs at every ask: a quiet note each time (" + warns + ", banners " + (Banners("did not match the live trades") - banners0) + "), the alarm only when " + ChartBridgeOrders.EngAsksMax + " checks have failed (" + alarms + ")");
+                // 0.7.1: each failed check a quiet note (no banner); the asks back off, so the tape ends before the 15th (the alarm:
+                // "15 failed checks, then the alarm" below)
+                if (bad) Check(warns >= 4 && alarms == 0 && Banners("did not match the live trades") == banners0, "pieces 4: a history that differs at every ask: a quiet note each time (" + warns + ", banners " + (Banners("did not match the live trades") - banners0) + "), no alarm before 15 checks have failed (" + alarms + ")");
                 if (!bad)
                 {
                     // from then on the very bars the cases list (the engine's)
@@ -6134,9 +6141,67 @@ public static class AgentHarness
             Check(!verdict(p[0], p[1]).StartsWith("failed") && verdict(p[0], p[1]) != "held 50", "0.7.1: a history 35 s short of the live trades waits (" + verdict(p[0], p[1]) + ")");
             p = tape(20000); p[0].RemoveAll(x => x[0] > t0 + 25 + 20 && x[0] < t0 + 25 + 55);
             Check(verdict(p[0], p[1]).StartsWith("NinjaTrader's history has not caught up"), "0.7.1: a 35 s hole in the history where the live feed traded waits (" + verdict(p[0], p[1]) + ")");
+            // the review of 1aba5f6: at most 1 percent of the history's trades with no live twin: 3 of 200 is refused
+            p = tape(20000); for (int m = 0; m < 3; m++) p[1].RemoveAt(30 + m * 40);
+            Check(verdict(p[0], p[1]).StartsWith("failed: ") && verdict(p[0], p[1]).Contains("have no live twin, over 1 percent"), "0.7.1: 3 of 200 history trades with no live twin (1.5 percent): refused (" + verdict(p[0], p[1]) + ")");
+            // S2: a 35 s hole that the history still has 10 minutes on will never fill (a busted or filtered print the live feed had):
+            // a failed check, so the next ask has a fresh overlap; 5 minutes on it still waits
+            foreach (double later in new[] { 300.0, 700.0 })
+            {
+                p = tape(20000); p[0].RemoveAll(x => x[0] > t0 + 25 + 20 && x[0] < t0 + 25 + 55);
+                double last = p[0][p[0].Count - 1][0];
+                for (double tt = last + 0.5; tt <= t0 + 25 + 55 + later; tt += 0.5) p[0].Add(new[] { tt, 20000.0, 1.0 });
+                string v = verdict(p[0], p[1]);
+                Check(later > 600 ? v.StartsWith("failed: ") && v.Contains("still has none") : v.StartsWith("NinjaTrader's history has not caught up"), "0.7.1 (S2): a 35 s hole, the history " + later + " s past it: " + (later > 600 ? "a failed check" : "waits") + " (" + v + ")");
+            }
+            // B1: 500 trades a second, 5 minutes of history after the gap, the live feed 50 ms late: well under a second's work (the
+            // bound is generous for a loaded machine; 1aba5f6 took 155 s here)
+            {
+                List<double[]> hh = new List<double[]>(), ll = new List<double[]>();
+                double px0 = 20000;
+                for (int i = 0; i < 360 * 500; i++)
+                {
+                    px0 += ((i * 7919) % 3 - 1) * 0.25;
+                    double tt = t0 + i * 0.002;
+                    double v0 = i % 97 == 0 ? 40 + (i / 97) % 60 : 1.0 + (i * 31) % 3;   // about 1 in 100 a larger print
+                    hh.Add(new[] { tt, px0, v0 });
+                    if (i >= 60 * 500) ll.Add(new[] { tt + 0.05, px0, v0 });
+                }
+                System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+                int kq; string v = ChartBridgeOrders.EngMatch(hh, ll, out kq);
+                sw.Stop();
+                Check(v == null && kq == 60 * 500 && sw.ElapsedMilliseconds < 10000, "0.7.1 (B1): 500 trades a second, 150,000 live: held at the gap (" + (v ?? "held " + kq) + ") in " + sw.ElapsedMilliseconds + " ms (under 10 s; 1aba5f6 took 155 s)");
+            }
             // a history covering 85 s of the 100 s the live feed saw (35 s short of it at the end... here 15 s): the covered part is checked
             p = tape(20000); p[0].RemoveAll(x => x[0] > t0 + 25 + 85);
             Check(verdict(p[0], p[1]) == "held 50", "0.7.1: the live trades past the history's end are not asked to pair: held (" + verdict(p[0], p[1]) + ")");
+        });
+        // 0.7.1: a history that differs at every ask, over four hours of trades (the asks back off: 2, 4, 8, then 15 minutes): 14
+        // quiet notes, then the alarm at the 15th failed check, the one banner
+        Part("0.7.1: 15 failed checks, then the alarm: a quiet note for each before it, one banner", () =>
+        {
+            fresh();
+            double T0 = wall[0] / 1000.0 + 16 * 3600;   // 10:00 New York, the tape's session
+            long now = 0;
+            NinjaTrader.Core.GeneralOptionsClass.Zone = ChartBridgeTime.Eastern;
+            ChartBridgeServer.ClockForHarness = () => new DateTime(1970, 1, 1).AddMilliseconds(now);
+            ChartBridgeOrders.StrategyClock = () => now;
+            ChartBridgeOrders.RunStartEtForHarness = () => T0 - 1;
+            Func<int, double[]> trade = i => new[] { T0 + i * 0.5, 20000 + ((i * 7) % 11) * 0.25, 1.0 + i % 4 };
+            ChartBridgeOrders.EngHistory = (root, f, t, answer) =>
+            {
+                List<double[]> hh = new List<double[]>();
+                for (int i = Math.Max(0, (int)Math.Ceiling((f - T0) / 0.5)); T0 + i * 0.5 <= t; i++) { double[] x = trade(i); if (x[0] >= f) hh.Add(x); }
+                long minute = long.MinValue;   // the first trade of every minute a tick off
+                for (int q = 0; q < hh.Count; q++) { long mm = (long)Math.Floor(hh[q][0] / 60); if (mm != minute) { minute = mm; hh[q] = new[] { hh[q][0], hh[q][1] + 0.25, hh[q][2] }; } }
+                answer(hh, null);
+            };
+            int notes0 = LogLines("did not match the live trades"), alarms0 = LogLines("could not be rebuilt from NinjaTrader's history"), nb0 = Banners("did not match the live trades"), ab0 = Banners("could not be rebuilt from NinjaTrader's history");
+            for (int i = 0; i < 4 * 7200; i++) { double[] x = trade(i); now = (long)Math.Round(x[0] * 1000); ChartBridgeOrders.NoteLast("MNQ", x[1], x[0], (long)x[2]); }
+            ChartBridgeOrders.EngHistory = null;
+            int notes = LogLines("did not match the live trades") - notes0, alarms = LogLines("could not be rebuilt from NinjaTrader's history") - alarms0;
+            Check(notes == ChartBridgeOrders.EngAsksMax - 1 && alarms == 1 && LogLines("not proven in " + ChartBridgeOrders.EngAsksMax + " checks") >= 1 && Banners("did not match the live trades") == nb0 && Banners("could not be rebuilt from NinjaTrader's history") == ab0 + 1 && !ChartBridgeOrders.EngSessionProven("MNQ", 1),
+                  "0.7.1: a history that differs at every ask: " + notes + " quiet notes (want 14), the alarm at the 15th failed check (" + alarms + "), banners: notes " + (Banners("did not match the live trades") - nb0) + ", the alarm " + (Banners("could not be rebuilt from NinjaTrader's history") - ab0));
         });
         // 0.7.1: NinjaTrader's history with a 35 s hole at two asks in a row (the rush), then whole: quiet notes, no banner, no failed
         // check, held at the fourth ask; a failed check is a quiet note too, and only the session's alarm is a banner
@@ -6150,12 +6215,15 @@ public static class AgentHarness
             ChartBridgeOrders.StrategyClock = () => now;
             ChartBridgeOrders.RunStartEtForHarness = () => wall[start] / 1000.0 - 1;
             int asks = 0, heldAt = -1, held = -1;
+            List<double[]> asked = new List<double[]>();   // each ask: {from, to, the clock}
             Action<string, double, double, Action<List<double[]>, string>> full = historyOf(false, false);
             ChartBridgeOrders.EngHistory = (root, f, t, answer) =>
             {
                 asks++;
+                asked.Add(new[] { f, t, now / 1000.0 });
                 if (asks != 2 && asks != 3) { full(root, f, t, answer); return; }
-                full(root, f, t, (hh, why) => { if (hh != null) hh.RemoveAll(x => x[0] > t - 90 && x[0] < t - 55); answer(hh, why); });
+                // a 35 s hole in the overlap's first 120 s (the ask pulls from a minute before the gap)
+                full(root, f, t, (hh, why) => { if (hh != null) hh.RemoveAll(x => x[0] > f + 90 && x[0] < f + 125); answer(hh, why); });
             };
             int notes0 = LogLines("wait for NinjaTrader's history"), fails0 = LogLines("did not match the live trades"), b0 = Banners("NinjaTrader's history");
             for (int j = start; j < n && held < 0; j++)
@@ -6168,6 +6236,12 @@ public static class AgentHarness
             int notes = LogLines("wait for NinjaTrader's history") - notes0, fails = LogLines("did not match the live trades") - fails0, banners = Banners("NinjaTrader's history") - b0;
             Check(held >= 0 && heldAt == 4 && notes == 3 && fails == 0 && banners == 0,
                   "0.7.1: a 35 s hole at asks 2 and 3: held at ask " + heldAt + " (want 4, trade " + held + "), " + notes + " quiet notes (want 3: the first ask's short history and the two holes), " + fails + " failed checks, " + banners + " banners");
+            // the review of 1aba5f6, S1: backed off (2, 4, then 8 minutes) and, after the first pull, from a minute before the gap only
+            double open = Math.Floor((wall[start] / 1000.0 + 21600) / 86400) * 86400 - 21600, tr = wall[start] / 1000.0;
+            Check(asked.Count == 4 && asked[0][0] <= open + 1e-6 && asked.Skip(1).All(a => Math.Abs(a[0] - (tr - 60)) < 1e-6),
+                  "S1: the first ask pulls the session from its open, every later one from a minute before the gap: " + string.Join(", ", asked.Select(a => (a[0] - tr).ToString("0.#", CultureInfo.InvariantCulture))));
+            Check(asked.Count == 4 && asked[1][2] - asked[0][2] >= 120 && asked[2][2] - asked[1][2] >= 240 && asked[3][2] - asked[2][2] >= 480,
+                  "S1: the asks back off, 2, 4 and 8 minutes apart: " + string.Join(", ", asked.Skip(1).Select((a, i) => (a[2] - asked[i][2]).ToString("0", CultureInfo.InvariantCulture))));
         });
         // 0.7.1 (a trading PC, 2026-12-04 08:36 New York, a banner: "ZB: the engine's own bars from NinjaTrader's history did not match
         // the live trades (... history 105.84375 x 1 at 08:31:24, live 105.9375 x 5); asked again in 120 s ... (ask 3 of 15)"): the

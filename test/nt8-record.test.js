@@ -371,11 +371,18 @@ test('0.7.1: the engine\'s bars for NQ, MNQ, ES and MES only, and the order-free
   // the four roots, one set, and nothing builds the engine's bars or asks for their rebuild outside it
   const st = read('ChartBridgeStrategies.cs');
   assert.match(st, /internal static readonly HashSet<string> EngRoots = new HashSet<string>\(StringComparer\.Ordinal\) \{ "NQ", "MNQ", "ES", "MES" \};/);
-  assert.match(st, /eng = EngRoot\(root\) \? EngOf\(root\) : null;\n\s*if \(eng != null && !\(had && d < was\)\)/);
-  assert.strictEqual((st.match(/EngOf\(/g) || []).length, 2, 'EngOf: its definition and the one call behind EngRoot');
+  assert.match(st, /eng = engRoot \? EngOf\(root\) : null;\n\s*if \(eng != null && !\(had && d < was\)\)/);
+  assert.strictEqual((st.match(/EngOf\(/g) || []).length, 2, 'EngOf: its definition and the one call behind EngRoot\'s answer');
   assert.strictEqual((st.match(/EngGapLocked\(/g) || []).length, 2, 'EngGapLocked: its definition and the one call inside the engine roots\' branch');
   assert.match(st, /if \(!EngRoot\(root\)\) return false;   \/\/ 0\.7\.1/, 'the welcome never says a root outside the four holds the bars');
-  assert.match(st, /public const double EngMatchSec = 1;/); assert.match(st, /public const double EngMissMax = 0\.05;/);
+  assert.match(st, /public const double EngMatchSec = 1;/); assert.match(st, /public const double EngMissMax = 0\.01;/);
+  // the review of 1aba5f6: the 120 s checked, integer keys (no string per trade), the asks backed off and pulled from before the
+  // gap, a hole long covered a failed check, EngRoot's answer kept per root
+  assert.match(st, /public const double EngCheckSec = 120;/); assert.match(st, /public const double EngHoleOldSec = 600;/);
+  assert.ok(!/EngKey\(/.test(st), 'no string key per trade');
+  assert.match(st, /internal static double EngNextMs\(int asks\) \{ return asks <= 1 \? EngFillEveryMs : asks == 2 \? 2 \* EngFillEveryMs : asks == 3 \? 4 \* EngFillEveryMs : 900000; \}/);
+  assert.match(st, /from = double\.IsNaN\(f\.KeptTo\) \? f\.OpenEt : f\.KeptTo;/);
+  assert.match(st, /if \(open \|\| !had \|\| !EngRootIs\.TryGetValue\(root, out engRoot\)\) \{ engRoot = EngRoot\(root\); EngRootIs\[root\] = engRoot; \}/);
 });
 
 /* the review of 93 (NOTE 10): a pin test that returns early reads "ok"; that is how 0.6.20 lost this one. A ChartBridge version

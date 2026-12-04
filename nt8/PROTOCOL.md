@@ -4699,20 +4699,25 @@ always false (an agent may trade none of them anyway).
 **The rebuild from NinjaTrader's history** (Anthony 2026-12-03: "why would we refuse it for the rest of the day just bc of a
 restart or a disconnection?"). After a start part way into a session or a feed drop, the first live trade asks NinjaTrader for
 the session's trades from its open (its own tick history, through the bars gate as the NQ tick file's final pull: the source that
-file is checked against, second by second, before the master day is kept), again every 2 minutes until it is decided, 15 asks
-a gap at most (then an alarm, refused for the session). The check is what the history can prove (0.7.1: in any order within
-a second, as below): every live trade held since the gap is paired, one to one, with a distinct history trade of the same price
+file is checked against, second by second, before the master day is kept), again until it is decided (0.7.1: 2, 4 and 8
+minutes apart, then every 15 minutes; after the first answer only from a minute before the gap to now, the history before that
+kept), 15 failed checks a gap at most (then an alarm, refused for the session). The check is what the history can prove (0.7.1:
+in any order within a second, over the first 120 seconds of the overlap, as the history after the gap is not used): every live
+trade there is paired, one to one, with a distinct history trade of the same price
 and the same volume whose time is within 1 s of it (the history stamps a trade 4 ms early to 106 ms late against the live feed,
 and in a fast market the two feeds order and stamp a second's trades differently: 0.7.0 asked for the same order within 150 ms
 and failed every ask on ES and MNQ around the 08:30 jobs report of 2026-12-04); a live trade within 1 s of the history's end is
 not asked to pair (it may be beyond it). History trades the live feed missed are allowed (the history is the engine's tape, a
-dropped trade is the live feed's), up to 5 percent of the history's trades in the overlap; more is refused (the wrong contract
+dropped trade is the live feed's), up to 1 percent of the history's trades there; more is refused (the wrong contract
 or a broken history), as is a price off the 0.25 tick in either. The history must reach at least 60 seconds past the first live
 trade, and only the time it covers is checked: a history that ends before the live trades do, or has a hole where the live feed
 traded (two history trades more than 2 s apart with a live trade more than 1 s from both), has not caught up (NQ's history in the
 jobs report's rush of 2026-12-04 was 35 s short of the live trades): that answer waits and is asked again, it is not a failed
-check. The gap is placed at the history trade whose pairing leaves the fewest of the overlap's history trades unpaired (the
-earliest of equals). Then the bars are built from the history's trades to the gap (the engine's own tape) and the live
+check, unless the hole is more than 10 minutes older than the history's end (a print the history will never have: a failed
+check, so the next ask has a fresh overlap). A twin is sought nearest to the live trade's time plus the two feeds' skew (the
+median over trades whose price and volume occur once within the second), and the gap is placed at the earliest history trade
+paired, the first live trade's nearest twins tried as the start and the one leaving the fewest history trades unpaired kept: a
+trade of the same price and volume a few ms either side of the gap may land on either side. Then the bars are built from the history's trades to the gap (the engine's own tape) and the live
 trades' since, held from that moment, and a new `welcome` goes out at once; and every running trail takes the moves it
 missed: the gap's trades through its own rule (a trail that a restart read back, from when its best was last saved in
 `managed.txt`), the level sent as any move, never at or through the last trade. In that catch-up a trail arms only from the
@@ -4730,10 +4735,12 @@ with the live trades after it (failed check n of 15)"), and the next ask checks 
 against a new pull of the history, with the same check (a live trade with no history twin is never let through). Only when 15
 checks have failed is it the alarm, and the pieces stay refused for the rest of the session. 0.7.1: an answer that decides
 nothing (the history not had, not 60 s long yet, or not caught up) keeps the live trades, is asked again, and does not count
-against the 15; such answers are counted on their own, and after 30 of them (an hour) it is the alarm too. A failed check and
+against the 15; such answers are counted on their own, and after 12 of them (about two and a half hours, backed off) it is
+the alarm too. A failed check and
 an answer that waits are a quiet `NOTE:` line in NinjaTrader's Output window only (Anthony trading live, 2026-12-04: a banner
 every 2 minutes per root was a nuisance); the one banner on the pages is the alarm ("... could not be rebuilt from
-NinjaTrader's history ... this session"), once per root. The ATR trail's best price waits too, and is rebuilt in order by that replay. A move handed off and let go
+NinjaTrader's history ... this session"), once per root. The per-entry note that a running trail's bars are lost stays a
+banner (it is about an open trade). The ATR trail's best price waits too, and is rebuilt in order by that replay. A move handed off and let go
 (rejected, a disconnect, the position not open, not confirmed) keeps its level and is tried again at a later trade. A split's
 runner is armed by its first target's fill: the Range bars finished after that target's own execution time count, and those
 finished within 0.2 s of it whose finishing trade is at or through the target (the execution's stamp and the feed's times
