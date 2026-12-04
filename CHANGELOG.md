@@ -33,18 +33,25 @@ fast market it failed every ask, and at the 15th the pieces would have been refu
 
 - **The check now** (`EngMatch`): over the first 120 s of the overlap (the history after the gap is never used: the bars are the
   history's to the gap and the live trades' after it), every live trade is paired, one to one, with a distinct history trade of
-  the same price and the same volume whose time is within 1 s of it, in any order. Why 1 s: the history stamps a trade 4 ms early to
-  106 ms late against the live feed (measured), and in a burst the two feeds order and stamp the same second's trades
-  differently (both live cases above were inside one second), so the window covers the skew and a whole second's reshuffle with
-  room, while a trade's twin is still sought only among trades of its own price and volume. A live trade within 1 s of the
-  history's end is not asked to pair (it may be beyond the history asked for). A twin is sought nearest to the live trade's time
-  plus the two feeds' skew (the median over trades whose price and volume occur once within the second); the gap is placed at the
-  earliest history trade paired, the first live trade's nearest twins (8 at most) tried as the start and the one that leaves the
-  fewest history trades unpaired kept. A trade of the same price and volume a few ms either side of the gap may land on either
-  side of it (one trade's volume, never a price).
+  the same price and the same volume, in any order across prices and volumes, within 0.3 s of the live trade's time plus the two
+  feeds' skew. The skew (the history's time less the live feed's) is the mean of the middle half over trades whose price and
+  volume occur once within the second, held within 0.3 s. Why 0.3 s: the history stamps a trade 4 ms early to 106 ms late against
+  the live feed (measured), a spread of 110 ms around its middle; 0.3 s is about three times that for a news rush, and the
+  reshuffles seen (both live cases above inside one second) are between different prices, which pair separately. A live trade
+  within 1 s of the history's end is not asked to pair (it may be beyond the history asked for).
+- **How the pairs are made** (the review of 55fc527, S2: the nearest-twin rule of that commit took a neighbour's twin at 200 and
+  500 trades a second with jitter, and refused good histories): two trades of one price and volume cannot be told apart, so for
+  each price and volume its live trades in time order take its history trades in time order, each the earliest free one in the
+  window (from a given start, the most pairs any pairing can make). Its start, among its 16 history trades nearest its first live
+  trade, is the one that leaves the fewest live trades unpaired and whose pairs' mean offset is nearest the skew: a start one
+  trade early or late shifts every pair by a trade's spacing, which shows over all of them even when such trades come a few ms
+  apart. The engine's tape to the gap is every history trade before its price and volume's start (and, for one the checked live
+  trades never had, before the first live trade's twin), so a second reshuffled across the gap is neither counted twice nor lost:
+  with the live feed 50 ms late and each trade +-50 ms, at 200 and 500 trades a second, the tape is exactly the history's trades
+  before the gap.
 - **Fast enough for a news rush** (the review of 1aba5f6, B1: at 500 trades a second over 5 minutes, 155 s on mono, tens of
   millions of strings): each trade's key is an integer made once (its price in ticks and its volume), only the first 120 s are
-  checked, and only the first live trade's nearest twins are tried as the start: the same case now takes about 0.1 s.
+  checked, and each price and volume is paired in one pass from each of its few starts: the same case now takes under 0.1 s.
 - **Still refused:** a live trade with no history twin (a history one trade a tick off, another contract month at any offset);
   history trades with no live twin over 1 percent of the history's trades checked (the wrong contract or a broken history; the
   evidence is trades out of order, not missing, and more would let spurious prints through; a few the live feed missed are
@@ -64,8 +71,10 @@ fast market it failed every ask, and at the 15th the pieces would have been refu
   1aba5f6, S2): that is a failed check, so the next ask has a fresh overlap instead of waiting hours on it. The safety rules are
   unchanged: the pieces stay refused until the bars hold, and a running trail keeps its stop.
 - **Fewer and smaller asks** (the review of 1aba5f6, S1: up to 45 pulls of the whole session through the shared bars gate, for
-  up to 4 roots): the asks back off, 2, 4 and 8 minutes apart, then every 15 minutes; and after the first answer an ask pulls only
-  from a minute before the gap to now, the history before it kept.
+  up to 4 roots): the asks back off, 2, 4 and 8 minutes apart, then every 15 minutes; and after an answer that waits an ask pulls
+  only from a minute before the gap to now, the history before it kept. The history of a failed check is never kept (the review
+  of 55fc527, S1: a first pull wrong before the gap could otherwise become the bars once a later partial pull passed): after a
+  failed check the next ask pulls the whole session again.
 - **Quiet notes, one banner** (Anthony trading live: a banner every 2 minutes per root was a nuisance): a failed check and an
   answer that waits are now a `NOTE:` line in NinjaTrader's Output window only, no banner on the pages; the one banner left is
   the alarm "... could not be rebuilt from NinjaTrader's history ... this session", once per root. The per-entry notice that a
@@ -85,12 +94,16 @@ fast market it failed every ask, and at the 15th the pieces would have been refu
   (refused), under 60 s of history (waits), a history 35 s short of the live trades or with a 35 s hole where the live feed traded
   (waits), live trades past the history's end (held on the covered part), 3 of 200 history trades with no live twin (refused
   at 1 percent), a 35 s hole that the history still has 5 minutes on (waits) and 10 minutes on (a failed check), and 500 trades a
-  second with 150,000 live trades (held at the gap in about 0.1 s, under a 10 s bound); end to end, a 35 s hole at two asks in a
+  second with 150,000 live trades (held at the gap in under 0.1 s, under a 10 s bound), the live feed 50 ms late with each trade
+  +-50 ms at 200 and 500 trades a second (held, the tape exactly the trades before the gap), and at 500 a second the live feed
+  0.9 s off, another tape and another month (refused; one trade a tick off in a stream that dense reads as one trade each feed
+  missed, under the 1 percent, and is refused in the sparse tape); a first pull wrong before the gap that fails, then right
+  ones (held at the next ask, the bars and levels the whole session's own); end to end, a 35 s hole at two asks in a
   row waits quietly (three notes, no banner, no failed check) and holds at the fourth ask, the asks 2, 4 and 8 minutes apart and
   every one after the first pulling from a minute before the gap; a history that differs at every ask over four hours gives 14
   quiet notes and the alarm at the 15th failed check, the one banner. Run against 0.7.0's code, the roots checks, the held
   cases, the waits and the quiet notes fail; run against the first 0.7.1 commit (1aba5f6), the speed, back-off, partial pull,
-  1 percent and old-hole checks fail.
+  1 percent and old-hole checks fail; run against 55fc527, the jitter and failed-check history checks fail.
   `test/nt8-record.test.js`: every add-on file but ChartBridge.cs and ChartBridgeStrategies.cs is the 0.7.0 file; the four roots
   in one set and the one call of each. Version pins moved to 0.7.1 and 1.67.1.
 

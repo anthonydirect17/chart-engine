@@ -1,4 +1,4 @@
-# ChartBridge protocol (v1 market data and fills, v2 orders, v3 accounts, strategies, copier and bot, 0.5.0 agents, 0.5.1 accounts, 0.5.8 prop groups, 0.6.0 group trading, 0.6.1 a group's Type and default hero, 0.6.3 the audit fixes, 0.6.4 the no-trade-record alarm and Merge on an off follower, 0.6.8 the minute book, 0.6.10 the account lifecycle and the NQ tick file, 0.6.11 the bar trail and the narrower 1 second request, 0.6.12 the bar trail follow-ups, 0.6.13 the tick day's morning catch-up and the raw deleted once packed, 0.6.14 the tick day check's rule: short and holes, 0.6.15 the 1 second pull retired: the NQ tick file is the one source, 0.6.16 prop accounts: one Auto restore after a restart (Auto ends at 17:00 ET since 0.6.18), 0.6.17 Kill all for the prop accounts, 0.6.18 entry rules per trader: market entry and no target, 0.6.19 the day's profit stop: a dollar mark per account, 0.6.20 the roster served, 0.6.21 the pick and the day's profit side, 0.6.22 the lanes run themselves, the day's loss stop and the voice calls, 0.6.23 a hand move is the move, 0.6.24 release 1 (the personal bot, Cut half), 0.6.25 the go-live guards, Stop all and Flatten and turn off, the delta table and the floor fix, 0.7.0 plan fields for the spec runner: a stop entry, managed exits, a time stop, each fill by plan id, 0.7.1 the engine's bars for NQ, MNQ, ES and MES only and the rebuild's check in any order within 1 s)
+# ChartBridge protocol (v1 market data and fills, v2 orders, v3 accounts, strategies, copier and bot, 0.5.0 agents, 0.5.1 accounts, 0.5.8 prop groups, 0.6.0 group trading, 0.6.1 a group's Type and default hero, 0.6.3 the audit fixes, 0.6.4 the no-trade-record alarm and Merge on an off follower, 0.6.8 the minute book, 0.6.10 the account lifecycle and the NQ tick file, 0.6.11 the bar trail and the narrower 1 second request, 0.6.12 the bar trail follow-ups, 0.6.13 the tick day's morning catch-up and the raw deleted once packed, 0.6.14 the tick day check's rule: short and holes, 0.6.15 the 1 second pull retired: the NQ tick file is the one source, 0.6.16 prop accounts: one Auto restore after a restart (Auto ends at 17:00 ET since 0.6.18), 0.6.17 Kill all for the prop accounts, 0.6.18 entry rules per trader: market entry and no target, 0.6.19 the day's profit stop: a dollar mark per account, 0.6.20 the roster served, 0.6.21 the pick and the day's profit side, 0.6.22 the lanes run themselves, the day's loss stop and the voice calls, 0.6.23 a hand move is the move, 0.6.24 release 1 (the personal bot, Cut half), 0.6.25 the go-live guards, Stop all and Flatten and turn off, the delta table and the floor fix, 0.7.0 plan fields for the spec runner: a stop entry, managed exits, a time stop, each fill by plan id, 0.7.1 the engine's bars for NQ, MNQ, ES and MES only and the rebuild's check in any order)
 
 ChartBridge is a NinjaTrader 8 add-on. It serves the live chart page at `http://localhost:8765/` and
 talks to it over one WebSocket at `ws://localhost:8765/ws`. Everything stays on the local machine.
@@ -4704,7 +4704,7 @@ minutes apart, then every 15 minutes; after the first answer only from a minute 
 kept), 15 failed checks a gap at most (then an alarm, refused for the session). The check is what the history can prove (0.7.1:
 in any order within a second, over the first 120 seconds of the overlap, as the history after the gap is not used): every live
 trade there is paired, one to one, with a distinct history trade of the same price
-and the same volume whose time is within 1 s of it (the history stamps a trade 4 ms early to 106 ms late against the live feed,
+and the same volume whose time is within 0.3 s of the live trade's time plus the two feeds' skew (the history stamps a trade 4 ms early to 106 ms late against the live feed,
 and in a fast market the two feeds order and stamp a second's trades differently: 0.7.0 asked for the same order within 150 ms
 and failed every ask on ES and MNQ around the 08:30 jobs report of 2026-12-04); a live trade within 1 s of the history's end is
 not asked to pair (it may be beyond it). History trades the live feed missed are allowed (the history is the engine's tape, a
@@ -4714,11 +4714,16 @@ trade, and only the time it covers is checked: a history that ends before the li
 traded (two history trades more than 2 s apart with a live trade more than 1 s from both), has not caught up (NQ's history in the
 jobs report's rush of 2026-12-04 was 35 s short of the live trades): that answer waits and is asked again, it is not a failed
 check, unless the hole is more than 10 minutes older than the history's end (a print the history will never have: a failed
-check, so the next ask has a fresh overlap). A twin is sought nearest to the live trade's time plus the two feeds' skew (the
-median over trades whose price and volume occur once within the second), and the gap is placed at the earliest history trade
-paired, the first live trade's nearest twins tried as the start and the one leaving the fewest history trades unpaired kept: a
-trade of the same price and volume a few ms either side of the gap may land on either side. Then the bars are built from the history's trades to the gap (the engine's own tape) and the live
-trades' since, held from that moment, and a new `welcome` goes out at once; and every running trail takes the moves it
+check, so the next ask has a fresh overlap). The skew is the history's time less the live feed's, the mean
+of the middle half over trades whose price and volume occur once within the second (held within 0.3 s). For each price and
+volume, its live trades in time order take its history trades in time order, each the earliest free one in the window (from a
+given start the most pairs any pairing can make); its start, among its history trades nearest its first live trade, is the one
+that leaves the fewest live trades unpaired and whose pairs' mean offset is nearest the skew, as a start one trade early or late
+shifts every pair by a trade's spacing. The engine's tape to the gap is then every history trade before its price and volume's
+start (and, for a price and volume the checked live trades never had, before the first live trade's twin), so a second
+reshuffled across the gap is neither counted twice nor lost, also when trades of one price and volume come a few ms apart. The
+history of a failed check is never kept: the next ask pulls the whole session again; the history before a minute ahead of the
+gap is kept only after an answer that waits. Then the bars are built from that tape and the live trades since, held from that moment, and a new `welcome` goes out at once; and every running trail takes the moves it
 missed: the gap's trades through its own rule (a trail that a restart read back, from when its best was last saved in
 `managed.txt`), the level sent as any move, never at or through the last trade. In that catch-up a trail arms only from the
 trades it replays: a Range trail's break-even from a replayed trade's price (never from the stop already standing at the

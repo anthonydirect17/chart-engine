@@ -379,6 +379,11 @@ test('0.7.1: the engine\'s bars for NQ, MNQ, ES and MES only, and the order-free
   // the review of 1aba5f6: the 120 s checked, integer keys (no string per trade), the asks backed off and pulled from before the
   // gap, a hole long covered a failed check, EngRoot's answer kept per root
   assert.match(st, /public const double EngCheckSec = 120;/); assert.match(st, /public const double EngHoleOldSec = 600;/);
+  // the review of 55fc527: a narrower pairing window around the skew, history kept only after a wait, cleared at a failed check
+  assert.match(st, /public const double EngPairSec = 0\.3;/);
+  assert.match(st, /if \(verdict != null && !verdict\.StartsWith\("failed"\)\)\n\s*\{\n\s*\/\/ S1: after a wait only/);
+  assert.match(st, /f\.Kept = null; f\.KeptTo = double\.NaN;   \/\/ the review of 55fc527, S1/);
+  assert.match(st, /foreach \(int q in tape\) at\.Trade\(/);
   assert.ok(!/EngKey\(/.test(st), 'no string key per trade');
   assert.match(st, /internal static double EngNextMs\(int asks\) \{ return asks <= 1 \? EngFillEveryMs : asks == 2 \? 2 \* EngFillEveryMs : asks == 3 \? 4 \* EngFillEveryMs : 900000; \}/);
   assert.match(st, /from = double\.IsNaN\(f\.KeptTo\) \? f\.OpenEt : f\.KeptTo;/);

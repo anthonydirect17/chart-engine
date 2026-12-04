@@ -6154,6 +6154,36 @@ public static class AgentHarness
                 string v = verdict(p[0], p[1]);
                 Check(later > 600 ? v.StartsWith("failed: ") && v.Contains("still has none") : v.StartsWith("NinjaTrader's history has not caught up"), "0.7.1 (S2): a 35 s hole, the history " + later + " s past it: " + (later > 600 ? "a failed check" : "waits") + " (" + v + ")");
             }
+            // the review of 55fc527, S2: the live feed 50 ms late with each trade's own jitter of up to 50 ms either way, at 200 and
+            // 500 trades a second: held, and the engine's tape exactly the history's trades before the gap; and still refused: the
+            // live feed 0.9 s off, another tape, another month (a single trade a tick off is refused in the sparse tape above; in a
+            // stream this dense it reads as one trade the live feed missed and one the history did, under the 1 percent)
+            foreach (int rate in new[] { 200, 500 })
+            {
+                List<double[]> hh = new List<double[]>(), ll = new List<double[]>();
+                double px0 = 20000;
+                int gapAt = 60 * rate;
+                for (int i = 0; i < 240 * rate; i++)
+                {
+                    px0 += ((i * 7919) % 3 - 1) * 0.25;
+                    double tt = t0 + (double)i / rate;
+                    double v0 = i % 97 == 0 ? 40 + (i / 97) % 60 : 1.0 + (i * 31) % 3;
+                    hh.Add(new[] { tt, px0, v0 });
+                    if (i >= gapAt) ll.Add(new[] { tt + 0.05 + (((i * 7349) % 101) - 50) / 1000.0, px0, v0 });
+                }
+                ll.Sort((x, y) => x[0].CompareTo(y[0]));   // the live feed's own order
+                int kq; List<int> tapeQ;
+                string v = ChartBridgeOrders.EngMatch(hh, ll, out kq, out tapeQ);
+                bool exact = v == null && tapeQ.Count == gapAt && tapeQ.Select((q, j) => q == j).All(x => x);
+                Check(exact, "0.7.1 (S2): " + rate + " trades a second, the live feed 50 ms late with each trade +-50 ms: held, the tape the history's " + gapAt + " trades before the gap (" + (v ?? "held, k " + kq + ", tape " + tapeQ.Count + (tapeQ.Count > 0 ? " up to " + tapeQ[tapeQ.Count - 1] : "")) + ")");
+                if (rate != 500) continue;
+                List<double[]> off = ll.Select(x => new[] { x[0] + 0.85, x[1], x[2] }).ToList();
+                Check(ChartBridgeOrders.EngMatch(hh, off, out kq).StartsWith("failed: "), "0.7.1 (S2): the live feed 0.9 s off the history: refused");
+                List<double[]> other = hh.Select((x, i) => new[] { x[0], 20000 + ((i * 13) % 17) * 0.25, x[2] }).ToList();
+                Check(ChartBridgeOrders.EngMatch(other, ll, out kq).StartsWith("failed: "), "0.7.1 (S2): another tape at the same times: refused");
+                List<double[]> month = hh.Select(x => new[] { x[0], x[1] + 87.5, x[2] }).ToList();
+                Check(ChartBridgeOrders.EngMatch(month, ll, out kq).StartsWith("failed: "), "0.7.1 (S2): another contract month: refused");
+            }
             // B1: 500 trades a second, 5 minutes of history after the gap, the live feed 50 ms late: well under a second's work (the
             // bound is generous for a loaded machine; 1aba5f6 took 155 s here)
             {
@@ -6175,6 +6205,52 @@ public static class AgentHarness
             // a history covering 85 s of the 100 s the live feed saw (35 s short of it at the end... here 15 s): the covered part is checked
             p = tape(20000); p[0].RemoveAll(x => x[0] > t0 + 25 + 85);
             Check(verdict(p[0], p[1]) == "held 50", "0.7.1: the live trades past the history's end are not asked to pair: held (" + verdict(p[0], p[1]) + ")");
+        });
+        // the review of 55fc527, S1: a first pull wrong before the gap (every price 10 ticks off) that fails its check (a trade a tick
+        // off in the overlap), then right pulls: the history of the failed check is never kept, the next ask pulls the whole session
+        // again, and the held bars are the engine's own from the session's open
+        Part("0.7.1: history from a failed check is never kept: the held bars are the whole session's own", () =>
+        {
+            int start = int.Parse(rows.First(r => r[0] == "fill")[1], CultureInfo.InvariantCulture);
+            fresh();
+            long now = 0;
+            NinjaTrader.Core.GeneralOptionsClass.Zone = ChartBridgeTime.Eastern;
+            ChartBridgeServer.ClockForHarness = () => new DateTime(1970, 1, 1).AddMilliseconds(now);
+            ChartBridgeOrders.StrategyClock = () => now;
+            ChartBridgeOrders.RunStartEtForHarness = () => wall[start] / 1000.0 - 1;
+            double tr0 = wall[start] / 1000.0;
+            int asks = 0, held = -1;
+            Action<string, double, double, Action<List<double[]>, string>> full = historyOf(false, false);
+            ChartBridgeOrders.EngHistory = (root, f, t, answer) =>
+            {
+                asks++;
+                if (asks == 1) { answer(null, "the gate is busy"); return; }
+                if (asks != 2) { full(root, f, t, answer); return; }
+                full(root, f, t, (hh, why) =>
+                {
+                    List<double[]> bad = hh.Select(x => x[0] < tr0 - 60 ? new[] { x[0], x[1] + 2.5, x[2] } : x).ToList();
+                    int i = bad.FindIndex(x => x[0] >= tr0 + 30);
+                    bad[i] = new[] { bad[i][0], bad[i][1] + 0.25, bad[i][2] };
+                    answer(bad, why);
+                });
+            };
+            for (int j = start; j < n && held < 0; j++)
+            {
+                now = wall[j];
+                ChartBridgeOrders.NoteLast("MNQ", px[j], wall[j] / 1000.0, vol[j]);
+                if (ChartBridgeOrders.EngSessionProven("MNQ", 1) && ChartBridgeOrders.EngSessionProven("MNQ", 5)) held = j;
+            }
+            ChartBridgeOrders.EngHistory = null;
+            Check(held > 0 && asks == 3, "S1: the failed check at ask 2, held at ask 3 (asks " + asks + ", trade " + held + ")");
+            if (held <= 0) return;
+            ChartBridgeOrders.EngBars eb = (ChartBridgeOrders.EngBars)((System.Collections.IDictionary)typeof(ChartBridgeOrders).GetField("EngByRoot", PS).GetValue(null))["MNQ"];
+            ChartBridgeOrders.EngBars rb = new ChartBridgeOrders.EngBars();
+            rb.SessionOpen(1);
+            bool d1, d5;
+            for (int j = 0; j <= held; j++) rb.Trade(1, wall[j] / 1000.0, px[j], vol[j], out d1, out d5);
+            Func<ChartBridgeOrders.EngBars, string> sig = b => b.Atr1.DoneEnd + " " + b.Atr1.DoneAtr.ToString("R", CultureInfo.InvariantCulture) + " " + b.Atr5.DoneEnd + " " + b.Atr5.DoneAtr.ToString("R", CultureInfo.InvariantCulture) + " " +
+                string.Join(";", b.Profile.Known(wall[held] / 1000.0, new double[0], 0.25).Select(x => x.ToString("R", CultureInfo.InvariantCulture)));
+            Check(sig(eb) == sig(rb), "S1: the held bars and levels are the whole session's own: " + sig(eb) + ", the session's " + sig(rb));
         });
         // 0.7.1: a history that differs at every ask, over four hours of trades (the asks back off: 2, 4, 8, then 15 minutes): 14
         // quiet notes, then the alarm at the 15th failed check, the one banner
