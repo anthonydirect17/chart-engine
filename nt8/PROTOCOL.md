@@ -1153,9 +1153,15 @@ read from inside it, its own window list on its UI thread for at most 1 s, by th
 the list cannot be read). The editor is read only when asked: `GET /diag?copyGate=1` (the PC updater's ask, and only the
 updater's); a plain `/diag`, such as the page's once a minute, never touches NinjaTrader's UI thread and says `"editor":
 "not asked"`. 0.6.28: when asked, the editor is read first and said whatever the accounts answer, so a failure reads
-`{"error": "...", "editor": "..."}`. The updater copies only with `listed` 1 or more, every count 0, `botArmed`
-false and `editor` exactly `"closed"` (and no window of NinjaTrader titled NinjaScript Editor, which it reads itself from
-outside as a second check); anything missing or not read makes it wait. Its `status` and `check` (chart 1.65.0) name the
+`{"error": "...", "editor": "..."}`. The updater copies only with `listed` 1 or more, `positions`, `working` and
+`agentsArmed` 0, `botArmed` false and `editor` exactly `"closed"` (and no window of NinjaTrader titled NinjaScript Editor,
+which it reads itself from outside as a second check), and with no row of `/diag`'s `accounts` (every account seen
+Connected in this NinjaTrader session) whose `connection` is not exactly `Connected`, whatever its `positions` and
+`orders` say; anything missing or not read makes it wait. Since the updater of 2026-12-04 (WORK: about 100 old accounts
+never connected), `notKnown` is still read (a count, or it waits) but no longer holds the copy by itself: the accounts it
+adds beyond those, ticked, a seat or the pick and never Connected in this NinjaTrader session, hold nothing ChartBridge
+placed or follows in this session (its order path refuses an account that is not Connected), and NinjaTrader has read no
+position or order of theirs from the broker, so a recompile has nothing of theirs to drop. Its `status` and `check` (chart 1.65.0) name the
 editor's state, open, closed or unknown, beside the accounts' answer, whatever that answer is.
 `sides` (0.3.4, see Trade side): one entry per instrument with `live` (null before its first quote or trade:
 `trades`, `aggressor`, `bidAsk`, `tickRule`, `none` counts since the start, `liveTieChanged` (trades the other tie rule,
