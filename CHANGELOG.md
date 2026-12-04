@@ -21,7 +21,8 @@ waited on any `notKnown` above 0. HOME (11 accounts, all connected) never met it
   session. A recompile drops only ChartBridge's own memory, and there is nothing of this account in it: the copy cannot
   disturb it. **It is not counted, ticked or not.** This goes past Anthony's ruling of 2026-12-03 ("Ignore unticked
   accounts": "only ticked ones it can't see do"): a ticked account never connected in this session no longer holds the
-  copy either.
+  copy either. Anthony, 2026-12-04, asked whether an account that has not connected at all since NinjaTrader started
+  should stop blocking the copy even when ticked, chose "Yes, ignore never-connected (Recommended)".
 - **Connected earlier in this NinjaTrader session and not Connected now** (lost, connecting, disconnected, or with no
   connection): it can still carry an open position (a connection lost mid-trade keeps the trade at the broker), what
   NinjaTrader shows for it is its last view, not now, and ChartBridge's own work on it (its stops, trails, time stops and
