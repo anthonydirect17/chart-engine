@@ -852,12 +852,13 @@ function Get-CompiledChartBridge($State) {
 # waits, never copies:
 #   - every account flat with no working order, and no bot armed: ChartBridge's own /diag copyGate (ChartBridge 0.6.27 and
 #     later; an older one does not say, so it waits until one hand -InstallChartBridge brings 0.6.27). Counts only, never a
-#     name. NinjaTrader listing no account, or an account not connected now (or known to ChartBridge and not listed), is
-#     could not tell. Armed: the personal bot in any mode but Shadow; an agent (a lane's trader, the runner) in
-#     any mode but Shadow or about to get a saved Auto back. Not connected now counts every account ChartBridge knows as
-#     trading (ticked to trade, a group seat, the personal pick, or seen Connected this run) that is not listed and Connected
-#     now, listed or not (ChartBridge 0.6.28: a connection that never came up, or one lost or still connecting), and a saved
-#     file it could not read; an unticked one never, listed or not (Anthony 2026-12-03, "Ignore unticked accounts").
+#     name. NinjaTrader listing no account, or an account connected earlier in this NinjaTrader session and not connected
+#     now (Get-SeenNotConnected, from /diag's accounts), or that list not readable, is could not tell. Armed: the personal
+#     bot in any mode but Shadow; an agent (a lane's trader, the runner) in any mode but Shadow or about to get a saved Auto
+#     back. Only connected accounts and those seen connected in this session count (2026-12-04, WORK: about 100 old accounts
+#     never connected): copyGate's notKnown is still read (a count, or could not tell) but no longer holds the copy by
+#     itself, because the accounts it adds beyond those (ticked, a seat or the pick, never connected in this session) hold
+#     nothing ChartBridge placed or follows in this session, and NinjaTrader has read nothing of theirs from the broker.
 #   - the NinjaScript Editor closed (an open editor compiles as soon as a file in AddOns changes), read twice and both must say
 #     closed: from inside NinjaTrader, ChartBridge's own window list, read only when asked (/diag?copyGate=1, always asked
 #     here; copyGate's editor: "closed"; "open", "unknown", "not asked", missing or anything else waits), and from outside, the titles of NinjaTrader's windows (Get-EditorState). Either says open:
@@ -908,7 +909,9 @@ function Get-CopyGateAnswer($d, $g, $ed, $e) {
   $bot = Get-Field $g 'botArmed' $null
   if (-not ($bot -is [bool])) { return (New-GateAnswer 'unknown' 'could not tell: /diag copyGate does not say whether the personal bot is armed') }
   if ($n['listed'] -lt 1) { return (New-GateAnswer 'unknown' 'could not tell: NinjaTrader lists no account yet') }
-  if ($n['notKnown'] -gt 0) { return (New-GateAnswer 'unknown' "could not tell: $($n['notKnown']) account(s) not connected now (or no longer listed), so their positions and orders are not known") }
+  $seen = Get-SeenNotConnected $d.doc
+  if ($null -ne $seen.why) { return (New-GateAnswer 'unknown' "could not tell: $($seen.why)") }
+  if ($seen.lost -gt 0) { return (New-GateAnswer 'unknown' "could not tell: $($seen.lost) account(s) connected earlier in this NinjaTrader session not connected now (lost, connecting or disconnected; $($seen.rows) of them with a position or an order NinjaTrader last showed, or a count not read), so their positions and orders now are not known") }
   if ($n['positions'] -gt 0 -or $n['working'] -gt 0) { return (New-GateAnswer 'not_flat' "not flat: $($n['positions']) account(s) with a position, $($n['working']) with an order that may still fill") }
   if ($bot) { return (New-GateAnswer 'bot_armed' 'a bot is armed: the personal bot is not in Shadow') }
   if ($n['agentsArmed'] -gt 0) { return (New-GateAnswer 'bot_armed' "a bot is armed: $($n['agentsArmed']) agent(s) (a lane's trader or the runner) not in Shadow") }
@@ -916,7 +919,37 @@ function Get-CopyGateAnswer($d, $g, $ed, $e) {
   if ($e.known -and $e.open) { return (New-GateAnswer 'editor_open' "the NinjaScript Editor is open (it compiles as soon as a file in AddOns changes): close it ($($e.detail))") }
   if (-not (($ed -is [string]) -and $ed -ceq 'closed')) { return (New-GateAnswer 'unknown' "could not tell whether the NinjaScript Editor is open: ChartBridge could not read its own windows (/diag copyGate editor: $(if ($null -eq $ed) { 'missing' } else { [string]$ed }))") }
   if (-not $e.known) { return (New-GateAnswer 'unknown' "could not tell whether the NinjaScript Editor is open: $($e.detail)") }
-  return (New-GateAnswer '' "every account flat with no working order ($($n['listed']) listed), no bot armed, the NinjaScript Editor closed")
+  $never = ''
+  if ($n['notKnown'] -gt 0) { $never = "; $($n['notKnown']) not connected in this NinjaTrader session, not counted" }
+  return (New-GateAnswer '' "every account flat with no working order ($($n['listed']) listed$never), no bot armed, the NinjaScript Editor closed")
+}
+
+# The accounts seen Connected in this NinjaTrader session that are not Connected now (chart-engine updater, 2026-12-04; WORK:
+# 112 listed, about 100 old ones never connected). Read from /diag's accounts: one row for every account ChartBridge
+# watches, which is every account NinjaTrader has shown Connected in this NinjaTrader session (since its process started; a
+# recompile keeps it), each with its connection (NinjaTrader's status word) and the position and order rows NinjaTrader
+# holds for it. One of those not Connected now (ConnectionLost, Connecting, Disconnected, or anything else) holds the copy
+# whatever its rows say: a connection lost mid-trade keeps the trade at the broker, NinjaTrader's rows are its last view,
+# and ChartBridge's own work on that account (its stops, trails and plans) lives in memory that a recompile drops. An
+# account never Connected in this session is not in the list and is not counted, ticked or not (copyGate's notKnown still
+# counts a ticked one, a seat or the pick): ChartBridge's order path refuses an account that is not Connected, it has never
+# watched or traded it in this session, and NinjaTrader has read no position or order of it from the broker, so a recompile
+# has nothing of it to drop. Returns @{ lost; rows; why } (not count: a hashtable's own Count): why is not null when the list cannot be read (could not tell).
+# Counts only, never a name.
+function Get-SeenNotConnected($Doc) {
+  $list = Get-Field $Doc 'accounts' $null
+  if (-not ($list -is [System.Array])) { return @{ lost = 0; rows = 0; why = '/diag does not list the accounts seen connected in this NinjaTrader session' } }
+  $lost = 0; $rows = 0
+  foreach ($a in $list) {
+    if (-not ($a -is [System.Collections.IDictionary])) { return @{ lost = 0; rows = 0; why = '/diag has an account row that is not readable' } }
+    $c = Get-Field $a 'connection' $null
+    if (-not ($c -is [string]) -or -not $c) { return @{ lost = 0; rows = 0; why = '/diag has an account row that does not say its connection' } }
+    if ($c -ceq 'Connected') { continue }
+    $lost++
+    $p = Get-GateCount $a 'positions'; $o = Get-GateCount $a 'orders'
+    if ($null -eq $p -or $null -eq $o -or $p -gt 0 -or $o -gt 0) { $rows++ }
+  }
+  return @{ lost = $lost; rows = $rows; why = $null }
 }
 
 # The NinjaScript Editor in one word, for status and check (chart 1.65.0): open when either read says open, closed only when

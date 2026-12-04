@@ -288,10 +288,11 @@ its own (once the repo is private it reads CI with this PC's chart-engine token,
   check copies it into `bin\Custom\AddOns` by itself, through the same all-or-nothing copy as `-InstallChartBridge` (the
   files it replaces kept first, for `rollback-chartbridge`), only when it can tell all of these, and otherwise waits for its
   next check, saying why: every account is flat with no working order, and no bot is armed (ChartBridge's own `/diag`
-  `copyGate`: no account not connected, counting every account ChartBridge knows is ticked to trade, a group seat, the
-  personal pick or seen Connected this run, listed or not, while an unticked one never holds the copy, listed or not
-  (Anthony 2026-12-03; ChartBridge 0.6.28 for a listed one), the personal bot
-  and every agent in Shadow), and the NinjaScript Editor is closed (an open editor compiles as soon as a file changes),
+  `copyGate`: every connected account flat, the personal bot and every agent in Shadow; and no account that was connected
+  earlier in this NinjaTrader session and is not connected now, read from `/diag`'s `accounts` list, whatever positions or
+  orders NinjaTrader last showed for it; an account never connected in this NinjaTrader session never holds the copy,
+  ticked or not (2026-12-04, WORK's 100 old accounts: ChartBridge has placed and follows nothing on it in this session),
+  so `copyGate`'s `notKnown` alone no longer holds it), and the NinjaScript Editor is closed (an open editor compiles as soon as a file changes),
   read twice: ChartBridge's own window list inside NinjaTrader (`copyGate` `editor`, read only for `/diag?copyGate=1`), and no window of NinjaTrader titled
   NinjaScript Editor read from outside. After a `rollback-chartbridge`, that version and older wait for a hand
   `-InstallChartBridge` (a hold that cannot be read holds every version). It asks again

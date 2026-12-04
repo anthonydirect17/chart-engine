@@ -142,8 +142,20 @@ test('ChartBridge copies itself (plan step 5): only through the copy gate, asked
   assert.ok(!/Write-|Save-State|Set-Content|Out-File|Copy-Item|Move-|Remove-|Install-|\$script:\w+ =/.test(gate), 'Get-CopyGate only reads');
   for (const k of ['listed', 'notKnown', 'positions', 'working', 'agentsArmed']) assert.ok(gate.includes("'" + k + "'"), 'reads the count ' + k);
   for (const t of ["if (-not $d.ok) { return (New-GateAnswer 'unknown'", "if (-not ($g -is [System.Collections.IDictionary])) {\n    return (New-GateAnswer 'unknown'", "if ($null -eq $c) { return (New-GateAnswer 'unknown'",
-    "if (-not ($bot -is [bool])) { return (New-GateAnswer 'unknown'", "if ($n['listed'] -lt 1) { return (New-GateAnswer 'unknown'", "if ($n['notKnown'] -gt 0) { return (New-GateAnswer 'unknown'",
+    "if (-not ($bot -is [bool])) { return (New-GateAnswer 'unknown'", "if ($n['listed'] -lt 1) { return (New-GateAnswer 'unknown'", "if ($null -ne $seen.why) { return (New-GateAnswer 'unknown'", "if ($seen.lost -gt 0) { return (New-GateAnswer 'unknown'",
     "if (-not $e.known) { return (New-GateAnswer 'unknown'"]) assert.ok(gate.includes(t), 'could not tell waits: ' + t);
+  // 2026-12-04 (WORK, about 100 old accounts never connected): copyGate's notKnown is read but no longer holds the copy by itself;
+  // an account seen Connected in this NinjaTrader session (a row of /diag's accounts) that is not Connected now holds it,
+  // whatever its rows say, and that list not readable is could not tell; before any not_flat answer
+  assert.ok(!/\$n\['notKnown'\] -gt 0\) \{ return/.test(gate), 'notKnown alone never waits');
+  const seen = body('function Get-SeenNotConnected(', 'function Get-EditorWord(');
+  assert.match(seen, /\$list = Get-Field \$Doc 'accounts' \$null\n  if \(-not \(\$list -is \[System\.Array\]\)\) \{ return @\{ lost = 0; rows = 0; why = /, 'no list: could not tell');
+  assert.match(seen, /if \(-not \(\$a -is \[System\.Collections\.IDictionary\]\)\) \{ return @\{ lost = 0; rows = 0; why = /, 'a row not readable: could not tell');
+  assert.match(seen, /if \(-not \(\$c -is \[string\]\) -or -not \$c\) \{ return @\{ lost = 0; rows = 0; why = /, 'a row without its connection: could not tell');
+  assert.match(seen, /if \(\$c -ceq 'Connected'\) \{ continue \}\n    \$lost\+\+/, 'every row not exactly Connected counts, whatever its rows say');
+  assert.ok(!/Write-|Save-State|Set-Content|Out-File|\$script:\w+ =|\['name'\]|'name'/.test(seen), 'read only, and never a name');
+  const seenOrder = ["if ($n['listed'] -lt 1)", '$seen = Get-SeenNotConnected $d.doc', "if ($null -ne $seen.why)", "if ($seen.lost -gt 0)", "New-GateAnswer 'not_flat'"].map(t => gate.indexOf(t));
+  assert.ok(seenOrder.every((v, i) => v > 0 && (i === 0 || v > seenOrder[i - 1])), 'listed, then the accounts seen this session, then not flat: ' + seenOrder.join(','));
   // review 2 item 3: the editor read twice, both must say closed: ChartBridge's own window list (copyGate editor) and the titles
   // from outside; either open waits as editor_open, the field missing or not "closed" (or the titles not read) waits as unknown
   assert.ok(gate.includes('$d = Read-Diag -CopyGate'), 'the gate asks /diag with the flag');

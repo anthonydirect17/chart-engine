@@ -1,5 +1,63 @@
 # Changelog
 
+## Unreleased (2026-12-04): the copy gate counts only accounts connected in this NinjaTrader session (WORK's 100 old accounts)
+
+`nt8/update-pc.ps1`, its tests and docs only (no page change, no ChartBridge change, no version bump, as the 2026-11-04
+updater entry). ChartBridge 0.7.0 stays as it is and needs no F5 for this.
+
+In plain words: on WORK the copy gate never said yes. Its `check` answered "copy gate waits (unknown): could not tell: 100
+account(s) not connected now", and the update run "ChartBridge 0.7.0 waits to copy itself", the same with ChartBridge 0.6.27
+and 0.6.28, so Anthony copied by hand. WORK's NinjaTrader lists about 100 old accounts whose connections are not connected.
+ChartBridge 0.6.28 stopped counting the unticked ones, but `copyGate`'s `notKnown` still counts every one it knows as
+trading (ticked in `accounts.txt`, which keeps a checkmark for good; a group seat; the personal pick), and the updater
+waited on any `notKnown` above 0. HOME (11 accounts, all connected) never met it.
+
+**What an account that is not connected can hold, read from the code.** Two kinds, and the updater now tells them apart:
+
+- **Never Connected in this NinjaTrader session** (WORK's 100): ChartBridge's order path refuses an account that is not
+  Connected, so nothing was placed on it in this session; ChartBridge watches an account only once NinjaTrader has shown
+  it Connected in this session (PROTOCOL.md, Accounts, "Which accounts"), so it follows nothing on it in memory; and
+  NinjaTrader reads positions and orders from the broker only over a connection, so it has read none of its in this
+  session. A recompile drops only ChartBridge's own memory, and there is nothing of this account in it: the copy cannot
+  disturb it. **It is not counted, ticked or not.** This goes past Anthony's ruling of 2026-12-03 ("Ignore unticked
+  accounts": "only ticked ones it can't see do"): a ticked account never connected in this session no longer holds the
+  copy either.
+- **Connected earlier in this NinjaTrader session and not Connected now** (lost, connecting, disconnected, or with no
+  connection): it can still carry an open position (a connection lost mid-trade keeps the trade at the broker), what
+  NinjaTrader shows for it is its last view, not now, and ChartBridge's own work on it (its stops, trails, time stops and
+  plans) lives in memory a recompile drops. **It still holds the copy, whatever positions or orders it shows**, one with
+  none too (the careful reading: a row count that says nothing open is not known to be true while it is not connected).
+
+- **The gate** (`Get-CopyGateAnswer`, new `Get-SeenNotConnected`): after "NinjaTrader lists no account" and before "not
+  flat", it reads `/diag`'s `accounts` list (one row for every account ChartBridge watches, that is every account seen
+  Connected in this NinjaTrader session, kept through a recompile; each with `connection`, NinjaTrader's status word, and
+  its `positions` and `orders` row counts). A row whose `connection` is not exactly `Connected` waits: "could not tell: N
+  account(s) connected earlier in this NinjaTrader session not connected now (lost, connecting or disconnected; M of them
+  with a position or an order NinjaTrader last showed, or a count not read), so their positions and orders now are not
+  known". The list missing or not a list, a row that is not an object or does not say its connection: could not tell, it
+  waits. `notKnown` is still read and must be a count (else it waits), but no longer holds the copy by itself; when it is
+  above 0 the yes says so: "every account flat with no working order (112 listed; 100 not connected in this NinjaTrader
+  session, not counted), no bot armed, the NinjaScript Editor closed". Unchanged: a position or a working order on any
+  connected account (ticked or not) waits as `not_flat`, the personal bot or an agent armed waits, the editor open or not
+  read waits, `/diag` not answering waits, and the gate is asked again just before the first replace. Counts only, never a
+  name: the rows' names are not read.
+- **Docs:** README (ChartBridge copies itself) and PROTOCOL.md (`/diag` `copyGate`: what the updater asks).
+- **Tests:** `test/pc-updater.tests.ps1`: WORK's shape (112 listed, 100 not known, 12 connected and flat) says yes, and the
+  update run copies ChartBridge with it (the "every answer yes" test now runs on that shape); a connected account with a
+  position or a working order beside the 100 waits (`not_flat`); one connected earlier and lost with a position row,
+  disconnected with order rows, connecting with no row, lost with a count not read, and with no connection object each
+  waits (`unknown`); a connection word not exactly `Connected` waits; the `accounts` list missing, a word, one object, a row
+  that is not an object, a row without its connection, and no `/diag` each wait; AddOns unchanged by every wait. The older
+  cases that used `notKnown` 1 for "not connected" now use a row lost in this session. `test/pc-updater.test.js`:
+  `notKnown` alone never waits, the list read and every way it cannot be read waits, every row not exactly `Connected`
+  counts, never a name, and the order: listed, then the accounts seen this session, then not flat. The PowerShell tests
+  were not run in the cloud (no pwsh there); the CI runs them.
+- **Rollout:** the scheduled task runs its pinned copy, which changes only at `register` or `-InstallChartBridge`. On WORK,
+  once this is on `main` and green: bring the clone up to date, then `update-pc.ps1 register` with the `-DailyAt` WORK
+  uses (`status` names the commit the task's copy is from). The next ChartBridge after 0.7.0 then copies itself on WORK
+  when every connected account is flat, no bot is armed and the editor is closed. HOME needs nothing (it may re-pin the
+  same way at any time).
+
 ## Unreleased (2026-11-04): getting ready to go private: the PC updater accepts the box job and reads a chart-engine token; placeholders
 
 `nt8/update-pc.ps1` and docs only (no page change, no version bump, as the 2026-10-23 updater entries). Anthony decided

@@ -1554,11 +1554,29 @@ Test 'the write order: the engine first, the libraries and styles, live.js, inde
 # The world here: AddOns holds the ChartBridge of the tests above, compiled (/diag says so from here on). /diag's copyGate
 # and the NinjaScript Editor are stubbed (Read-Diag, Get-EditorState). Run-SelfCopy is the update run's own path
 # (Invoke-Update without the task's migration): Invoke-Pass, Invoke-SelfCopy, Complete-Run. copyGate's editor is ChartBridge's
-# own read of its windows (review 2 item 3); an override of $null leaves it out.
-function New-Gate($Over) {
+# own read of its windows (review 2 item 3); an override of $null leaves it out. /diag's accounts (2026-12-04): one row for
+# each account seen Connected in this NinjaTrader session (no real name: a placeholder), three Connected ones unless given.
+function New-Row([string]$Connection, $Positions = 0, $Orders = 0) {
+  return @{ name = 'TEST-ACCOUNT'; connection = $Connection; executions = 0; orders = $Orders; positions = $Positions; fillEvents = 0; orderEvents = 0; positionEvents = 0 }
+}
+function New-Rows([int]$Connected, [object[]]$More = @()) {
+  $l = New-Object System.Collections.ArrayList
+  for ($i = 0; $i -lt $Connected; $i++) { [void]$l.Add((New-Row 'Connected')) }
+  foreach ($m in $More) { [void]$l.Add($m) }
+  return , $l.ToArray()
+}
+function New-Gate($Over, $Accounts = $null) {
   $g = @{ listed = 3; notKnown = 0; positions = 0; working = 0; botArmed = $false; agentsArmed = 0; editor = 'closed' }
   if ($Over) { foreach ($k in @($Over.Keys)) { $g[$k] = $Over[$k] } }
-  return @{ version = $script:FakeDiag; copyGate = $g }
+  if ($null -eq $Accounts) { $Accounts = New-Rows 3 }
+  return @{ version = $script:FakeDiag; copyGate = $g; accounts = $Accounts }
+}
+# WORK's shape (its report of 2026-12-03, counts only): 112 listed, 12 connected and flat, 100 old ones never connected in
+# this NinjaTrader session (ChartBridge's notKnown counts the ticked ones, a seat or the pick among them: here all 100)
+function New-WorkGate($Over, [object[]]$More = @()) {
+  $o = @{ listed = 112; notKnown = 100 }
+  if ($Over) { foreach ($k in @($Over.Keys)) { $o[$k] = $Over[$k] } }
+  return (New-Gate $o (New-Rows (12 - @($More).Count) $More))
 }
 function Run-SelfCopy {
   $script:FakeGateReads = 0
@@ -1581,7 +1599,7 @@ function Assert-Waited([string]$Code, [string]$Why, [string]$Version, [string]$W
   Assert ($st['chartBridge']['wait'] -eq $Code -and $st['chartBridge']['waitWhy'] -match $Why -and $st['reason'] -match "waits to copy itself") "$What, status.json: $($st['reason'])"
 }
 $script:SelfV = $null
-Test 'ChartBridge copies itself: could not tell always waits (no /diag, a ChartBridge without copyGate, a count or a flag not read, no account listed, an account not known, the editor not read inside or outside NinjaTrader); AddOns unchanged' {
+Test 'ChartBridge copies itself: could not tell always waits (no /diag, a ChartBridge without copyGate, a count or a flag not read, no account listed, an account connected earlier and not now, the editor not read inside or outside NinjaTrader); AddOns unchanged' {
   $script:FakeDiag = Get-AddOnVersion
   $script:FakeGateDoc = $null; $script:FakeGateLater = $null
   $script:FakeEditor = @{ known = $true; open = $false; detail = 'stub: no NinjaScript Editor window' }
@@ -1598,7 +1616,7 @@ Test 'ChartBridge copies itself: could not tell always waits (no /diag, a ChartB
     @{ doc = (New-Gate @{ positions = -1 }); why = 'has no count positions'; what = 'a negative count' },
     @{ doc = (New-Gate @{ botArmed = 'false' }); why = 'does not say whether the personal bot is armed'; what = 'a flag that is not true or false' },
     @{ doc = (New-Gate @{ listed = 0 }); why = 'lists no account yet'; what = 'no account listed' },
-    @{ doc = (New-Gate @{ notKnown = 1 }); why = '1 account\(s\) not connected now'; what = 'an account not connected' },
+    @{ doc = (New-Gate @{ notKnown = 1 } (New-Rows 2 @((New-Row 'ConnectionLost')))); why = '1 account\(s\) connected earlier in this NinjaTrader session not connected now'; what = 'an account connected earlier, lost now' },
     @{ doc = (New-Gate @{ editor = $null }); why = 'NinjaScript Editor is open: ChartBridge could not read its own windows \(/diag copyGate editor: missing\)'; what = 'copyGate without editor' },
     @{ doc = (New-Gate @{ editor = 'unknown' }); why = 'ChartBridge could not read its own windows \(/diag copyGate editor: unknown\)'; what = 'ChartBridge could not read its windows' },
     @{ doc = (New-Gate @{ editor = 'not asked' }); why = '\(/diag copyGate editor: not asked\)'; what = 'a /diag that was not asked for the editor' },
@@ -1670,9 +1688,9 @@ Test 'the copy gate (chart 1.65.0): 112 listed with none not known says yes; sta
     @{ inside = 'not asked'; out = $closedOut; word = 'unknown' },
     @{ inside = 'closed'; out = @{ known = $false; open = $false; detail = 'stub: NinjaTrader''s windows could not be read' }; word = 'unknown' })
   foreach ($c in $cases) {
-    $script:FakeGateDoc = New-Gate @{ listed = 112; notKnown = 100; editor = $c.inside }
+    $script:FakeGateDoc = New-WorkGate @{ editor = $c.inside } @((New-Row 'ConnectionLost'))
     $script:FakeEditor = $c.out
-    $want = "waits \(unknown\): could not tell: 100 account\(s\) not connected now[^\n]*; the NinjaScript Editor: $($c.word) \(inside NinjaTrader \(ChartBridge\): $([regex]::Escape($c.inside)); from outside: $([regex]::Escape($c.out.detail))\)"
+    $want = "waits \(unknown\): could not tell: 1 account\(s\) connected earlier in this NinjaTrader session not connected now[^\n]*; the NinjaScript Editor: $($c.word) \(inside NinjaTrader \(ChartBridge\): $([regex]::Escape($c.inside)); from outside: $([regex]::Escape($c.out.detail))\)"
     [void](Get-Said)
     [void](Invoke-Status)
     $said = Get-Said
@@ -1695,15 +1713,76 @@ Test 'the copy gate (chart 1.65.0): 112 listed with none not known says yes; sta
   $said = Get-Said
   Assert ($said -match 'copy gate:\s+waits \(unknown\): could not tell: stub: ChartBridge not running; the NinjaScript Editor: open \(inside NinjaTrader \(ChartBridge\): missing; from outside: stub: 1 of') "no /diag: the editor from outside named: $said"
   # the gate's own answer: any part that says wait, waits, and the code is the first part's (the accounts before the editor)
-  $script:FakeGateDoc = New-Gate @{ notKnown = 1; editor = 'open' }
+  $script:FakeGateDoc = New-Gate @{ notKnown = 1; editor = 'open' } (New-Rows 2 @((New-Row 'Connecting')))
   $g = Get-CopyGate
-  Assert ((-not $g.ok) -and $g.code -eq 'unknown' -and $g.editor -eq 'open' -and $g.why -match '1 account\(s\) not connected now') "accounts first, the editor said: $(ConvertTo-Json $g -Compress)"
+  Assert ((-not $g.ok) -and $g.code -eq 'unknown' -and $g.editor -eq 'open' -and $g.why -match '1 account\(s\) connected earlier in this NinjaTrader session not connected now') "accounts first, the editor said: $(ConvertTo-Json $g -Compress -Depth 5)"
   $script:FakeGateDoc = New-Gate $null
   $script:FakeEditor = $closedOut
   $g = Get-CopyGate
   Assert ($g.ok -and $g.editor -eq 'closed') "yes, the editor closed: $(ConvertTo-Json $g -Compress)"
   Assert ($script:GateReadsPlain -eq 0) "every copy gate read asked with ?copyGate=1 ($($script:GateReadsPlain) without)"
   Assert ((Get-AddOnsPrint) -eq $before) 'AddOns unchanged by status and check'
+}
+# 2026-12-04 (WORK: about 100 old accounts never connected, so the copy waited on 0.6.27 and 0.6.28 alike and Anthony copied by
+# hand): only connected accounts and those seen connected in this NinjaTrader session count. An account never connected in
+# this session holds nothing ChartBridge placed or follows in it (its order path refuses an account that is not Connected) and
+# nothing NinjaTrader has read from the broker, so copyGate's notKnown alone no longer holds the copy. One seen connected in
+# this session and not connected now (a row of /diag's accounts) holds it whatever its rows say: a connection lost mid-trade
+# keeps the trade at the broker. Its list not readable is could not tell.
+Test 'the copy gate (2026-12-04): 100 accounts never connected in this NinjaTrader session do not hold the copy; a connected account with a position or order does; one connected earlier and not now does, with a position, an order or none; the list not readable waits' {
+  $before = Get-AddOnsPrint
+  $script:FakeEditor = @{ known = $true; open = $false; detail = 'stub: no NinjaScript Editor window' }
+  # WORK's shape: yes, the 100 named as not counted
+  $script:FakeGateDoc = New-WorkGate $null
+  $g = Get-CopyGate
+  Assert ($g.ok -and $g.code -eq '' -and $g.why -match '^every account flat with no working order \(112 listed; 100 not connected in this NinjaTrader session, not counted\), no bot armed, the NinjaScript Editor closed$') "WORK's shape says yes: $(ConvertTo-Json $g -Compress)"
+  [void](Get-Said)
+  [void](Invoke-Status)
+  Assert ((Get-Said) -match 'copy gate:\s+yes: every account flat with no working order \(112 listed; 100 not connected in this NinjaTrader session, not counted\)') 'status says yes on WORK''s shape'
+  # an empty list (no account seen connected yet) with nothing not known: yes as before
+  $script:FakeGateDoc = New-Gate $null (New-Rows 0)
+  Assert ((Get-CopyGate).ok) 'no row and nothing not known: yes'
+  # a connected account with a position or a working order still holds it, the 100 never connected beside it
+  foreach ($c in @(@{ over = @{ positions = 1 }; why = 'not flat: 1 account\(s\) with a position, 0 with' }, @{ over = @{ working = 1 }; why = 'not flat: 0 account\(s\) with a position, 1 with an order that may still fill' })) {
+    $script:FakeGateDoc = New-WorkGate $c.over
+    [void](Run-SelfCopy)
+    Assert-Waited 'not_flat' $c.why $vNext4 "WORK's shape, a connected account $(ConvertTo-Json $c.over -Compress)"
+  }
+  # one seen connected in this session and not connected now: with a position, with an order, with none, a count not read
+  $lost = @(
+    @{ row = (New-Row 'ConnectionLost' 1 0); rows = 1; what = 'lost, a position row' },
+    @{ row = (New-Row 'Disconnected' 0 2); rows = 1; what = 'disconnected, order rows' },
+    @{ row = (New-Row 'Connecting' 0 0); rows = 0; what = 'connecting, no row (still not known now)' },
+    @{ row = (New-Row 'ConnectionLost' 'error: stub' 0); rows = 1; what = 'lost, its positions not read' },
+    @{ row = (New-Row 'none' 0 0); rows = 0; what = 'no connection object' })
+  foreach ($c in $lost) {
+    $script:FakeGateDoc = New-WorkGate $null @($c.row)
+    [void](Run-SelfCopy)
+    Assert-Waited 'unknown' "could not tell: 1 account\(s\) connected earlier in this NinjaTrader session not connected now \(lost, connecting or disconnected; $($c.rows) of them with a position or an order" $vNext4 $c.what
+  }
+  # the connection word exactly: 'connected' in another case is not Connected
+  $script:FakeGateDoc = New-WorkGate $null @((New-Row 'connected'))
+  Assert (-not (Get-CopyGate).ok) 'a connection word not exactly Connected waits'
+  # the list not readable: could not tell
+  $rowNoConn = New-Row 'Connected'; $rowNoConn.Remove('connection')
+  $docs = @(
+    @{ doc = @{ version = $script:FakeDiag; copyGate = (New-WorkGate $null).copyGate }; why = '/diag does not list the accounts seen connected in this NinjaTrader session'; what = 'no accounts list' },
+    @{ doc = @{ version = $script:FakeDiag; copyGate = (New-WorkGate $null).copyGate; accounts = 'none' }; why = '/diag does not list the accounts'; what = 'a list that is a word' },
+    @{ doc = @{ version = $script:FakeDiag; copyGate = (New-WorkGate $null).copyGate; accounts = @{ connection = 'Connected' } }; why = '/diag does not list the accounts'; what = 'a list that is one object' },
+    @{ doc = (New-Gate @{ listed = 112; notKnown = 100 } (New-Rows 11 @('row'))); why = '/diag has an account row that is not readable'; what = 'a row that is not an object' },
+    @{ doc = (New-Gate @{ listed = 112; notKnown = 100 } (New-Rows 11 @($rowNoConn))); why = '/diag has an account row that does not say its connection'; what = 'a row without its connection' })
+  foreach ($c in $docs) {
+    $script:FakeGateDoc = $c.doc
+    [void](Run-SelfCopy)
+    Assert-Waited 'unknown' (Rx "could not tell: $($c.why)") $vNext4 $c.what
+  }
+  # /diag not answering at all
+  $script:FakeGateDoc = $null
+  [void](Run-SelfCopy)
+  Assert-Waited 'unknown' 'could not tell: stub: ChartBridge not running' $vNext4 '/diag unreadable'
+  Assert ((Get-AddOnsPrint) -eq $before) 'AddOns unchanged by every wait'
+  Assert ($script:GateReadsPlain -eq 0) "every copy gate read asked with ?copyGate=1 ($($script:GateReadsPlain) without)"
+  $script:FakeGateDoc = New-Gate $null
 }
 Test 'ChartBridge copies itself: the gate asked again just before the first replace says no: nothing replaced, no temporary file, no kept set, it waits' {
   $before = Get-AddOnsPrint; $kept = Get-PrevAddOnsCount
@@ -1717,8 +1796,8 @@ Test 'ChartBridge copies itself: the gate asked again just before the first repl
   Assert (-not (Read-State)['chartBridge'].Contains('copying')) 'no copy record'
   Assert-Waited 'not_flat' 'not flat' $vNext4 'the second ask'
 }
-Test 'ChartBridge copies itself: every answer yes: the update run copies it (kept first, recorded for rollback-chartbridge), the page says press F5 in NinjaTrader; once only; F5 confirms it' {
-  $script:FakeGateDoc = New-Gate $null
+Test 'ChartBridge copies itself: every answer yes (WORK''s shape: 100 accounts never connected in this NinjaTrader session, 12 connected and flat): the update run copies it (kept first, recorded for rollback-chartbridge), the page says press F5 in NinjaTrader; once only; F5 confirms it' {
+  $script:FakeGateDoc = New-WorkGate $null
   $script:Toasts = @()
   $pinBefore = Get-Hash (Join-Path $script:P.Bin 'update-pc.ps1'); $kept = Get-PrevAddOnsCount
   $wasV = Get-AddOnVersion
