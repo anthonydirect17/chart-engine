@@ -103,7 +103,7 @@ test('1.66.0: the chart page reads the tags once the bars are in, and the hover 
   const fs = require('node:fs'), path = require('node:path');
   const js = fs.readFileSync(path.join(__dirname, '..', 'live/live.js'), 'utf8');
   assert.match(js, /setConn\('live'\);\n    if \(FT\) loadTags\(\);/);
-  assert.match(js, /hit\.trade \? FTC\.tagText\(hit\.trade\) : FTC\.missText\(FT\.state\(\)\)/);
+  assert.match(js, /hit\.trade \? FTC\.tagText\(hit\.trade\) : FTC\.missText\(FT\.state\(\), FT\.whyOf\(hit\.mark\.id\)\)/);   // 1.67.2: with The Desk's reason
 });
 
 test('1.66.0: with The Desk\'s levels_in_zone the fix picks the level too ({exec_id, play, level}); an older Desk: the plays as before', async () => {
@@ -126,4 +126,48 @@ test('1.66.0: with The Desk\'s levels_in_zone the fix picks the level too ({exec
   await s.fix('e1', 'none');
   await s.fix('e1', older[0].options[0].value);
   assert.deepEqual(bodies, [{ exec_id: 'e1', play: 'retest', level: 'drawn:z2' }, { exec_id: 'e1', play: 'none' }, { exec_id: 'e1', play: older[0].options[0].value }]);
+});
+
+test('1.67.2 ("My hand trades, any account"): a fill The Desk gives no tag says The Desk\'s reason; an older Desk as 1.66.0', async () => {
+  const answer = body => (u => (u === '/diag' ? Promise.reject(new Error('no diag'))
+    : Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) })));
+  const s = FT.createStore({ fetch: answer({ trades: [trade()], not_tagged: [
+    { why: 'open', exec_ids: ['o1', 'o2'] }, { why: 'agent', exec_ids: ['a1'] }, { why: 'not_his', exec_ids: ['n1'] },
+    { why: 'bot', exec_ids: ['e1'] }, { why: 'nonsense', exec_ids: ['q1'] }, { exec_ids: ['q2'] }, null, { why: 'copier', exec_ids: 'c1' }] }) });
+  assert.equal(await s.load('MNQ', { from: 1, to: 2 }), true);
+  assert.equal(s.tradeOf('e1').setup.name, 'Fade ONH');
+  assert.equal(s.whyOf('e1'), null, 'a tagged fill never takes a reason');
+  assert.equal(FT.missText(s.state(), s.whyOf('o2')), 'Tag: comes when this trade closes (the position is still open).');
+  assert.match(FT.missText(s.state(), s.whyOf('a1')), /^No tag: an agent placed this trade\. Tags are for your own trades\.$/);
+  assert.match(FT.missText(s.state(), s.whyOf('n1')), /cannot tell you placed this trade/);
+  assert.equal(FT.missText(s.state(), s.whyOf('q1')), 'No tag on The Desk for this fill (The Desk has no trade with this fill\'s execution id).');
+  assert.equal(s.whyOf('q2'), null);
+  assert.equal(s.whyOf('c1'), null);
+  for (const w of Object.keys(FT.WHY_TEXT)) assert.ok(!/[\u2013\u2014]/.test(FT.WHY_TEXT[w]), w);
+  assert.deepEqual(Object.keys(FT.WHY_TEXT).sort(), ['agent', 'bot', 'copier', 'mixed', 'not_his', 'open']);
+  await s.load('CL', { from: 1, to: 2 });
+  assert.equal(s.whyOf('o1'), null);
+  const old = FT.createStore({ fetch: answer({ trades: [] }) });
+  await old.load('MNQ', { from: 1, to: 2 });
+  assert.equal(old.whyOf('o1'), null);
+  assert.equal(FT.missText(old.state(), old.whyOf('o1')), 'No tag on The Desk for this fill (The Desk has no trade with this fill\'s execution id).');
+});
+
+test('ChartBridge 0.7.2: a fill of the page\'s own entry goes to The Desk with "by":"page", read from the order\'s name; never a leg or ChartBridge\'s own exit', () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const cb = fs.readFileSync(path.join(__dirname, '..', 'nt8/ChartBridge.cs'), 'utf8');
+  const m = cb.match(/PageEntryRx = new Regex\("([^"]+)" \+ '\$'\);/);
+  assert.ok(m, 'PageEntryRx');
+  const rx = new RegExp(m[1] + '$');
+  for (const n of ['CB#1a2b3c4d s8 t16', 'CB#1a2b3c4d atm s8 t16', 'CB#1a2b3c4d atm s0 t0', 'CB#1a2b3c4d sg s20', 'CB#1a2b3c4d atm sg s20 sl',
+    'CB#1a2b3c4d atm s8 t16 mit', 'CB#1a2b3c4d s12 t0']) assert.ok(rx.test(n), n);
+  for (const n of ['CB#1a2b3c4d bot s8 t16', 'CB#1a2b3c4d ag:manrae s8 t16', 'CB#1a2b3c4d ag:manrae s8 t16 mx', 'CB#1a2b3c4d copy 0a0b0c0d',
+    'CB#1a2b3c4d copy out', 'CB#1a2b3c4d stop f1', 'CB#1a2b3c4d target f1', 'CB#1a2b3c4d exit f1', 'CB#1a2b3c4d exit cut q1',
+    'CB#1a2b3c4d mstop q2 p25000', 'CB#1a2b3c4d mtarget q1 p25010 k1', 'CB#1a2b3c4d merged set', 'CB#1a2b3c4d bot close',
+    'CB#1a2b3c4d f1', 'Stop1', 'Target1', 'Entry', '', 'CB#1A2B3C4D s8 t16', 'CB#1a2b3c4d s8 t16 x']) assert.ok(!rx.test(n), n);
+  assert.match(cb, /string own = ChartBridgeV3\.SourceOf\(order\) \?\? PageBy\(order\);/);
+  assert.match(cb, /string by = ChartBridgeV3\.SourceOf\(o\) \?\? PageBy\(o\);/);
+  assert.match(cb, /internal static string PageBy\(Order o\) \{ return o != null && PageEntryRx\.IsMatch\(o\.Name \?\? ""\) \? "page" : null; \}/);
+  const v3 = fs.readFileSync(path.join(__dirname, '..', 'nt8/ChartBridgeV3.cs'), 'utf8');
+  assert.doesNotMatch(v3, /PageBy/, 'the order path\'s own source (SourceOf) is unchanged: only the fill report reads PageBy');
 });

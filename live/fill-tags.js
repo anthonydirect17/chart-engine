@@ -8,7 +8,10 @@
  * and The Desk the same id for a fill, so a fill on the chart finds its trade. No account, no price, no trade id travels:
  * a trade is told by its fills' ids, a tag by level keys and ticks. 1.66.0 (Anthony 2026-12-03: "hovering a fill shows
  * nothing extra"): a fill The Desk gives no tag for says why on the hover (missText): The Desk not read yet, The Desk did
- * not answer (and what it said), or no tag on The Desk for this fill. The click still does nothing then.
+ * not answer (and what it said), or no tag on The Desk for this fill. The click still does nothing then. 1.67.2 (Anthony
+ * 2026-12-04, "My hand trades, any account"): The Desk tags his own trades only, on any account, and names each other fill
+ * of the window with why it has none (not_tagged: still open, the chart bot's, the copier's, an agent's, mixed, or not
+ * marked his); the hover says that reason (missText's second argument). An older Desk sends no reasons: as 1.66.0.
  *
  * This file has two parts:
  *   FillTagsCore   pure: a tag in words, the fix's choices. No DOM; it loads in Node for test/fill-tags.test.js.
@@ -69,11 +72,23 @@
     return lines.join('\n');
   }
 
-  /** The hover's words for a fill with no tag from The Desk (1.66.0), from the store's state(): why, never nothing. */
-  function missText(st) {
+  /** 1.67.2: The Desk's reason for a fill it gives no tag (GET /api/chart-tags not_tagged[].why), in words. */
+  const WHY_TEXT = {
+    open: 'Tag: comes when this trade closes (the position is still open).',
+    bot: 'No tag: the chart bot placed this trade. Tags are for your own trades.',
+    copier: 'No tag: the copier placed this trade. Tags are for your own trades.',
+    agent: 'No tag: an agent placed this trade. Tags are for your own trades.',
+    mixed: 'No tag: a bot, an agent or the copier placed part of this trade. Tags are for your own trades.',
+    not_his: 'No tag: The Desk cannot tell you placed this trade (its fills do not say who placed them). Tags are for your own trades.',
+  };
+
+  /** The hover's words for a fill with no tag from The Desk (1.66.0), from the store's state(): why, never nothing. 1.67.2: `why`,
+   *  the store's whyOf(id), The Desk's own reason when it gave one. */
+  function missText(st, why) {
     if (st && st.untagged) return 'No tag: The Desk tags NQ, MNQ, ES and MES fills only.';
     if (!st || st.ok === null) return 'Tag: not read from The Desk yet (read once the chart has its bars, then every minute).';
     if (st.ok === false) return /^it said /.test(st.error || '') ? 'Tag: The Desk did not give the tags (' + st.error + ').' : 'Tag: The Desk did not answer.';
+    if (why && Object.prototype.hasOwnProperty.call(WHY_TEXT, why)) return WHY_TEXT[why];
     return 'No tag on The Desk for this fill (The Desk has no trade with this fill\'s execution id).';
   }
 
@@ -118,7 +133,7 @@
   /** The browser's store. env: { fetch } */
   function createStore(env) {
     const f = env.fetch || ((u, o) => fetch(u, o));
-    let base = null, byExec = new Map(), asked = '', timer = null, state = { ok: null, error: '', untagged: false };
+    let base = null, byExec = new Map(), whyExec = new Map(), asked = '', timer = null, state = { ok: null, error: '', untagged: false };
     const deskBase = () => base || (base = Promise.resolve().then(() => f('/diag', { cache: 'no-store' }))
       .then(r => (r.ok ? r.json() : null)).then(j => {
         const u = j && j.desk && typeof j.desk.deskUrl === 'string' ? j.desk.deskUrl : '';
@@ -134,14 +149,20 @@
     /** Reads the root's trades for the window. Resolves true when The Desk answered. */
     function load(rootName, win) {
       const r = String(rootName || '').toUpperCase();
-      if (!ROOTS.includes(r) || !win) { byExec = new Map(); asked = ''; state = { ok: null, error: '', untagged: !!r && !ROOTS.includes(r) }; return Promise.resolve(false); }
+      if (!ROOTS.includes(r) || !win) { byExec = new Map(); whyExec = new Map(); asked = ''; state = { ok: null, error: '', untagged: !!r && !ROOTS.includes(r) }; return Promise.resolve(false); }
       const key = r + '|' + win.from + '|' + win.to;
       asked = key;
       return call('GET', '/api/chart-tags?root=' + r + '&from=' + win.from + '&to=' + win.to).then(j => {
         if (asked !== key) return false;                   // another root or window was asked meanwhile
         const m = new Map();
         for (const t of j.trades || []) for (const id of t.exec_ids || []) m.set(String(id), t);
+        const w = new Map();                               // 1.67.2: each fill The Desk gave no tag, with why
+        for (const n of Array.isArray(j.not_tagged) ? j.not_tagged : []) {
+          if (!n || typeof n.why !== 'string') continue;
+          for (const id of Array.isArray(n.exec_ids) ? n.exec_ids : []) if (!m.has(String(id))) w.set(String(id), n.why);
+        }
         byExec = m;
+        whyExec = w;
         state = { ok: true, error: '', untagged: false, trades: (j.trades || []).length };
         return true;
       }, err => {
@@ -155,6 +176,8 @@
       /** 1.66.0: { ok: null (not read yet) | true | false, error, untagged, trades } */
       state: () => Object.assign({}, state),
       tradeOf: execId => byExec.get(String(execId)) || null,
+      /** 1.67.2: The Desk's reason this fill has no tag ("open", "bot", "copier", "agent", "mixed", "not_his"), or null */
+      whyOf: execId => whyExec.get(String(execId)) || null,
       /** pick: a play as before ("retest@onh", "none"), or 1.66.0 {play, level} (a level of the trade's levels_in_zone) */
       fix: (execId, pick) => call('POST', '/api/chart-tags/fix', pick && typeof pick === 'object'
         ? { exec_id: String(execId), play: String(pick.play), level: String(pick.level) } : { exec_id: String(execId), play: pick }),
@@ -207,5 +230,5 @@
     return { open, close, isOpen: () => !box.hidden, destroy() { box.remove(); } };
   }
 
-  return { TAG_NAMES, ROOTS, levelName, tagText, missText, choices, windowOf, createStore, mountMenu };
+  return { TAG_NAMES, ROOTS, WHY_TEXT, levelName, tagText, missText, choices, windowOf, createStore, mountMenu };
 });
