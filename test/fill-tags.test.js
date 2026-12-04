@@ -153,7 +153,7 @@ test('1.67.2 ("My hand trades, any account"): a fill The Desk gives no tag says 
   assert.equal(FT.missText(old.state(), old.whyOf('o1')), 'No tag on The Desk for this fill (The Desk has no trade with this fill\'s execution id).');
 });
 
-test('ChartBridge 0.7.2: a fill of the page\'s own entry goes to The Desk with "by":"page", read from the order\'s name; never an exit', () => {
+test('ChartBridge 0.7.2: a fill of the page\'s own entry goes to The Desk with "by":"page", read from the order\'s name; never a leg or ChartBridge\'s own exit', () => {
   const fs = require('node:fs'), path = require('node:path');
   const cb = fs.readFileSync(path.join(__dirname, '..', 'nt8/ChartBridge.cs'), 'utf8');
   const m = cb.match(/PageEntryRx = new Regex\("([^"]+)" \+ '\$'\);/);

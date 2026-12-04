@@ -15,8 +15,10 @@ account", placed from "The chart page's ticket", counted in Stats too.
 - **ChartBridge 0.7.2:** a fill whose order is an entry the chart page's ticket placed goes to The Desk with `"by":"page"`
   (`PageBy`, read from the order's own name, `PageEntryRx`: `CB#<tag>`, ` atm` when resting, ` s<stop> t<target>` or a
   strategy's ` sg s<stop>`, then ` sl` or ` mit`), only when ChartBridge names no agent, bot or copier for it. A group entry's
-  member orders are his too (the same name). Only the entry: an exit, stop or target stays as before (no `by`), since one
-  `page` fill makes the trade his at The Desk and a wrong `page` on an agent's exit would make that agent's trade mixed.
+  member orders are his too (the same name). The ticket's plain market exit is named like an entry (`CB#<tag> s0 t0`), so
+  it says `page` too, for example when Anthony sells part of an agent's position: The Desk reads a `page` exit of a trade
+  an agent, the bot or the copier opened as his hand closing it, and the trade stays theirs (the review of 2026-12-04).
+  Legs, stops, targets, ChartBridge's own exits (exit, cut half, merge) and every automated order never say `page`.
   NinjaTrader keeps the order names, so after F5 the session's fills sent again say `page` and The Desk adds it to the fills
   it already has (`_add_by`). The order path's own source (`ChartBridgeV3.SourceOf`) is unchanged; nothing else changes.
 - **Chart 1.67.2:** a fill with no tag says The Desk's reason on the hover: still open ("Tag: comes when this trade closes"),
