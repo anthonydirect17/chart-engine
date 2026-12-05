@@ -113,7 +113,6 @@ test('Flatten and turn off on an older ChartBridge: Shadow first, then a flatten
   /* no page Flatten is left in the desk */
   const js = read('live', 'agent.js');
   assert.ok(!/jobFlatten|o\.flatten\(|flatSent/.test(js), 'the desk has no Flatten of its own');
-  assert.ok(!/flatten: o\.flatten/.test(read('live', 'legion-desk.js')), 'Legion\'s trader desk hands it none');
 });
 
 test('the spend readout and the words under On/Off', () => {

@@ -8,7 +8,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const A = require('../live/agents-strip.js');
-const L = require('../live/league.js');
 const W = require('../live/workspace.js');
 const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 
@@ -73,8 +72,6 @@ test('open R is on the trade\'s ORIGINAL risk: right at break-even and after the
   const a = { agent: 'demo', name: 'Demo Agent', mode: 'shadow', connected: true, position: { qty: 1, root: 'MNQ', avgPrice: 24000 } };
   const c = A.agentCard(a, { orders: [{ role: 'stop', root: 'MNQ', price: 24000 }], openRisk: null }, { last: () => 24010, pv: () => 2 });
   assert.equal(c.position.open.text, 'open +$20.00 · R not reported');
-  assert.deepEqual(L.cleanTrade({ id: 'x', seat: 'H', side: 'long', fill_t: 1, fill_px: 1, risk_dollars: 150, stop_points: 25 }, true).riskDollars, 150);
-  assert.equal(L.cleanTrade({ id: 'x', seat: 'H', side: 'long', fill_t: 1, fill_px: 1, risk_dollars: 0 }, true).riskDollars, null);
 });
 
 test('the mode, big: SHADOW or LIVE only (Anthony 2026-10-22); the account kind under LIVE; never COPILOT, AUTO or SIM big', () => {
@@ -106,17 +103,19 @@ test('a thought: time, action, confidence, the first line of its reasoning; the 
   assert.deepEqual(A.seatThoughts(list, 'H').map(x => x.action), ['enter', 'pass'], 'newest first');
 });
 
-/* a SAMPLE league day as The Desk serves it (made up) */
+/* a SAMPLE league day as already normalized for AgentsStripCore.seatCards (made up) */
 function sampleDay() {
-  return L.cleanDay({ date: '2026-10-22', folder: { set: true }, day: { closed: false },
+  return {
+    date: '2026-10-22', problem: '', past: false, day: { closed: false, note: '' }, league: null,
     status: { date: '2026-10-22', now: '10:05:00', feed: 'live', seats: {
       H: { status: 'active', decisions: 30, entries: 0, account: undefined, flex: { phase: 'eval', balance: 50000, today_pnl: 0, room_to_floor: 2000 }, position: null },
       S: { status: 'active', decisions: 12, flex: { phase: 'eval', balance: 49980, today_pnl: -20 }, position: { side: 'long', contracts: 3, fill_px: 24000, stop_px: 23975, target_px: 24050, fill_time: '09:58:10' } },
       O: { status: 'active', decisions: 11, flex: { phase: 'eval', balance: 49838, today_pnl: -162, room_to_floor: 1838 }, position: null } },
       spend: { day_spent: 1.61, day_cap: 9.5, coach_reserve: 1, seats: { H: 0.5, S: 0.4, O: 0.71 }, calls_today: 53, stopped: null } },
-    trades: [{ id: 'o1', seat: 'O', side: 'short', contracts: 12, fill_t: min(-40), fill_px: 24010, stop_px: 24016, target_px: 23995, exit_t: min(-39), exit_px: 24016, r: -1.13 }],
-    open: [{ id: 's1', seat: 'S', side: 'long', contracts: 3, fill_t: min(-7), fill_px: 24000, stop_px: 23975, target_px: 24050, stop_points: 25, risk_dollars: 150 }],
-    decisions: Array.from({ length: 30 }, (_, i) => look('H', min(-25 + i))).concat([look('O', min(-41), { answer: { action: 'rest', side: 'short', confidence: 0.55, reasoning: 'Sample: retest' } })]) });
+    trades: [{ id: 'o1', seat: 'O', side: 'short', contracts: 12, fillT: min(-40), fillPx: 24010, stopPx: 24016, targetPx: 23995, exitT: min(-39), exitPx: 24016, r: -1.13 }],
+    open: [{ id: 's1', seat: 'S', side: 'long', contracts: 3, fillT: min(-7), fillPx: 24000, stopPx: 23975, targetPx: 24050, stopPoints: 25, riskDollars: 150 }],
+    decisions: Array.from({ length: 30 }, (_, i) => look('H', min(-25 + i))).concat([look('O', min(-41), { answer: { action: 'rest', side: 'short', confidence: 0.55, reasoning: 'Sample: retest' } })]),
+  };
 }
 
 test('the seats\' cards: one flat at the look cap, one with an open paper trade, one with a closed loss; what is not there says not reported', () => {
@@ -164,7 +163,7 @@ test('the seats\' one word: API stopped, day stopped, day closed, feed down, sta
   assert.ok(at(d => { d.day.closed = true; }).every(c => c.state.word === 'day closed'), 'after the close no look cap is claimed');
   assert.equal(at(d => { d.status.feed = 'reconnecting'; })[1].state.word, 'feed down');
   assert.equal(at(() => {}, min(9))[1].state.word, 'status late', 'status.json four minutes behind');
-  const none = A.seatCards(L.cleanDay({ date: '2026-10-22', status: { seats: {} }, decisions: [] }), { nowMs: min(5) });
+  const none = A.seatCards({ date: '2026-10-22', problem: '', status: { seats: {} }, day: null, league: null, trades: [], open: [], decisions: [] }, { nowMs: min(5) });
   assert.ok(none.every(c => c.state.word === 'not reported' && c.position.head === 'not reported' && c.spend.line1 === 'spend not reported'));
 });
 
@@ -216,7 +215,6 @@ test('the page: Agents in + Add panel, one a layout, installed, read only, no da
   const html = read('live/index.html');
   assert.match(html, /data-add="agents"[^>]*>Agents<\/button>/);
   assert.ok(html.indexOf('<script src="agents-strip.js"></script>') < html.indexOf('<script src="workspace.js"></script>'));
-  assert.ok(html.indexOf('<script src="league.js"></script>') < html.indexOf('<script src="agents-strip.js"></script>'));
   assert.ok(W.TYPES.includes('agents') && !W.TYPES.includes('bot'));
   assert.doesNotMatch(html, /data-add="bot"/, 'no Bot panel: merged into the strip');
   const ws0 = read('live/workspace.js');
@@ -234,7 +232,7 @@ test('the page: Agents in + Add panel, one a layout, installed, read only, no da
   assert.doesNotMatch(ws, /chart-league/, 'the chart page never asks The Desk for the league');
   assert.match(read('live/agents-sky.js'), /reach\.problem \|\| \(o\.league === false \? '' :/, 'the sky says nothing of the league where none is read');
   assert.equal((ws.match(/chart-league/g) || []).length, 0, 'the chart page no longer asks The Desk for the league');
-  assert.match(ws, /openLeague: \(\) => openLegion\('colosseum', ''\)/, 'its league card opens Legion\'s Colosseum');
+  assert.match(ws, /openLeague: \(\) => note\('Shadow league has been retired', false\)/, 'retired league shows a plain note');
   /* review: one fills read a tick for every agent */
   assert.match(ws, /agents: \(\) => \(agentDesk && agentDesk\.glances \? agentDesk\.glances\(\)/, 'the strip asks for every agent\'s glance at once');
   assert.match(read('live/agent.js'), /glances: \(\) => \{ const f = fillsDay\(\), r = risksDay\(\); return agents\.ids\(\)\.map\(id => glanceOf\(id, f, r\)\)/, 'one read of the day\'s fills for all');
@@ -260,17 +258,18 @@ test('the page: Agents in + Add panel, one a layout, installed, read only, no da
 
 /* ======================================================================== the Drone sky's model (1.38.0) */
 test('the sky: who flies today (seats during and after their session, an agent or the bot on or holding), the rest idle', () => {
-  const day = L.cleanDay({ date: '2026-10-22', status: { date: '2026-10-22', now: '10:00:00', feed: 'live', seats: { H: { status: 'active' }, S: { status: 'retired' }, O: {} } },
-    trades: [], open: [], decisions: [look('O', min(-5))] });
+  const day = { date: '2026-10-22', problem: '', past: false, day: null, league: null,
+    status: { date: '2026-10-22', now: '10:00:00', feed: 'live', seats: { H: { status: 'active' }, S: { status: 'retired' }, O: {} } },
+    trades: [], open: [], decisions: [look('O', min(-5))] };
   assert.equal(A.seatActive(day, 'H', T0), true, 'status active');
   assert.equal(A.seatActive(day, 'S', T0), false, 'retired');
   assert.equal(A.seatActive(day, 'O', T0), true, 'decided today');
   assert.equal(A.seatActive(day, 'H', T0 + 86400000), false, 'a day of another date: idle');
   /* Anthony 2026-10-23: seats fade after their session (The Desk's day closed): flat ones idle, holding ones stay; a seat's own risk stop is not the end */
-  const after = (dayFields, seats, open) => L.cleanDay({ date: '2026-10-22', day: dayFields, status: { date: '2026-10-22', now: '16:30:00', seats }, trades: [], open: open || [], decisions: [look('H', min(-5)), look('S', min(-5)), look('O', min(-5))] });
+  const after = (dayFields, seats, open) => ({ date: '2026-10-22', problem: '', past: false, day: dayFields, league: null, status: { date: '2026-10-22', now: '16:30:00', seats }, trades: [], open: open || [], decisions: [look('H', min(-5)), look('S', min(-5)), look('O', min(-5))] });
   const closed = after({ closed: true, note: 'The day closed' }, { H: { status: 'active' }, S: { status: 'active', position: { side: 'long', fill_px: 1 } }, O: { status: 'active', resting: { side: 'short' } } });
   assert.deepEqual(['H', 'S', 'O'].map(k => A.seatActive(closed, k, T0)), [false, true, true], 'the day closed: H flat idles, S (a position) and O (a resting order) stay');
-  const own = after({ closed: false }, { H: { status: 'active', stopped: 'daily loss' }, S: { status: 'active', stopped: 'daily loss' } }, [{ id: 'o1', seat: 'S', side: 'long', fill_t: min(-30), fill_px: 1 }]);
+  const own = after({ closed: false }, { H: { status: 'active', stopped: 'daily loss' }, S: { status: 'active', stopped: 'daily loss' } }, [{ id: 'o1', seat: 'S', side: 'long', fillT: min(-30), fillPx: 1 }]);
   assert.deepEqual(['H', 'S', 'O'].map(k => A.seatActive(own, k, T0)), [true, true, true], 'a seat\'s own day stopped (a risk stop in the session, not its end): every seat stays a drone, flat or not');
   assert.equal(A.skyModel({ day: own, nowMs: T0, last: 1, pv: 2 }).drones.find(d => d.key === 'seat:H').state, 'day stopped', 'and shows its day stopped word');
   assert.equal(A.agentFlies({ connected: true }), true);
@@ -287,11 +286,12 @@ test('the sky: who flies today (seats during and after their session, an agent o
 });
 
 test('the sky: a seat\'s trade (entry, stop now, open R on the risk at the fill, B/E), its acts and its look count', () => {
-  const day = L.cleanDay({ date: '2026-10-22', status: { date: '2026-10-22', now: '10:00:00', feed: 'live', seats: { S: { status: 'active', position: { id: 't1', side: 'long', contracts: 3, fill_px: 20000, stop_px: 20000, fill_time: '09:45:00' } } },
+  const day = { date: '2026-10-22', problem: '', past: false, day: null, league: null,
+    status: { date: '2026-10-22', now: '10:00:00', feed: 'live', seats: { S: { status: 'active', position: { id: 't1', side: 'long', contracts: 3, fill_px: 20000, stop_px: 20000, fill_time: '09:45:00' } } },
     spend: { seats: { S: 0.48 } } },
-    trades: [{ id: 't0', seat: 'S', side: 'short', contracts: 1, fill_t: min(-40), fill_px: 20010, exit_t: min(-30), exit_px: 20000, exit_reason: 'target', r: 1.25 }],
-    open: [{ id: 't1', seat: 'S', side: 'long', contracts: 3, fill_t: min(-15), fill_px: 20000, stop_px: 20000, stop_points: 25, risk_dollars: 150 }],
-    decisions: [look('S', min(-16), { answer: { action: 'enter', side: 'long', stop_points: 25, target_points: 50, reasoning: 'Sample: in' }, contracts: 3, relation: 'with' }), look('S', min(-2))] });
+    trades: [{ id: 't0', seat: 'S', side: 'short', contracts: 1, fillT: min(-40), fillPx: 20010, exitT: min(-30), exitPx: 20000, exitReason: 'target', r: 1.25 }],
+    open: [{ id: 't1', seat: 'S', side: 'long', contracts: 3, fillT: min(-15), fillPx: 20000, stopPx: 20000, stopPoints: 25, riskDollars: 150 }],
+    decisions: [look('S', min(-16), { answer: { action: 'enter', side: 'long', stop_points: 25, target_points: 50, reasoning: 'Sample: in' }, contracts: 3, relation: 'with' }), look('S', min(-2))] };
   const d = A.skyModel({ day, nowMs: T0, last: 20010, pv: 2 }).drones[0];
   assert.deepEqual(Object.assign({}, d.trade, { r: +d.trade.r.toFixed(4) }), { side: 'long', contracts: 3, entry: 20000, stop: 20000, fillT: min(-15) / 1000, r: 0.4, be: true }, 'R on $150 at the fill: 10 pt x 3 x $2 = $60 is 0.40 R, though the stop is at B/E');
   assert.equal(d.spend, '$0.48'); assert.equal(d.looks, 2); assert.equal(d.todayR, 1.25);
