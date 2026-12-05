@@ -8,12 +8,22 @@
 //   - the fills of the last 24 hours as the pages got them (the exec message, at most MaxFills, newest kept) and the last NQ and MNQ
 //     prices (null when none is under a minute old), for Legion's day chart and its top band;
 //   - one POST to <legion>/api/pc/feed, from the account timer (once a second, never NinjaTrader's event thread), only when something
-//     changed or 5 s passed since the last one (the heartbeat, so Legion can tell a quiet PC from a dead one);
+//     changed or 1 s passed since the last one (the heartbeat: Legion tells a quiet PC from a dead one, and a press on Legion reaches
+//     this PC within about a second, in the heartbeat's answer);
 //   - the PC's name is the one every Desk message carries (config.txt's pc, else the computer name);
 //   - off unless config.txt names legion (http://<server>:8861). The token is the one line of the file legionTokenFile names; it goes
 //     only in the X-Legion-Token header and is never logged, shown on /diag or put in a message. A refused token is asked again only
 //     after 30 s, with the file read again (so a fixed file needs no restart).
-// Nothing Legion answers is acted on in 0.8.0: the answer is read and dropped.
+// Legion's commands (the controls on its pages): Legion's answer to a feed may carry them, one a line after "legion.commands/1",
+// "<id>\t<message>", each message one a signed-in v3 page may send, from a fixed list (Commands): a bot's mode (Stop new trades is
+// Shadow, Resume and Arm are Auto naming the pick and its sha256), its pick, its lane (agentAccount), Stop all automation (Hold:
+// flatten and stop), Flatten and turn off, a member's lane or bench. Each runs through the page's own handler and every one of its
+// checks, as a page of its own that lives for that one command; ChartBridge's own rules decide, never Legion. A command id is run
+// once (the last 500 kept). Its outcome (refused with why, or done with the status line it gave) goes back in the next feeds as
+// "acks" until a feed carrying it was taken.
+// botsOnly (config.txt, off by default; on for the server, Anthony 2026-12-05: "ship the normal version with the bots only
+// switch"): no person trades from this PC: a page's new entry (order, plan, groupOrder) is refused, the copier and the personal bot
+// channel are off; every exit (flatten, cancel, cut half, a stop or target moved) and Legion's commands still go.
 // Written in C# 5 syntax (NinjaTrader 8 compiles NinjaScript as C# 5).
 #region Using declarations
 using System;
@@ -32,7 +42,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 {
     public static class ChartBridgeLegion
     {
-        public const int HeartbeatMs = 5000, RefusedWaitMs = 30000, MaxBody = 4 * 1024 * 1024, MaxFills = 1000;
+        public const int HeartbeatMs = 1000, RefusedWaitMs = 30000, MaxBody = 4 * 1024 * 1024, MaxFills = 1000;
         public const double FillsKeepMs = 24 * 3600 * 1000.0, QuoteAgeMs = 60000;
         public static readonly string[] QuoteRoots = { "NQ", "MNQ" };
         public static int TimeoutMs = 3000;
@@ -40,7 +50,8 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         // ---------------------------------------------------------- config.txt: legion, legionTokenFile
         public static string Url = "", TokenFile = "";
-        public static void ResetConfig() { Url = ""; TokenFile = ""; }
+        public static bool BotsOnly;
+        public static void ResetConfig() { Url = ""; TokenFile = ""; BotsOnly = false; }
         public static bool ReadConfig(string key, string val)
         {
             if (key == "legion")
@@ -52,7 +63,128 @@ namespace NinjaTrader.NinjaScript.AddOns
                 return true;
             }
             if (key == "legionTokenFile") { TokenFile = val.Trim(); return true; }
+            if (key == "botsOnly") { BotsOnly = val.Equals("true", StringComparison.OrdinalIgnoreCase) || val == "1"; return true; }
             return false;
+        }
+
+        // botsOnly: the page messages that start a person's new trade, refused (null: it may go). Exits are never refused.
+        public static readonly string[] EntryTypes = { "order", "plan", "groupOrder" };
+        public static string PageRefusal(string type)
+        {
+            if (!BotsOnly || Array.IndexOf(EntryTypes, type) < 0) return null;
+            return "this PC trades bots only (botsOnly = true in config.txt): no new trade from a page here; exits still go";
+        }
+
+        // ---------------------------------------------------------- Legion's commands (the controls)
+        public static readonly string[] Commands = { "agentMode", "agentPick", "agentAccount", "agentStopAll", "agentFlattenOff", "accountGroup", "memberBench" };
+        public const string CommandsHead = "legion.commands/1";
+        public const int MaxCommands = 50, KeepIds = 500, MaxAcks = 100;
+        private static readonly System.Text.RegularExpressions.Regex IdRx = new System.Text.RegularExpressions.Regex("^[A-Za-z0-9_-]{1,40}$");
+        private static readonly Queue<string> RunIds = new Queue<string>();
+        private static readonly HashSet<string> RunSet = new HashSet<string>(StringComparer.Ordinal);
+        private static readonly List<string> Acks = new List<string>();   // each {"id","ok","text"}, until a feed carrying it was taken
+        private static int commandSeq;
+        public static Action<string, string> RunHook;   // the harness only: sees (type, message) instead of the handlers
+
+        // Legion's answer: the commands in it, each run once, in order, off the sender's thread. Returns how many were taken.
+        public static int TakeAnswer(string answer)
+        {
+            if (string.IsNullOrEmpty(answer)) return 0;
+            string[] lines = answer.Replace("\r", "").Split('\n');
+            if (lines.Length == 0 || lines[0].Trim() != CommandsHead) return 0;
+            List<string[]> todo = new List<string[]>();
+            for (int i = 1; i < lines.Length && todo.Count < MaxCommands; i++)
+            {
+                string line = lines[i];
+                if (line.Trim().Length == 0) continue;
+                int tab = line.IndexOf('\t');
+                string id = tab > 0 ? line.Substring(0, tab) : "", msg = tab > 0 ? line.Substring(tab + 1) : "";
+                if (!IdRx.IsMatch(id)) continue;
+                lock (RunSet)
+                {
+                    if (RunSet.Contains(id)) continue;
+                    RunSet.Add(id); RunIds.Enqueue(id);
+                    while (RunIds.Count > KeepIds) RunSet.Remove(RunIds.Dequeue());
+                }
+                todo.Add(new[] { id, msg });
+            }
+            if (todo.Count > 0) Task.Run(() => { foreach (string[] c in todo) Run(c[0], c[1]); });
+            return todo.Count;
+        }
+
+        // One command: its type from the fixed list, its cid the command's id (any cid it carries is refused), through the page's own handler.
+        public static void Run(string id, string msg)
+        {
+            string type = ChartBridgeClient.TypeOf(msg), text = null;
+            bool ok = false;
+            try
+            {
+                if (type == null || Array.IndexOf(Commands, type) < 0) text = "not a Legion command: " + (type ?? "(no type)");
+                else if (msg.IndexOf("\"cid\"", StringComparison.Ordinal) >= 0) text = "a Legion command carries no cid of its own";
+                else
+                {
+                    string m2 = msg.Trim();
+                    string full = m2.EndsWith("}") ? m2.Substring(0, m2.Length - 1) + ",\"cid\":" + CbJson.Str(id) + "}" : null;
+                    if (full == null) text = "not a JSON object";
+                    else if (RunHook != null) { RunHook(type, full); ok = true; text = "taken"; }
+                    else
+                    {
+                        List<string> got = new List<string>();
+                        ChartBridgeClient page = new ChartBridgeClient(null, -1000000 - Interlocked.Increment(ref commandSeq));
+                        page.Tap = j => { lock (got) got.Add(j); };
+                        page.Origin = "http://localhost:" + ChartBridgeConfig.Port;
+                        page.Trader = true;
+                        try
+                        {
+                            ChartBridgeV3.OnClient(page, "{\"type\":\"client\",\"v\":3}");
+                            if (ChartBridgeGroups.Handles(type)) ChartBridgeGroups.OnMessage(page, type, full);
+                            else ChartBridgeAgents.OnPageMessage(page, type, full);
+                        }
+                        finally { page.Close(); }
+                        string reject = null, status = null;
+                        lock (got)
+                            foreach (string j in got)
+                            {
+                                string t = ChartBridgeClient.TypeOf(j);
+                                if (t == "reject" && reject == null) reject = Member(j, "reason") ?? "refused";
+                                else if (t == "status" && j.IndexOf(CbJson.Str(id), StringComparison.Ordinal) >= 0) status = Member(j, "text");
+                            }
+                        ok = reject == null;
+                        text = reject ?? status ?? "done";
+                    }
+                }
+            }
+            catch (Exception ex) { ok = false; text = "ChartBridge error: " + ex.Message; }
+            ChartBridgeServer.Log("Legion command " + id + " (" + (type ?? "?") + "): " + (ok ? "done" : "refused") + ": " + text);
+            lock (Acks)
+            {
+                Acks.Add("{\"id\":" + CbJson.Str(id) + ",\"type\":" + (type == null ? "null" : CbJson.Str(type)) + ",\"ok\":" + (ok ? "true" : "false") + ",\"text\":" + CbJson.Str(text ?? "") + ",\"at\":" + NowMs().ToString("0", CultureInfo.InvariantCulture) + "}");
+                if (Acks.Count > MaxAcks) Acks.RemoveRange(0, Acks.Count - MaxAcks);
+            }
+        }
+
+        // A plain string member of a flat message, or null.
+        private static string Member(string json, string key)
+        {
+            System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(json, "\"" + key + "\":(\"(?:[^\"\\\\]|\\\\.)*\")");
+            if (!m.Success) return null;
+            string raw = m.Groups[1].Value.Substring(1, m.Groups[1].Value.Length - 2);
+            StringBuilder b = new StringBuilder();
+            for (int i = 0; i < raw.Length; i++)
+            {
+                char c = raw[i];
+                if (c != '\\' || i + 1 >= raw.Length) { b.Append(c); continue; }
+                char e = raw[++i];
+                int v;
+                if (e == 'u' && i + 4 < raw.Length && int.TryParse(raw.Substring(i + 1, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out v)) { b.Append((char)v); i += 4; continue; }
+                b.Append(e == 'n' ? '\n' : e == 't' ? '\t' : e == 'r' ? '\r' : e);
+            }
+            return b.ToString();
+        }
+        public static string AcksJson() { lock (Acks) return "[" + string.Join(",", Acks) + "]"; }
+        private static void AcksTaken(string sentAcks)
+        {
+            lock (Acks) Acks.RemoveAll(a => sentAcks.IndexOf(a, StringComparison.Ordinal) >= 0);
         }
         public static bool On { get { return Url.Length > 0; } }
 
@@ -97,6 +229,8 @@ namespace NinjaTrader.NinjaScript.AddOns
         public static void Clear()
         {
             lock (Fills) Fills.Clear();
+            lock (Acks) Acks.Clear();
+            lock (RunSet) { RunSet.Clear(); RunIds.Clear(); }
             lock (Sync) { lastCore = null; token = null; lastSentMs = double.NegativeInfinity; lastOkMs = double.NaN; refusedAtMs = double.NegativeInfinity; state = "off"; why = "config.txt names no legion"; sent = 0; failed = 0; }
         }
 
@@ -112,7 +246,9 @@ namespace NinjaTrader.NinjaScript.AddOns
              .Append(",\"agents\":[").Append(string.Join(",", agents.Where(a => !string.IsNullOrEmpty(a)))).Append(']')
              .Append(",\"bot\":").Append(string.IsNullOrEmpty(bot) ? "null" : bot)
              .Append(",\"fills\":").Append(string.IsNullOrEmpty(fills) ? "[]" : fills)
-             .Append(",\"quotes\":").Append(string.IsNullOrEmpty(quotes) ? "{}" : quotes);
+             .Append(",\"quotes\":").Append(string.IsNullOrEmpty(quotes) ? "{}" : quotes)
+             .Append(",\"acks\":").Append(AcksJson())
+             .Append(",\"botsOnly\":").Append(BotsOnly ? "true" : "false");
             return b.ToString();
         }
 
@@ -185,11 +321,14 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
             try
             {
+                string answer;
                 using (HttpWebResponse res = (HttpWebResponse)await call)
-                using (StreamReader r = new StreamReader(res.GetResponseStream(), Encoding.UTF8)) r.ReadToEnd();   // 0.8.0: read and dropped
+                using (StreamReader r = new StreamReader(res.GetResponseStream(), Encoding.UTF8)) answer = r.ReadToEnd();
                 bool back;
                 lock (Sync) { back = state != "sent"; state = "sent"; why = null; lastOkMs = NowMs(); sent++; }
                 if (back) ChartBridgeServer.Log("Legion is taking this PC's feed.");
+                AcksTaken(body);   // the outcomes it carried reached Legion
+                TakeAnswer(answer);   // the controls pressed on Legion, each once
             }
             catch (WebException wex)
             {

@@ -969,9 +969,9 @@ public static class GroupsHarness
         Clear(); G("groupSave", save.Replace("}", ",\"accountType\":\"eval\"}"));
         Check(Rejection() == "" && FileText().Contains("\teval\tsample-build-1\n"), "TH: the type alone changes, the hero stays");
         string[][] bad = {
-            new[] { ",\"accountType\":\"evals\"", "accountType must be eval, funded or - (not set)" },
-            new[] { ",\"accountType\":1", "accountType must be eval, funded or - (not set)" },
-            new[] { ",\"accountType\":null", "accountType must be eval, funded or - (not set)" },
+            new[] { ",\"accountType\":\"evals\"", "accountType must be eval, funded, live or - (not set)" },
+            new[] { ",\"accountType\":1", "accountType must be eval, funded, live or - (not set)" },
+            new[] { ",\"accountType\":null", "accountType must be eval, funded, live or - (not set)" },
             new[] { ",\"hero\":\"\"", "hero must be a build name" },
             new[] { ",\"hero\":\"two words\"", "hero must be a build name" },
             new[] { ",\"hero\":\"-lead\"", "hero must be a build name" },
@@ -999,7 +999,7 @@ public static class GroupsHarness
         Clear(); G("groupSave", save);
         Check(Rejection() == "" && FileText().Contains("\tfunded\tsample-build-1\t-\tlater\tmore\n"), "TH: fields after the risk percent (a later ChartBridge's) are kept: " + FileText().Replace("\t", "<TAB>"));
         // a type or hero ChartBridge cannot read makes the file unreadable (never rewritten), as every other field
-        foreach (string broken in new[] { "\tfunded\tsample-build-1", "\tlive\t-", "\teval\ttwo words" })
+        foreach (string broken in new[] { "\tfunded\tsample-build-1", "\tpersonal\t-", "\teval\ttwo words" })   // 0.8.0: live is a Type now; personal is not
         {
             string text = ChartBridgeGroups.Header + "\n#\ngroup\tg1\tLucid\ton\t1000\t2000\teod\t3000\t50000\t-\t-" + (broken == "\tfunded\tsample-build-1" ? "\tfunded\tsample build" : broken) + "\n";
             Corrupt(p, text);

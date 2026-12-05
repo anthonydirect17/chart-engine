@@ -2995,16 +2995,22 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
             else if (type == "htf") OnHtfMessage(client, text);                 // 0.3.7: 4h, 1D, 1W bars (strict)
             else if (type == "weekProfile") OnWeekProfileMessage(client, text); // 0.3.7: the last 5 sessions' volume at price (strict)
+            else if (ChartBridgeLegion.PageRefusal(type) != null) client.Send("{\"type\":\"reject\"" + CidPart(text) + ",\"reason\":" + CbJson.Str(ChartBridgeLegion.PageRefusal(type)) + "}");   // 0.8.0: botsOnly, a page's new entry refused (exits go)
             else if (type == "auth" || type == "order" || type == "change" || type == "plan" || type == "cancel" || type == "flatten" || type == "groupPreview" || type == "groupOrder" || type == "cutHalf")   // 0.6.5: groupPreview, groupOrder; release 1 (1.6c): cutHalf
                 ChartBridgeOrders.OnMessage(client, type, text);   // every order path and its gates live in ChartBridgeOrders.cs
             else if (ChartBridgeGroups.Handles(type)) ChartBridgeGroups.OnMessage(client, type, text);   // 0.5.8: groupSave, groupDelete, accountGroup, accountLimits (ChartBridgeGroups.cs; no order calls); 0.6.7: memberBench
             else if (type == "client" || type == "accountTrade" || type == "accountArchive" || type == "accountUnarchive" || type == "accountPersonal")   // 0.6.16: accountPersonal, the one-time pick of the personal account
                 ChartBridgeAccounts.OnMessage(client, type, text);   // 0.4.0 accounts: v3 page, the checkmark and Archive (ChartBridgeAccounts.cs; no order calls)
             else if (type == "merge") ChartBridgeOrders.OnMessage(client, type, text);   // 0.4.0 B4: Merge stops and targets (ChartBridgeMerge.cs)
+            else if (ChartBridgeLegion.BotsOnly && (type.StartsWith("copier", StringComparison.Ordinal) || type.StartsWith("bot", StringComparison.Ordinal))) client.Send("{\"type\":\"reject\"" + CidPart(text) + ",\"reason\":" + CbJson.Str("this PC trades bots only (botsOnly = true in config.txt): the copier and the personal bot are off here") + "}");   // 0.8.0
             else if (type.StartsWith("copier", StringComparison.Ordinal)) ChartBridgeGroups.CopierMessage(() => ChartBridgeCopier.OnMessage(client, type, text), type, text);   // 0.4.0 copier: copier*; 0.6.23: a copier account let go by hand goes on the lane rule's hand list
             else if (type.StartsWith("bot", StringComparison.Ordinal)) ChartBridgeBot.OnPageMessage(client, type, text);   // 0.4.0 bot: botMode, botKill, botSeen, botAnswer, botRails
             else if (type.StartsWith("agent", StringComparison.Ordinal)) ChartBridgeAgents.OnPageMessage(client, type, text);   // 0.5.0 agents: agentMode, agentKill, agentSeen, agentAnswer, agentAccount, agentRules
         }
+
+        // 0.8.0: a page message's own cid, for a refusal the page can match ("" when it sent none or it is not a plain string).
+        private static readonly Regex CidRx = new Regex("\"cid\":(\"[A-Za-z0-9_.:-]{1,80}\")");
+        private static string CidPart(string text) { Match m = CidRx.Match(text); return m.Success ? ",\"cid\":" + m.Groups[1].Value : ""; }
 
         // The order code's lookups (0.4.0): a root that may be traded from the chart and its contract. A quote-only root
         // (quoteRoots) is never one: null, as for a root not served, so no order path can reach its contract.

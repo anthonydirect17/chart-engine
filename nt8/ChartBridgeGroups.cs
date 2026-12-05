@@ -886,7 +886,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         private static readonly Regex MoneyRx = new Regex("^(?:0|[1-9][0-9]{0,8})(?:\\.[0-9]{1,2})?$");
         // 0.6.1: a hero's build name, 1 to 64 safe characters (letters, digits, dot, underscore, hyphen; a letter or digit first)
         public static readonly Regex HeroRx = new Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$");
-        private static bool FileType(string t, out string v) { v = null; if (t == "-") return true; if (t == "eval" || t == "funded") { v = t; return true; } return false; }
+        private static bool FileType(string t, out string v) { v = null; if (t == "-") return true; if (t == "eval" || t == "funded" || t == "live") { v = t; return true; } return false; }   // 0.8.0: live (a Live lane: Anthony's own sub account, set by hand; the lane rule never moves one)
         private static bool FileHero(string t, out string v) { v = null; if (t == "-") return true; if (t != null && HeroRx.IsMatch(t)) { v = t; return true; } return false; }
 
         private static bool FileMoney(string t, bool dashOk, out double v)
@@ -2175,7 +2175,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             // The message's own "type" is its kind, so the group's type travels as accountType. Shapes only: ChartBridge does not know heroes
             string atype = null, hero = null;
             bool hasType = m.ContainsKey("accountType"), hasHero = m.ContainsKey("hero");
-            if (hasType && !FileType(ChartBridgeV3.Str(m, "accountType"), out atype)) return "accountType must be eval, funded or - (not set)";
+            if (hasType && !FileType(ChartBridgeV3.Str(m, "accountType"), out atype)) return "accountType must be eval, funded, live or - (not set)";
             if (hasHero && !FileHero(ChartBridgeV3.Str(m, "hero"), out hero)) return "hero must be a build name of 1 to 64 letters, digits, dots, underscores or hyphens, or - (none)";
             // 0.6.5: optional; absent keeps the group's (a page before 1.33.0 never drops it); 0 off
             double risk = 0;

@@ -3,7 +3,8 @@
 ## Unreleased (the reset build, in progress): ChartBridge 0.8.0, the feed to Legion (2026-12-05)
 
 ChartBridge 0.8.0 is the ChartBridge side of the reset build (Bot-Lab's Legion, Anthony 2026-12-05: one build, nothing left
-out). This first part is read only: it changes no order path. It is copied by the PC updater and needs F5 in NinjaTrader once
+out). The order path itself is unchanged (`ChartBridgeOrders.cs` is the 0.7.2 file): Legion's controls reach it only through
+the page's own handlers and their checks. It is copied by the PC updater and needs F5 in NinjaTrader once
 flat, with the rest of the reset build. `live/COMPAT.json` `minChartBridge` stays 0.6.2.
 
 In plain words: Legion, the command page on the server, shows every trading PC's lanes, accounts and bots on one page. Each
@@ -23,9 +24,23 @@ heartbeat, so a quiet PC and a dead one look different.
   One Output line when the state changes, never one a second.
 - **Fills:** one listen-only line in the fills delivery (`ChartBridgeLegion.OnExec`), after the order path, the bot, the
   agents and the Order Strategies, never in their way.
-- Nothing Legion answers is acted on in this part: the answer is read and dropped.
+- **Legion's commands (the controls):** Legion's answer to a feed may carry presses, one a line after `legion.commands/1`
+  (`<id>` tab `<message>`), each from a fixed list: a bot's mode (`agentMode`: Stop new trades is Shadow, its unfilled
+  entries cancelled and an open trade keeping its stop and target; Arm and Resume are Auto naming its roster file and that
+  file's sha256), its pick (`agentPick`), its lane (`agentAccount`), Stop all automation (`agentStopAll`, Hold: flatten
+  and stop), Flatten and turn off (`agentFlattenOff`), a member's lane and bench (`accountGroup`, `memberBench`). Each runs
+  through the page's own handler and every check it has, as a signed-in v3 page of its own for that one command, its cid
+  the command's id; an order, a plan, a change or a cancel is never one. Each id runs once. Its outcome (refused with why,
+  or done with its status line) goes back in the next feeds as `acks` until one carrying it was taken. The heartbeat is 1 s,
+  so a press reaches the PC within about a second.
+- **`botsOnly = true`** (config.txt, off by default; the server, Anthony 2026-12-05): no person trades from this PC. A
+  page's new entry (`order`, `plan`, `groupOrder`) is refused before the order path, and the copier and the personal bot's
+  page messages are refused; every exit (flatten, cancel, cut half, a moved stop or target) and Legion's commands go.
+- **A group's Type may be `live`** (a Live lane: Anthony's own sub account, set by hand; the lane rule never moves one). An
+  older ChartBridge cannot read a groups.txt holding a live group: do not go back past 0.8.0 with one saved.
 - Tests: `nt8/check/LegionHarness.cs` (off, the address check, no token, the token in the header only, the heartbeat, a change
-  at once, a refusal and the file read again, a slow Legion, the timer's own build, the fills and the prices; in
+  at once, a refusal and the file read again, a slow Legion, the timer's own build, the fills and the prices, the commands
+  (the head, the list, each id once, no cid of its own, the page's own handler deciding, the acks), botsOnly, the live Type; in
   `check/orders.sh`). The harness checks 0.7.2 left behind are brought up to it: the page's fill says `page`
   (`AgentHarness`, `GroupsHarness`), and the 1-minute bars' version check reads 0.8.0 (`BarsHarness`).
 

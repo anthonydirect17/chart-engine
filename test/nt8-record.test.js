@@ -415,7 +415,7 @@ test('0.7.2: a page entry\'s fill says "page" to The Desk: every add-on file but
   for (const [f, h] of Object.entries(want)) assert.strictEqual(sha(read(f).replace(/\r/g, '')), h, f + ' is the 0.7.1 file');
 });
 
-test('0.8.0: the feed to Legion: every add-on file but ChartBridge.cs, ChartBridgeAccounts.cs and the new ChartBridgeLegion.cs is the 0.7.2 file byte for byte, the order path among them (while ChartBridge is 0.8.0)', () => {
+test('0.8.0: the feed to Legion and its commands: every add-on file but ChartBridge.cs, ChartBridgeAccounts.cs, ChartBridgeGroups.cs and the new ChartBridgeLegion.cs is the 0.7.2 file byte for byte, the order path among them (while ChartBridge is 0.8.0)', () => {
   if (!/public const string Version = "0\.8\.0";/.test(read('ChartBridge.cs'))) return;   // a later release may change them
   const sha = t => crypto.createHash('sha256').update(t).digest('hex');
   const want = {
@@ -423,7 +423,6 @@ test('0.8.0: the feed to Legion: every add-on file but ChartBridge.cs, ChartBrid
     'ChartBridgeBars.cs': '7a9de59769499d804767461f67f8442c7a44a04b8b8bfae8cf6f4879b5186664',
     'ChartBridgeBot.cs': 'aab143da2f351ed1862a91606d3fed5c01a9d952db07aa411276cbea293dcd2a',
     'ChartBridgeCopier.cs': '72e1782b10e6689de51cd2f39535c0791347ec363ffbca6dcf0d6fd83fe00412',
-    'ChartBridgeGroups.cs': '1138f5c1f86a3edcec6ca586c1d6589e1ad9f7e7f057a8910527a432cd4b5f94',
     'ChartBridgeMerge.cs': 'c760c7b875ea5a318270958711107ac26faff88503323808f93e59bc37e1261a',
     'ChartBridgeOrderRecord.cs': 'de33b77a1d774d2ce8d11a5f3a8e927f1ff085c7d8f47259ff6a542d18ccc1f1',
     'ChartBridgeOrders.cs': '4e01b0f56f802dd9430d1689fb12cdcde3a5d886daf1d88f7971a986f5c09d16',
@@ -435,7 +434,12 @@ test('0.8.0: the feed to Legion: every add-on file but ChartBridge.cs, ChartBrid
     'ChartBridgeV3.cs': '4ea9774ee3d30e619d1b849965b68565c24eed8f276194deaf93ee23242261dc',
   };
   const addons = JSON.parse(read('install-files.json')).addons.map(f => f.replace(/^nt8\//, ''));
-  assert.deepStrictEqual(addons.filter(f => !want[f]).sort(), ['ChartBridge.cs', 'ChartBridgeAccounts.cs', 'ChartBridgeLegion.cs'], 'every add-on file is checked or named as changed');
+  assert.deepStrictEqual(addons.filter(f => !want[f]).sort(), ['ChartBridge.cs', 'ChartBridgeAccounts.cs', 'ChartBridgeGroups.cs', 'ChartBridgeLegion.cs'], 'every add-on file is checked or named as changed');
+  // ChartBridgeGroups.cs: the 0.7.2 file but its two Type lines (a group's Type may be live)
+  const grp = read('ChartBridgeGroups.cs').replace(/\r/g, '')
+    .replace('if (t == "eval" || t == "funded" || t == "live") { v = t; return true; } return false; }   // 0.8.0: live (a Live lane: Anthony\'s own sub account, set by hand; the lane rule never moves one)', 'if (t == "eval" || t == "funded") { v = t; return true; } return false; }')
+    .replace('"accountType must be eval, funded, live or - (not set)"', '"accountType must be eval, funded or - (not set)"');
+  assert.strictEqual(sha(grp), '1138f5c1f86a3edcec6ca586c1d6589e1ad9f7e7f057a8910527a432cd4b5f94', 'ChartBridgeGroups.cs is the 0.7.2 file but its two Type lines');
   for (const [f, h] of Object.entries(want)) assert.strictEqual(sha(read(f).replace(/\r/g, '')), h, f + ' is the 0.7.2 file');
   // ChartBridgeAccounts.cs: the 0.7.2 file plus the one Legion line after the groups check
   const acc = read('ChartBridgeAccounts.cs').replace(/\r/g, '');
@@ -454,6 +458,12 @@ test('0.8.0: the feed to Legion: every add-on file but ChartBridge.cs, ChartBrid
   assert.match(read('check/orders.sh'), /check\/LegionHarness\.cs/);
   assert.match(read('check/OrdersHarness.cs'), /Section\("legion feed \(0\.8\.0\)", LegionHarness\.Run\)/);
   for (const f of ['ChartBridgeLegion.cs', 'check/LegionHarness.cs']) assert.doesNotMatch(read(f), /[\u2013\u2014]/, f + ': no em or en dashes');
+  // the commands: a fixed list, never an order, a plan, a change or a cancel; ChartBridge's own handlers decide
+  assert.match(lg, /public static readonly string\[\] Commands = \{ "agentMode", "agentPick", "agentAccount", "agentStopAll", "agentFlattenOff", "accountGroup", "memberBench" \};/);
+  assert.match(lg, /if \(ChartBridgeGroups\.Handles\(type\)\) ChartBridgeGroups\.OnMessage\(page, type, full\);\n\s*else ChartBridgeAgents\.OnPageMessage\(page, type, full\);/);
+  // botsOnly: a page's new entry refused before the order path; exits go
+  assert.match(lg, /public static readonly string\[\] EntryTypes = \{ "order", "plan", "groupOrder" \};/);
+  assert.match(cb, /else if \(ChartBridgeLegion\.PageRefusal\(type\) != null\) client\.Send\([^\n]*\n\s*else if \(type == "auth" \|\| type == "order"/);
 });
 
 /* the review of 93 (NOTE 10): a pin test that returns early reads "ok"; that is how 0.6.20 lost this one. A ChartBridge version

@@ -18,6 +18,7 @@ public static class LegionHarness
     static readonly object Got = new object();
     static readonly List<string[]> Posts = new List<string[]>();   // path, token header, body
     static int answer = 200, delayMs = 0;
+    static string answerBody = null;
 
     static int Count() { lock (Got) return Posts.Count; }
     static string[] Last() { lock (Got) return Posts.Count > 0 ? Posts[Posts.Count - 1] : null; }
@@ -46,7 +47,7 @@ public static class LegionHarness
                 try
                 {
                     ctx.Response.StatusCode = answer;
-                    byte[] b = Encoding.UTF8.GetBytes("{\"ok\":" + (answer == 200 ? "true" : "false") + "}");
+                    byte[] b = Encoding.UTF8.GetBytes(answerBody ?? "{\"ok\":" + (answer == 200 ? "true" : "false") + "}");
                     ctx.Response.OutputStream.Write(b, 0, b.Length);
                     ctx.Response.Close();
                 }
@@ -88,10 +89,10 @@ public static class LegionHarness
             check(ChartBridgeLegion.DiagJson().Contains("\"state\":\"sent\"") && !ChartBridgeLegion.DiagJson().Contains("made-up-token"), "legion: /diag says sent and never carries the token");
 
             // the same state: only the heartbeat; a change: at once
-            clock += 1000;
-            check(!ChartBridgeLegion.MaybeSend(core), "legion: the same state 1 s later is not sent");
-            clock += 4000;
-            check(ChartBridgeLegion.MaybeSend(core) && WaitFor(() => Count() == 2, 3000) && Idle(), "legion: the same state 5 s after the last send is the heartbeat");
+            clock += 500;
+            check(!ChartBridgeLegion.MaybeSend(core), "legion: the same state half a second later is not sent");
+            clock += 500;
+            check(ChartBridgeLegion.MaybeSend(core) && WaitFor(() => Count() == 2, 3000) && Idle(), "legion: the same state 1 s after the last send is the heartbeat");
             clock += 1000;
             check(ChartBridgeLegion.MaybeSend(core.Replace("\"n\":1", "\"n\":2")) && WaitFor(() => Count() == 3, 3000) && Idle(), "legion: a changed state 1 s later is sent at once");
 
@@ -141,13 +142,60 @@ public static class LegionHarness
             bool nqFresh = ChartBridgeOrders.AgentFreshLast("NQ", ChartBridgeLegion.QuoteAgeMs, out nqLast), mnqFresh = ChartBridgeOrders.AgentFreshLast("MNQ", ChartBridgeLegion.QuoteAgeMs, out mnqLast);
             string want = "{\"NQ\":" + (nqFresh && nqLast > 0 ? CbJson.Num(nqLast) : "null") + ",\"MNQ\":" + (mnqFresh && mnqLast > 0 ? CbJson.Num(mnqLast) : "null") + "}";
             check(ChartBridgeLegion.QuotesJson() == want, "legion: the prices are ChartBridge's own last trade under a minute old, else null, never an old one: " + ChartBridgeLegion.QuotesJson());
+
+            // botsOnly: a page's new entry refused, every exit goes; off by default
+            check(!ChartBridgeLegion.BotsOnly && ChartBridgeLegion.PageRefusal("order") == null, "botsOnly: off by default, a page's order goes on to the order path");
+            check(ChartBridgeLegion.ReadConfig("botsOnly", "true") && ChartBridgeLegion.BotsOnly, "botsOnly = true is read");
+            check(ChartBridgeLegion.PageRefusal("order") != null && ChartBridgeLegion.PageRefusal("plan") != null && ChartBridgeLegion.PageRefusal("groupOrder") != null, "botsOnly: order, plan and groupOrder from a page are refused");
+            check(new[] { "flatten", "cancel", "cutHalf", "change", "merge", "auth", "groupPreview" }.All(t => ChartBridgeLegion.PageRefusal(t) == null), "botsOnly: every exit, a moved stop or target, the sign-in and a preview still go");
+            ChartBridgeLegion.ReadConfig("botsOnly", "false");
+            check(!ChartBridgeLegion.BotsOnly, "botsOnly = false is off");
+
+            // Legion's commands: the head, the fixed list, each id once, the cid its own id
+            List<string> seen = new List<string>();
+            ChartBridgeLegion.RunHook = (t, m) => { lock (seen) seen.Add(t + " " + m); };
+            check(ChartBridgeLegion.TakeAnswer("{\"ok\":true}") == 0 && ChartBridgeLegion.TakeAnswer("") == 0, "commands: an answer without the head carries none");
+            int took = ChartBridgeLegion.TakeAnswer("legion.commands/1\nL1\t{\"type\":\"agentMode\",\"agent\":\"lane1\",\"mode\":\"shadow\"}\nbad id!\t{\"type\":\"agentStopAll\"}\nL2\t{\"type\":\"order\",\"account\":\"SIM-L\"}\nL3\t{\"type\":\"agentStopAll\",\"cid\":\"x\"}\nL4\t{\"type\":\"agentStopAll\"}\n");
+            check(took == 4, "commands: four taken (a bad id skipped): " + took);
+            check(WaitFor(() => { lock (seen) return seen.Count == 2; }, 3000), "commands: two reach the handlers");
+            lock (seen)
+            {
+                check(seen.Contains("agentMode {\"type\":\"agentMode\",\"agent\":\"lane1\",\"mode\":\"shadow\",\"cid\":\"L1\"}"), "commands: a bot's mode, its cid the command's id: " + string.Join(" | ", seen));
+                check(seen.Contains("agentStopAll {\"type\":\"agentStopAll\",\"cid\":\"L4\"}"), "commands: Stop all automation");
+            }
+            WaitFor(() => ChartBridgeLegion.AcksJson().Contains("\"L4\""), 3000);
+            string acks = ChartBridgeLegion.AcksJson();
+            check(acks.Contains("{\"id\":\"L2\",\"type\":\"order\",\"ok\":false,\"text\":\"not a Legion command: order\""), "commands: an order is never a Legion command: " + acks);
+            check(acks.Contains("{\"id\":\"L3\",\"type\":\"agentStopAll\",\"ok\":false,\"text\":\"a Legion command carries no cid of its own\""), "commands: a command with a cid of its own is refused");
+            check(ChartBridgeLegion.TakeAnswer("legion.commands/1\nL1\t{\"type\":\"agentMode\",\"agent\":\"lane1\",\"mode\":\"auto\"}") == 0, "commands: an id already run is never run again");
+            // the outcomes travel in the feed until one carrying them was taken
+            ChartBridgeLegion.Clear(); clock += 6000;
+            ChartBridgeLegion.RunHook = null;
+            ChartBridgeLegion.Run("R1", "{\"type\":\"agentStopAll\"}");   // the real handler, the agent channel off here: refused with its own words
+            string a1 = ChartBridgeLegion.AcksJson();
+            check(a1.Contains("\"id\":\"R1\"") && a1.Contains("\"ok\":false") && (a1.Contains("agent channel is off") || a1.Contains("trading is off")), "commands: the page's own handler decides, its refusal carried back: " + a1);
+            check(ChartBridgeLegion.MaybeSend(ChartBridgeLegion.Core("{}", "{}", new string[0], "{}")) && WaitFor(() => Count() >= 1, 3000) && Idle(), "commands: the next feed is sent");
+            check(Last()[2].Contains("\"acks\":[{\"id\":\"R1\"") && WaitFor(() => ChartBridgeLegion.AcksJson() == "[]", 3000), "commands: the feed carried the outcome, then it is dropped");
+            // Legion's answer with a command is run once
+            int before2 = Count();
+            answerBody = "legion.commands/1\nA1\t{\"type\":\"agentStopAll\"}\n";
+            clock += 6000;
+            ChartBridgeLegion.MaybeSend(ChartBridgeLegion.Core("{}", "{}", new string[0], "{}", "[]", "{}") + ",\"n\":9");
+            check(WaitFor(() => ChartBridgeLegion.AcksJson().Contains("\"A1\""), 3000), "commands: a command in Legion's answer runs: " + ChartBridgeLegion.AcksJson());
+            answerBody = null;
+            // a group's Type may be live (0.8.0)
+            System.Reflection.MethodInfo ft = typeof(ChartBridgeGroups).GetMethod("FileType", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            object[] args = { "live", null };
+            check((bool)ft.Invoke(null, args) && (string)args[1] == "live", "groups: a group's Type may be live");
+            object[] bad = { "personal", null };
+            check(!(bool)ft.Invoke(null, bad), "groups: any other Type is still refused");
         }
         finally
         {
             try { legion.Stop(); } catch (Exception) { }
             try { File.Delete(tokenFile); } catch (Exception) { }
             ChartBridgeLegion.NowMs = nowWas; ChartBridgeLegion.TimeoutMs = timeoutWas;
-            ChartBridgeLegion.ResetConfig(); ChartBridgeLegion.Clear();
+            ChartBridgeLegion.ResetConfig(); ChartBridgeLegion.Clear(); ChartBridgeLegion.RunHook = null;
         }
     }
 }

@@ -5623,7 +5623,7 @@ never shows a size the placement will not send.
 
 Off unless config.txt has `legion = http://<server>:8861` (Bot-Lab's Legion on the server; anything but `http://` or
 `https://` leaves it off). `legionTokenFile = <path>`: the file whose first line is this PC's token. Read only: nothing here
-places, changes or cancels an order, and nothing Legion answers is acted on.
+places, changes or cancels an order itself: Legion's commands (below) go through the page's own handlers.
 
 From the account timer (once a second), only when the state changed or 5 s passed since the last send (the heartbeat), one
 `POST <legion>/api/pc/feed`, `Content-Type: application/json`, header `X-Legion-Token: <token>`:
@@ -5635,6 +5635,18 @@ From the account timer (once a second), only when the state changed or 5 s passe
  "quotes":{"NQ":<last price under a minute old, else null>,"MNQ":<the same>},
  "at":<UTC ms>}
 ```
+
+The body also carries `"acks":[{"id","type","ok","text","at"}]` (the outcomes of Legion's commands, until a feed carrying
+them was taken) and `"botsOnly"`. The heartbeat is 1 s.
+
+**Legion's commands.** Legion's answer may be `text/plain`: the line `legion.commands/1`, then one command a line, `<id>`
+(1 to 40 letters, digits, `_`, `-`), a tab, and a page message of one of these types: `agentMode`, `agentPick`,
+`agentAccount`, `agentStopAll`, `agentFlattenOff`, `accountGroup`, `memberBench`, with no `cid` (ChartBridge sets the id
+as its cid). Each runs once, in order, through the page's own handler and its checks, as a signed-in v3 page of its own.
+Any other answer carries no command.
+
+**botsOnly** (config.txt, off by default): a page's `order`, `plan` and `groupOrder` are refused with
+`{"type":"reject","cid","reason"}` before the order path, and so are its `copier*` and `bot*` messages; every exit goes.
 
 A part that could not be read is `null` (`[]` for agents and fills, `{}` for quotes). One send at a time; 3 s time limit; a
 body over 4 MB is not sent. 401 or 403: refused, the token file is read again 30 s later. Anything else that fails: down, and
