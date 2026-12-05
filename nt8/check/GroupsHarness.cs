@@ -1487,8 +1487,8 @@ public static class GroupsHarness
         Flat(); Clear(); O(Order("SIM-A", "NQ", "\"side\":\"buy\",\"kind\":\"market\",\"qty\":1,\"bracket\":{\"stop\":20,\"target\":40}"));
         Order single = simA.Orders.Last();
         string singleFill = Fill("SIM-A", single, "nt-single-1");
-        Check(Rejection() == "" && ChartBridgeDecisions.Of(single) == null && !singleFill.Contains("decision") && singleFill.EndsWith(",\"order_id\":\"nt-single-1\"}"),
-              "DECISION: a single-account entry has none: its fill exactly as before (no decision_id key): " + singleFill);
+        Check(Rejection() == "" && ChartBridgeDecisions.Of(single) == null && !singleFill.Contains("decision") && singleFill.EndsWith(",\"order_id\":\"nt-single-1\",\"by\":\"page\"}"),
+              "DECISION: a single-account entry has none: its fill has no decision_id key (and, since 0.7.2, by page: the page placed it): " + singleFill);
         // only the member being placed on this thread: another account's order meanwhile (the copier's follower, say) is not noted
         ChartBridgeDecisions.Begin("d000000000001", "SIM-A");
         Order follower = new Order { Account = simC, Instrument = nq, Name = "CB#0f0f0f0f copy s20 t40" };

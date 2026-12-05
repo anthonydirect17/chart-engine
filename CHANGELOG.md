@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased (the reset build, in progress): ChartBridge 0.8.0, the feed to Legion (2026-12-05)
+
+ChartBridge 0.8.0 is the ChartBridge side of the reset build (Bot-Lab's Legion, Anthony 2026-12-05: one build, nothing left
+out). This first part is read only: it changes no order path. It is copied by the PC updater and needs F5 in NinjaTrader once
+flat, with the rest of the reset build. `live/COMPAT.json` `minChartBridge` stays 0.6.2.
+
+In plain words: Legion, the command page on the server, shows every trading PC's lanes, accounts and bots on one page. Each
+PC's ChartBridge now tells it what its own pages already see, once a second when something changed and every 5 seconds as a
+heartbeat, so a quiet PC and a dead one look different.
+
+- **The feed (`nt8/ChartBridgeLegion.cs`):** from the account timer, never NinjaTrader's event thread: the accounts message,
+  the groups message, every agent's strip and the bot's strip exactly as the pages get them, the fills of the last 24 hours
+  as the pages got them (at most 1000, newest kept), and the last NQ and MNQ prices (null when none is under a minute old),
+  as one `POST <legion>/api/pc/feed` (format `legion.pc/1`) with the PC's name (config.txt's `pc`, else the computer name).
+  One send at a time, 3 s time limit, at most 4 MB.
+- **config.txt:** `legion = http://<server>:8861` turns it on (off by default; anything but http or https leaves it off and
+  says so); `legionTokenFile` names the file whose first line is this PC's token, sent only in the `X-Legion-Token` header,
+  never logged, never on `/diag`, never in a message. A refused token (401 or 403) waits 30 s and the file is read again, so
+  a fixed file needs no restart. A missing file sends nothing and says so.
+- **`/diag` `legion`:** on, the address, the state (`off`, `sent`, `refused`, `down`) with why, the last good send, counts.
+  One Output line when the state changes, never one a second.
+- **Fills:** one listen-only line in the fills delivery (`ChartBridgeLegion.OnExec`), after the order path, the bot, the
+  agents and the Order Strategies, never in their way.
+- Nothing Legion answers is acted on in this part: the answer is read and dropped.
+- Tests: `nt8/check/LegionHarness.cs` (off, the address check, no token, the token in the header only, the heartbeat, a change
+  at once, a refusal and the file read again, a slow Legion, the timer's own build, the fills and the prices; in
+  `check/orders.sh`). The harness checks 0.7.2 left behind are brought up to it: the page's fill says `page`
+  (`AgentHarness`, `GroupsHarness`), and the 1-minute bars' version check reads 0.8.0 (`BarsHarness`).
+
 ## ChartBridge 0.7.2 and chart 1.67.2 (2026-12-04): a page entry's fill says it is Anthony's; the hover says why a fill has no tag
 
 ChartBridge 0.7.2 is copied by the PC updater and needs F5 in NinjaTrader once flat. The page part (the hover) needs no F5.

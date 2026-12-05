@@ -895,6 +895,7 @@ public static class OrdersHarness
         Section("order record (0.6.9)", RecordHarness.Run);   // 0.6.9: the order record to The Desk, every order type, the quotes at submission (check/RecordHarness.cs)
         Section("groups (0.5.8)", GroupsHarness.Run);   // 0.5.8: prop groups, one direction per group, the account numbers (check/GroupsHarness.cs)
         Section("copy gate (0.6.27, 0.6.28)", CopyGateHarness.Run);   // 0.6.27: /diag copyGate (0.6.28: listed accounts not Connected, the editor always said), what the PC updater asks before it copies a ChartBridge by itself (check/CopyGateHarness.cs)
+        Section("legion feed (0.8.0)", LegionHarness.Run);   // 0.8.0: the feed to Legion, read only (check/LegionHarness.cs)
 
         Console.WriteLine("== total: " + checks + " checks");
         Console.WriteLine(fails == 0 ? "ALL PASSED" : fails + " FAILED");

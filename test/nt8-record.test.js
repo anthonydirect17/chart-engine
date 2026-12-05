@@ -415,11 +415,52 @@ test('0.7.2: a page entry\'s fill says "page" to The Desk: every add-on file but
   for (const [f, h] of Object.entries(want)) assert.strictEqual(sha(read(f).replace(/\r/g, '')), h, f + ' is the 0.7.1 file');
 });
 
+test('0.8.0: the feed to Legion: every add-on file but ChartBridge.cs, ChartBridgeAccounts.cs and the new ChartBridgeLegion.cs is the 0.7.2 file byte for byte, the order path among them (while ChartBridge is 0.8.0)', () => {
+  if (!/public const string Version = "0\.8\.0";/.test(read('ChartBridge.cs'))) return;   // a later release may change them
+  const sha = t => crypto.createHash('sha256').update(t).digest('hex');
+  const want = {
+    'ChartBridgeAgents.cs': 'b463f87a26c91943724deba575f125143d41810b1212e03f2d9b446cc992a821',
+    'ChartBridgeBars.cs': '7a9de59769499d804767461f67f8442c7a44a04b8b8bfae8cf6f4879b5186664',
+    'ChartBridgeBot.cs': 'aab143da2f351ed1862a91606d3fed5c01a9d952db07aa411276cbea293dcd2a',
+    'ChartBridgeCopier.cs': '72e1782b10e6689de51cd2f39535c0791347ec363ffbca6dcf0d6fd83fe00412',
+    'ChartBridgeGroups.cs': '1138f5c1f86a3edcec6ca586c1d6589e1ad9f7e7f057a8910527a432cd4b5f94',
+    'ChartBridgeMerge.cs': 'c760c7b875ea5a318270958711107ac26faff88503323808f93e59bc37e1261a',
+    'ChartBridgeOrderRecord.cs': 'de33b77a1d774d2ce8d11a5f3a8e927f1ff085c7d8f47259ff6a542d18ccc1f1',
+    'ChartBridgeOrders.cs': '4e01b0f56f802dd9430d1689fb12cdcde3a5d886daf1d88f7971a986f5c09d16',
+    'ChartBridgePin.cs': '8c6b28abf30cc716b7175fa3c1fd4e1cb9ca0c9407a19a03357830028481e3eb',
+    'ChartBridgeStops.cs': 'f2d74c58a904a5ba448ca5ebceb05f25b01d55642ddfdf1323b0c7dbf95f5d3c',
+    'ChartBridgeStrategies.cs': '5540baeb3e1272a3a995cb2ff71330608e39351c2a636c2da451c435c59efffb',
+    'ChartBridgeTape.cs': 'b5150cf7dbea2244da11d49511d163b4666a2403b9e21ebd10ea44a25da87fd1',
+    'ChartBridgeTicks.cs': 'def1e998f0e49dda1287d5422a6375ea8152646f62e86bc0c34d34b219cb7851',
+    'ChartBridgeV3.cs': '4ea9774ee3d30e619d1b849965b68565c24eed8f276194deaf93ee23242261dc',
+  };
+  const addons = JSON.parse(read('install-files.json')).addons.map(f => f.replace(/^nt8\//, ''));
+  assert.deepStrictEqual(addons.filter(f => !want[f]).sort(), ['ChartBridge.cs', 'ChartBridgeAccounts.cs', 'ChartBridgeLegion.cs'], 'every add-on file is checked or named as changed');
+  for (const [f, h] of Object.entries(want)) assert.strictEqual(sha(read(f).replace(/\r/g, '')), h, f + ' is the 0.7.2 file');
+  // ChartBridgeAccounts.cs: the 0.7.2 file plus the one Legion line after the groups check
+  const acc = read('ChartBridgeAccounts.cs').replace(/\r/g, '');
+  const line = /\n {16}try \{ ChartBridgeLegion\.Tick\(all, now\); \} catch \(Exception ex\) \{ ChartBridgeServer\.Log\("Legion feed error: " \+ ex\.Message\); \}[^\n]*/;
+  assert.match(acc, line);
+  assert.strictEqual(sha(acc.replace(line, '')), '38322aaa361ae75af38b03fc47f3b6ac4e4088895bcedbeabe9944f9efa93d88', 'ChartBridgeAccounts.cs is the 0.7.2 file but the one Legion line');
+  // the feed never touches an order, and is read only at the fills
+  const lg = read('ChartBridgeLegion.cs');
+  assert.doesNotMatch(lg, /\.(Submit|Change|Cancel|Flatten|CreateOrder)\(|ChartBridgeOrders\.(Place|Submit|Flatten|Cancel)/);
+  assert.doesNotMatch(lg.replace(/\/\/[^\n]*/g, ''), /Log\([^)]*[Tt]oken\b[^)]*\btok\b/, 'the token is never logged');
+  const cb = read('ChartBridge.cs');
+  assert.match(cb, /try \{ ChartBridgeOrders\.StrategyExecution\(account, execOrder, orderId, time\); \} catch[^\n]*\n\s*try \{ ChartBridgeLegion\.OnExec\(json\); \} catch \(Exception\) \{ \}/, 'after the order path, the bot, the agents and the strategies');
+  assert.match(cb, /else if \(ChartBridgeLegion\.ReadConfig\(key, val\)\) \{ \}/);
+  assert.match(cb, /b\.Append\(",\\"legion\\":"\)\.Append\(ChartBridgeLegion\.DiagJson\(\)\);/);
+  for (const f of ['check/check.sh', 'check/orders.sh']) assert.match(read(f), /ChartBridgeStops\.cs check\/Nt8Stubs\.cs ChartBridgeLegion\.cs/);
+  assert.match(read('check/orders.sh'), /check\/LegionHarness\.cs/);
+  assert.match(read('check/OrdersHarness.cs'), /Section\("legion feed \(0\.8\.0\)", LegionHarness\.Run\)/);
+  for (const f of ['ChartBridgeLegion.cs', 'check/LegionHarness.cs']) assert.doesNotMatch(read(f), /[\u2013\u2014]/, f + ': no em or en dashes');
+});
+
 /* the review of 93 (NOTE 10): a pin test that returns early reads "ok"; that is how 0.6.20 lost this one. A ChartBridge version
    this file does not know now FAILS, so each release re-pins on purpose (add the version below with its listed changes). */
 test('the pin tests know this ChartBridge version (a new release re-pins on purpose)', () => {
   const v = (/public const string Version = "([0-9.]+)";/.exec(read('ChartBridge.cs')) || [])[1];
-  assert.ok(['0.6.19', '0.6.20', '0.6.21', '0.6.22', '0.6.23', '0.6.24', '0.6.25', '0.6.26', '0.6.27', '0.6.28', '0.7.0', '0.7.1', '0.7.2'].includes(v), 'ChartBridge ' + v + ' is not pinned here: re-pin test/nt8-record.test.js for it');
+  assert.ok(['0.6.19', '0.6.20', '0.6.21', '0.6.22', '0.6.23', '0.6.24', '0.6.25', '0.6.26', '0.6.27', '0.6.28', '0.7.0', '0.7.1', '0.7.2', '0.8.0'].includes(v), 'ChartBridge ' + v + ' is not pinned here: re-pin test/nt8-record.test.js for it');
 });
 
 test('0.6.19: the day\'s profit stop: only ChartBridgeAgents.cs changed; every other add-on file but ChartBridge.cs (its version) is the 0.6.18 file byte for byte, the groups and the order path included', () => {

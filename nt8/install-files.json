@@ -16,7 +16,8 @@
     "nt8/ChartBridgeAgents.cs",
     "nt8/ChartBridgeGroups.cs",
     "nt8/ChartBridgeStops.cs",
-    "nt8/ChartBridgeOrderRecord.cs"
+    "nt8/ChartBridgeOrderRecord.cs",
+    "nt8/ChartBridgeLegion.cs"
   ],
   "www": [
     { "from": "live/index.html", "to": "index.html" },

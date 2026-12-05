@@ -994,6 +994,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     TellNewlyListed();
                 }
                 try { ChartBridgeGroups.Tick(all, now); } catch (Exception ex) { ChartBridgeServer.Log("groups check error: " + ex.Message); }   // 0.5.8: the marks and the groups message
+                try { ChartBridgeLegion.Tick(all, now); } catch (Exception ex) { ChartBridgeServer.Log("Legion feed error: " + ex.Message); }   // 0.8.0: this PC's state to Legion (ChartBridgeLegion.cs), after the groups
             }
             finally { Interlocked.Exchange(ref ticking, 0); }
         }

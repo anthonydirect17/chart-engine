@@ -1433,8 +1433,8 @@ public static class AgentHarness
         Order copyOrder = simc.CreateOrder(mnq, OrderAction.Buy, OrderType.Market, OrderEntry.Manual, TimeInForce.Day, 1, 0, 0, "", "CB#32345678 copy 12345678", NinjaTrader.Core.Globals.MaxDate, null);
         copyOrder.OrderId = "NTC1"; lock (simc.Orders) simc.Orders.Add(copyOrder);
         string dp = DeskFill("Sim101", nq, "NTP1"), dn = DeskFill("Sim101", nq, "NOPE");
-        Check(dp == "{\"source\":\"nt8\",\"account\":\"Sim101\",\"instrument\":\"NQ 12-26\",\"root\":\"NQ\",\"side\":\"buy\",\"qty\":1,\"price\":25000,\"time_utc_ms\":" + dp.Split(new[] { "\"time_utc_ms\":" }, StringSplitOptions.None)[1].Split(',')[0] + ",\"exec_id\":\"E1\",\"order_id\":\"NTP1\"}" && !dn.Contains("\"by\""),
-              "the page's fill and an unknown order: no by, the rest exactly as before: " + dp);
+        Check(dp == "{\"source\":\"nt8\",\"account\":\"Sim101\",\"instrument\":\"NQ 12-26\",\"root\":\"NQ\",\"side\":\"buy\",\"qty\":1,\"price\":25000,\"time_utc_ms\":" + dp.Split(new[] { "\"time_utc_ms\":" }, StringSplitOptions.None)[1].Split(',')[0] + ",\"exec_id\":\"E1\",\"order_id\":\"NTP1\",\"by\":\"page\"}" && !dn.Contains("\"by\""),
+              "the page's fill: by page (0.7.2, Anthony 2026-12-04); an unknown order: no by; the rest exactly as before: " + dp);
         Check(DeskFill("Sim101", nq, "NTB1").EndsWith(",\"by\":\"bot\"}") && DeskFill("SIM-C", mnq, "NTC1").EndsWith(",\"by\":\"copier\"}"), "a bot fill: by bot; a copier fill: by copier");
         Check(!Last(page, "exec").Contains("\"by\""), "the page's exec message is unchanged (no by)");
         pageOrder.OrderState = OrderState.Cancelled; botOrder.OrderState = OrderState.Cancelled; copyOrder.OrderState = OrderState.Cancelled;

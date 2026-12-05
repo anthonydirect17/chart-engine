@@ -5619,6 +5619,28 @@ hidden as before.
 `accountChecks` off, not in `tradeAccounts`) now sits out the preview with that reason, as the entry then refuses it, so a preview
 never shows a size the placement will not send.
 
+### The feed to Legion (0.8.0)
+
+Off unless config.txt has `legion = http://<server>:8861` (Bot-Lab's Legion on the server; anything but `http://` or
+`https://` leaves it off). `legionTokenFile = <path>`: the file whose first line is this PC's token. Read only: nothing here
+places, changes or cancels an order, and nothing Legion answers is acted on.
+
+From the account timer (once a second), only when the state changed or 5 s passed since the last send (the heartbeat), one
+`POST <legion>/api/pc/feed`, `Content-Type: application/json`, header `X-Legion-Token: <token>`:
+
+```
+{"format":"legion.pc/1","pc":"<config.txt pc, else the computer name>","version":"0.8.0",
+ "accounts":<the accounts message>,"groups":<the groups message>,"agents":[<each agent's strip>],"bot":<the bot's strip>,
+ "fills":[<each exec message of the last 24 hours, oldest first, at most 1000>],
+ "quotes":{"NQ":<last price under a minute old, else null>,"MNQ":<the same>},
+ "at":<UTC ms>}
+```
+
+A part that could not be read is `null` (`[]` for agents and fills, `{}` for quotes). One send at a time; 3 s time limit; a
+body over 4 MB is not sent. 401 or 403: refused, the token file is read again 30 s later. Anything else that fails: down, and
+the same state is sent again at the next tick. `/diag` `legion`: `{"on","url","state","why","lastOk","sent","failed"}`
+(never the token).
+
 ### Tape timing and new `/diag` counters
 
 The tape counters and the hardening counters are built and documented in "0.4.0 hardening and markets" above (`/diag`
