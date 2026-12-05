@@ -920,8 +920,6 @@ function tmessage(m) {
       /* release 1: the ticket has its hello above; each tab hears it inside its own guard */
       if (botDesk) startGuard('Bot tab', () => botDesk.hello(m));        // 1.16.0: the Bot tab says what an older ChartBridge lacks
       if (agentDesk) startGuard('Agent tab', () => agentDesk.hello(m));  // 1.17.0: the Agent tab too (agents need ChartBridge 0.5.0)
-      /* plan step 3.2: Legion is its own page (legion.html); its link is offered with a ChartBridge that speaks v3 */
-      if ($('wsLegion')) $('wsLegion').hidden = !(Array.isArray(m.features) && m.features.includes('v3'));
       return;
     case 'execs': tfills.clear(); for (const f of m.list || []) if (f && f.id) tfills.set(f.account + '|' + f.id, f); renderOrders(); return;
     case 'pcClock': pcClock = pcClockOf(m); syncStats(); return;   // 1.24.0: a new check of this PC's clock (every 5 minutes)
@@ -2901,8 +2899,8 @@ function mountAgentsStrip(v) {
     pv: r => (instruments[r] && +instruments[r].pointValue > 0 ? +instruments[r].pointValue : null),
     bars: () => { const x = quoteOf('NQ'); return x && x.bars.length ? { root: 'NQ', name: x.name, bars: x.bars } : null; },
     mine: () => myEntries(),
-    openLeague: () => openLegion('colosseum', ''),
-    openAgent: id => { if (agentDesk) agentDesk.choose(id); openLegion('cohorts', 'praetorian', id); },   // Praetorian's Agent desk is on Legion, on him
+    openLeague: () => note('Shadow league has been retired', false),
+    openAgent: id => { if (agentDesk) agentDesk.choose(id); openAgentWindow(); },   // Praetorian's Agent tab is kept in agent.html
     bot: () => (botDesk && botDesk.glance ? botDesk.glance() : null),
     openBot: () => { if (botDesk) botDesk.showTab(true); else note('The Bot tab did not start: reload this window', true); },
   });
@@ -3828,15 +3826,11 @@ function startAgent() {
   agentDesk = window.AgentDesk.create({ keys: false, v3: praetorianLink, headers: () => (PIN ? PIN.headers() : {}), feed: hub, storage: store, storagePrefix: PREFIX,
     els: { view: $('agView') }, tradingKeys: () => HK, copilotKeys: () => (DS.on && DS.hk ? DS.hk : null),
     openBot: () => { if (botDesk) botDesk.showTab(true); },        // "Bot: 1 proposal" in the corner line: the Bot tab answers it
-    openAgent: id => openLegion('cohorts', 'praetorian', id) });   // a name in the corner line: Praetorian on Legion, on that trader
+    openAgent: id => { if (agentDesk) agentDesk.choose(id); openAgentWindow(); } });
 }
-/* plan step 3.2: Legion's own page, in its own window (one window, reused), on the tab named; the chart page's old ?tab= words
-   land there by Legion's own mapping (LegionCore.tabFrom) */
-const LEGION_TABS = ['legion', 'fleet', 'league', 'colosseum', 'agent', 'praetorian'];
 const PR_SIDE_KEY = 'live-praetorian-side-v1';   // 1.51.0: Praetorian's side used last, 'bot' or 'agent' (a convenience in this browser)
-function openLegion(tab, sub, agent) {
-  const q = new URLSearchParams(); if (tab) q.set('tab', tab); if (sub) q.set('sub', sub); if (agent) q.set('agent', agent);
-  try { window.open('legion.html?' + q.toString(), 'legion'); } catch (e) { note('Legion did not open: open legion.html from this PC', true); }
+function openAgentWindow() {
+  try { window.open('agent.html', 'agent'); } catch (e) { note('Agent window did not open: open agent.html from this PC', true); }
 }
 /* 1.50.0 (the top tabs: Chart, Legion, Colosseum, Praetorian): Chart is pressed while no tab covers the grid, and a click on it
    closes whichever tab is open (the same calls a layout tab makes). It reads the tabs' own body classes, so a tab that opens or
@@ -3846,7 +3840,7 @@ const tabCovering = () => TAB_CLASSES.some(c => document.body.classList.contains
 function closeTabs() { if (botDesk && botDesk.shown()) botDesk.showTab(false); }
 /* the row shows only while another tab is offered: alone, Chart would mean nothing and take the top bar's room (the status
    line and its clock warning, test/workspace-smoke.mjs at 1366 px) */
-const OTHER_TABS = ['wsBotTab', 'wsLegion'];   // plan step 3.2: the Bot tab, and the link to Legion's own page
+const OTHER_TABS = ['wsBotTab'];   // the Bot tab is the remaining top tab on the chart page
 function syncChartTab() {
   const b = $('wsChartTab'), v = String(!tabCovering());
   if (b && b.getAttribute('aria-pressed') !== v) b.setAttribute('aria-pressed', v);
@@ -3878,13 +3872,9 @@ function autoTake() {
   if (!link || !locks || holds() || !panels.some(p => p.type === 'ticket')) return;
   link.take().then(r => { if (r === 'held') { TK.published = ''; linkChanged(); } });
 }
-/* plan step 3.2: an old address of a tab that moved (?tab=legion, league or colosseum with its day, agent, praetorian) opens Legion's
-   own page with the same query: LegionCore.tabFrom maps each word to its tab there. Nothing on the chart page starts first. */
 const movedTab = String(new URLSearchParams(location.search).get('tab') || '').toLowerCase();
-/* the R12 review, N4: an old ?tab=praetorian opens the side used last, as 1.51.0 did: the Bot tab here when that was the Bot (kept
-   in this browser: the Bot tab writes it here, Legion's Praetorian side writes the Agent), else Praetorian on Legion */
-const prBotLast = movedTab === 'praetorian' && store.getItem(PR_SIDE_KEY) === 'bot' && !new URLSearchParams(location.search).has('agent');   // a trader named: Legion, on him
+/* keep the ?tab=praetorian -> bot preference shortcut when the Bot side was used last */
+const prBotLast = movedTab === 'praetorian' && store.getItem(PR_SIDE_KEY) === 'bot' && !new URLSearchParams(location.search).has('agent');
 if (prBotLast) { try { const q = new URLSearchParams(location.search); q.set('tab', 'bot'); history.replaceState(null, '', location.pathname + '?' + q.toString() + location.hash); } catch (e) { /* a file page */ } }
-if (LEGION_TABS.includes(movedTab) && !prBotLast) location.replace('legion.html' + location.search + location.hash);
-else if (PIN) PIN.gate().then(start); else start();
+if (PIN) PIN.gate().then(start); else start();
 });

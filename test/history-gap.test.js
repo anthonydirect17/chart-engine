@@ -19,16 +19,12 @@ test('1.38.1: the page says a LOADING that waits, shows no hole notice (Anthony:
   assert.doesNotMatch(cs, /AfterReady\(|Status\("warn"/, 'ChartBridge sends no hole or time-limit status to the page (review of 0.6.8, item 4)');
   assert.match(cs, /if \(L\.Hole != null\) HistoryNote\(L\.Root, "history ends early: "/, 'the hole is recorded: /diag and history.log');
   assert.doesNotMatch(live, /sessionStorage/, 'no sessionStorage bar cache (Anthony\'s instruction)');
-  for (const f of ['live/live.js', 'live/league.js', 'live/agents-sky.js', 'live/agents-strip.js', 'live/workspace.js', 'nt8/ChartBridge.cs', 'nt8/PROTOCOL.md', 'nt8/check/GapHarness.cs', 'test/history-gap.test.js', 'test/fake-bridge.mjs', 'CHANGELOG.md'])
+  for (const f of ['live/live.js', 'live/agents-sky.js', 'live/agents-strip.js', 'live/workspace.js', 'nt8/ChartBridge.cs', 'nt8/PROTOCOL.md', 'nt8/check/GapHarness.cs', 'test/history-gap.test.js', 'test/fake-bridge.mjs', 'CHANGELOG.md'])
     assert.doesNotMatch(read(f), /[\u2013\u2014]/, f + ': no em or en dashes');
 });
 
-test('1.38.1 (Anthony 2026-10-23): the Drone sky is NQ 1 min; the seats\' MNQ prices drawn unconverted (1.57.0: no League chart now)', () => {
-  const lg = read('live/league.js');
-  assert.match(lg, /root: 'NQ', busy: false[,}]/);
-  assert.doesNotMatch(lg, /ChartLive\.mount/, '1.57.0 (Anthony 2026-11-13): the Colosseum has no chart of its own');
+test('1.38.1 (Anthony 2026-10-23): the Drone sky is NQ 1 min (1.57.0: no League chart now)', () => {
   assert.equal(LP.daysFor('m1'), 5);
-  assert.match(lg, /const ROOTS = \['MNQ', 'NQ'\];/, 'the marks draw on NQ and MNQ charts at their own prices');
   const sky = read('live/agents-sky.js');
   assert.match(sky, /ctx\.fillText\(fit\(SKY_ROOT \+ ' ' \+ fmtPx\(last\)/, 'the sky\'s price label says NQ');
   assert.doesNotMatch(sky, /'MNQ ' \+|Waiting for MNQ|watching MNQ/);
