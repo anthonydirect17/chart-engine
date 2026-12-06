@@ -181,9 +181,9 @@ public static class LegionHarness
             check(ChartBridgeLegion.AckOk(null, "Stop all: 2 stopped") && !ChartBridgeLegion.AckOk(null, "Stop all: 2 stopped. FAILED, stop it on Legion's Cohorts now: lane9")
                   && !ChartBridgeLegion.AckOk("refused", null) && ChartBridgeLegion.AckOk(null, null), "commands: a press's FAILED answer is not ok");
             check(ChartBridgeLegion.RunningPage == null, "commands: no page is among the clients outside a command");
-            int before = ChartBridgeServer.AllClients().Count;
+            int pagesBefore = ChartBridgeServer.AllClients().Count;
             ChartBridgeLegion.RunningPage = new ChartBridgeClient(null, -42);
-            check(ChartBridgeServer.AllClients().Count == before + 1, "commands: a running command's page hears every trader page's messages");
+            check(ChartBridgeServer.AllClients().Count == pagesBefore + 1, "commands: a running command's page hears every trader page's messages");
             ChartBridgeLegion.RunningPage = null;
             // the outcomes travel in the feed until one carrying them was taken
             ChartBridgeLegion.Clear(); clock += 6000;
