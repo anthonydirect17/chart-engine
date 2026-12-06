@@ -232,7 +232,8 @@ test('the page: Agents in + Add panel, one a layout, installed, read only, no da
   assert.doesNotMatch(ws, /chart-league/, 'the chart page never asks The Desk for the league');
   assert.match(read('live/agents-sky.js'), /reach\.problem \|\| \(o\.league === false \? '' :/, 'the sky says nothing of the league where none is read');
   assert.equal((ws.match(/chart-league/g) || []).length, 0, 'the chart page no longer asks The Desk for the league');
-  assert.match(ws, /openLeague: \(\) => note\('Shadow league has been retired', false\)/, 'retired league shows a plain note');
+  assert.doesNotMatch(ws, /openLeague|Shadow league has been retired/, 'dead shadow-league handler is removed from workspace.js');
+  assert.doesNotMatch(src, /Open the Colosseum/, 'agents-strip no longer renders a shadow-league open button');
   /* review: one fills read a tick for every agent */
   assert.match(ws, /agents: \(\) => \(agentDesk && agentDesk\.glances \? agentDesk\.glances\(\)/, 'the strip asks for every agent\'s glance at once');
   assert.match(read('live/agent.js'), /glances: \(\) => \{ const f = fillsDay\(\), r = risksDay\(\); return agents\.ids\(\)\.map\(id => glanceOf\(id, f, r\)\)/, 'one read of the day\'s fills for all');
@@ -240,6 +241,7 @@ test('the page: Agents in + Add panel, one a layout, installed, read only, no da
   assert.ok(html.indexOf('<script src="agents-strip.js"></script>') < html.indexOf('<script src="agents-sky.js"></script>') && html.indexOf('<script src="agents-sky.js"></script>') < html.indexOf('<script src="workspace.js"></script>'));
   assert.ok(files.www.some(x => x.from === 'live/agents-sky.js' && x.to === 'agents-sky.js'), 'agents-sky.js installed');
   const sky = read('live/agents-sky.js');
+  assert.doesNotMatch(sky, /openLeague/, 'agents-sky no longer calls openLeague');
   assert.doesNotMatch(sky, /\.send\(|\.post\(|fetch\(|new WebSocket|method: ?'(POST|PUT)'|type: ?'(order|change|cancel|flatten|plan|agent[A-Z]\w*)'/, 'the sky reads only: no request, no socket, no message');
   assert.doesNotMatch(sky, /setInterval/, 'no poller of its own: the workspace renders it once a second');
   assert.match(sky, /const FPS = 30, CALM_FPS = 15/, 'at most 30 frames a second, 15 calm');

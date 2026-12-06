@@ -2868,7 +2868,7 @@ if (typeof MutationObserver === 'function' && $('wsBotTab')) new MutationObserve
    the Agent tab's own state (agentDesk.glance), the bot from the Bot desk's, NQ's price and its minute bars from the NQ quote line
    (1.38.1, Anthony 2026-10-23: his charts are NQ, so the line his NQ 1 min chart already loaded; the seats' MNQ marks are drawn
    at their prices on it, the same index), Anthony's own entries from the order connection's fills on the ticket's account.
-   Hover a drone for its card; a click opens the League tab, the Agent tab or the Bot view. */
+   Hover a drone for its card; a click opens the Agent tab or the Bot view. */
 const stripViews = () => [...views.values()].filter(v => v.panel.type === 'agents' && v.strip);
 /** Anthony's entries today (read only): the fills on the order ticket's account (a group's first member), NQ and MNQ (one price) */
 function myEntries() {
@@ -2899,7 +2899,6 @@ function mountAgentsStrip(v) {
     pv: r => (instruments[r] && +instruments[r].pointValue > 0 ? +instruments[r].pointValue : null),
     bars: () => { const x = quoteOf('NQ'); return x && x.bars.length ? { root: 'NQ', name: x.name, bars: x.bars } : null; },
     mine: () => myEntries(),
-    openLeague: () => note('Shadow league has been retired', false),
     openAgent: id => { if (agentDesk) agentDesk.choose(id); openAgentWindow(); },   // Praetorian's Agent tab is kept in agent.html
     bot: () => (botDesk && botDesk.glance ? botDesk.glance() : null),
     openBot: () => { if (botDesk) botDesk.showTab(true); else note('The Bot tab did not start: reload this window', true); },
