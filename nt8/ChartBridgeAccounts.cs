@@ -1202,6 +1202,7 @@ namespace NinjaTrader.NinjaScript.AddOns
              .Append(",\"realizedToday\":").Append(Money(realized))
              .Append(",\"unrealized\":").Append(Money(unrealized))
              .Append(",\"positions\":[").Append(a != null ? PositionsJson(a) : "").Append(']')
+             .Append(a != null ? ChartBridgeLegion.BracketField(a) : "")
              .Append(",\"roomDrawdown\":").Append(Money(room))
              .Append(",\"roomDrawdownWhy\":").Append(room.HasValue ? "null" : CbJson.Str(ddWhy))
              .Append(",\"roomDailyLoss\":null")

@@ -415,7 +415,7 @@ test('0.7.2: a page entry\'s fill says "page" to The Desk: every add-on file but
   for (const [f, h] of Object.entries(want)) assert.strictEqual(sha(read(f).replace(/\r/g, '')), h, f + ' is the 0.7.1 file');
 });
 
-test('0.8.0: the feed to Legion and its commands: every add-on file but ChartBridge.cs, ChartBridgeAccounts.cs, ChartBridgeGroups.cs and the new ChartBridgeLegion.cs is the 0.7.2 file byte for byte, the order path among them, but the two pinned below for Anthony\'s size and flat rulings (while ChartBridge is 0.8.0)', () => {
+test('0.8.0: the feed to Legion and its commands: every add-on file but ChartBridge.cs, ChartBridgeAccounts.cs (its bracket for Legion too), ChartBridgeGroups.cs and the new ChartBridgeLegion.cs is the 0.7.2 file byte for byte, the order path among them, but the two pinned below for Anthony\'s size and flat rulings (while ChartBridge is 0.8.0)', () => {
   if (!/public const string Version = "0\.8\.0";/.test(read('ChartBridge.cs'))) return;   // a later release may change them
   const sha = t => crypto.createHash('sha256').update(t).digest('hex');
   const want = {
@@ -448,7 +448,10 @@ test('0.8.0: the feed to Legion and its commands: every add-on file but ChartBri
   const acc = read('ChartBridgeAccounts.cs').replace(/\r/g, '');
   const line = /\n {16}try \{ ChartBridgeLegion\.Tick\(all, now\); \} catch \(Exception ex\) \{ ChartBridgeServer\.Log\("Legion feed error: " \+ ex\.Message\); \}[^\n]*/;
   assert.match(acc, line);
-  assert.strictEqual(sha(acc.replace(line, '')), '38322aaa361ae75af38b03fc47f3b6ac4e4088895bcedbeabe9944f9efa93d88', 'ChartBridgeAccounts.cs is the 0.7.2 file but the one Legion line');
+  // and the one call for the account's bracket (Legion's stop-to-target bar), which ChartBridgeLegion.cs makes, read only
+  const bracketCall = '\n             .Append(a != null ? ChartBridgeLegion.BracketField(a) : "")';
+  assert.ok(acc.includes(bracketCall), 'the bracket field\'s one call');
+  assert.strictEqual(sha(acc.replace(line, '').replace(bracketCall, '')), '38322aaa361ae75af38b03fc47f3b6ac4e4088895bcedbeabe9944f9efa93d88', 'ChartBridgeAccounts.cs is the 0.7.2 file but the one Legion line and the bracket call');
   // the feed never touches an order, and is read only at the fills
   const lg = read('ChartBridgeLegion.cs');
   assert.doesNotMatch(lg, /\.(Submit|Change|Cancel|Flatten|CreateOrder)\(|ChartBridgeOrders\.(Place|Submit|Flatten|Cancel)/);

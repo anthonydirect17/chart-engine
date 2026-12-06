@@ -267,6 +267,37 @@ namespace NinjaTrader.NinjaScript.AddOns
             lock (Sync) { lastCore = null; token = null; lastSentMs = double.NegativeInfinity; lastOkMs = double.NaN; refusedAtMs = double.NegativeInfinity; state = "off"; why = "config.txt names no legion"; sent = 0; failed = 0; }
         }
 
+        // 0.8.0 (Legion's account block, its stop-to-target bar): while the account holds one position on a served root, the
+        // working orders that protect it on that root: "bracket":{"stop":the nearest working stop (StopMarket or StopLimit, the
+        // side that closes it) or null,"target":the nearest working limit on that side beyond the average price, or null}.
+        // Left out when flat, when it holds more than one served position, or when its orders cannot be read. Reads only.
+        internal static string BracketField(Account a)
+        {
+            try
+            {
+                List<Position> ps;
+                lock (a.Positions) ps = a.Positions.ToList();
+                List<Position> held = ps.Where(p => p != null && p.Instrument != null && p.Quantity != 0 && p.MarketPosition != MarketPosition.Flat
+                                                    && ChartBridgeServer.RootFor(p.Instrument) != null).ToList();
+                if (held.Count != 1) return "";
+                Position pos = held[0];
+                string root = ChartBridgeServer.RootFor(pos.Instrument);
+                bool longPos = pos.MarketPosition == MarketPosition.Long;
+                List<Order> os;
+                lock (a.Orders) os = a.Orders.ToList();
+                List<Order> closing = os.Where(o => o != null && o.Instrument != null && ChartBridgeOrders.IsWorking(o.OrderState)
+                                                    && ChartBridgeServer.RootFor(o.Instrument) == root
+                                                    && ((o.OrderAction == OrderAction.Sell || o.OrderAction == OrderAction.SellShort) == longPos)).ToList();
+                List<Order> stops = closing.Where(o => (o.OrderType == OrderType.StopMarket || o.OrderType == OrderType.StopLimit) && o.StopPrice > 0).ToList();
+                List<Order> limits = closing.Where(o => o.OrderType == OrderType.Limit && o.LimitPrice > 0
+                                                        && (longPos ? o.LimitPrice > pos.AveragePrice : o.LimitPrice < pos.AveragePrice)).ToList();
+                string stop = stops.Count == 0 ? "null" : CbJson.Num(longPos ? stops.Max(o => o.StopPrice) : stops.Min(o => o.StopPrice));
+                string target = limits.Count == 0 ? "null" : CbJson.Num(longPos ? limits.Min(o => o.LimitPrice) : limits.Max(o => o.LimitPrice));
+                return ",\"bracket\":{\"stop\":" + stop + ",\"target\":" + target + "}";
+            }
+            catch (Exception) { return ""; }
+        }
+
         // The body Legion reads: format legion.pc/1. "at" is left out of the change check, so a quiet PC sends only its heartbeat.
         public static string Core(string accounts, string groups, IEnumerable<string> agents, string bot) { return Core(accounts, groups, agents, bot, "[]", "{}"); }
         public static string Core(string accounts, string groups, IEnumerable<string> agents, string bot, string fills, string quotes)
