@@ -2685,7 +2685,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     StartListening(cts.Token, 0);
                     ChartBridgeBars.Start();   // daily bars to The Desk, when bars = on (its own low-priority thread)
                     ChartBridgeTicks.Start();  // the NQ tick file, when bars = on and not tickFile = off (two low-priority threads of its own)
-                    ChartBridgeCopier.Start();   // 0.4.0 copier: when copier = on (its own thread and 1 s timer); starts stood down
+                    if (!ChartBridgeLegion.BotsOnly) ChartBridgeCopier.Start();   // 0.4.0 copier: when copier = on (its own thread and 1 s timer); starts stood down. 0.8.0: never on a botsOnly PC (the review: its off message is refused there, so it never starts)
                     try { ChartBridgeBranches.Poll(); } catch (Exception ex) { Log("daily reset error: " + ex.Message); }   // 0.6.3 (audit C1): a 17:00 ET reset missed while off runs now, once every branch is loaded
                     ChartBridgeClock.Start();    // 0.5.6: this PC's clock against a time server, every 5 minutes on its own thread (measures only)
                     return true;

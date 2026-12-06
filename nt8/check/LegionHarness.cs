@@ -168,6 +168,19 @@ public static class LegionHarness
             check(acks.Contains("{\"id\":\"L2\",\"type\":\"order\",\"ok\":false,\"text\":\"not a Legion command: order\""), "commands: an order is never a Legion command: " + acks);
             check(acks.Contains("{\"id\":\"L3\",\"type\":\"agentStopAll\",\"ok\":false,\"text\":\"a Legion command carries no cid of its own\""), "commands: a command with a cid of its own is refused");
             check(ChartBridgeLegion.TakeAnswer("legion.commands/1\nL1\t{\"type\":\"agentMode\",\"agent\":\"lane1\",\"mode\":\"auto\"}") == 0, "commands: an id already run is never run again");
+            // one at a time, in order, across answers (the review: a Stop never races an Arm sent before it)
+            lock (seen) seen.Clear();
+            List<string> order = new List<string>();
+            ChartBridgeLegion.RunHook = (t, m) => { Thread.Sleep(t == "agentMode" ? 150 : 0); lock (order) order.Add(t); };
+            ChartBridgeLegion.TakeAnswer("legion.commands/1\nO1\t{\"type\":\"agentMode\",\"agent\":\"lane1\",\"mode\":\"auto\"}");
+            ChartBridgeLegion.TakeAnswer("legion.commands/1\nO2\t{\"type\":\"agentStopAll\"}");
+            check(WaitFor(() => { lock (order) return order.Count == 2; }, 3000), "commands: both run");
+            lock (order) check(string.Join(",", order) == "agentMode,agentStopAll", "commands: the Arm sent first runs first, the Stop after it: " + string.Join(",", order));
+            ChartBridgeLegion.RunHook = (t, m) => { lock (seen) seen.Add(t + " " + m); };
+            // a press's own answer: its FAILED text makes the ack not ok (the review)
+            ChartBridgeLegion.OnPressStatus("P1", "Stop all: 2 stopped. FAILED, stop it on Legion's Cohorts now: lane9");
+            ChartBridgeLegion.OnPressStatus("bad id!", "x");
+            check(ChartBridgeLegion.PressTextFor("P1") != null && ChartBridgeLegion.PressTextFor("bad id!") == null, "commands: a press's answer kept by its cid only");
             // the outcomes travel in the feed until one carrying them was taken
             ChartBridgeLegion.Clear(); clock += 6000;
             ChartBridgeLegion.RunHook = null;

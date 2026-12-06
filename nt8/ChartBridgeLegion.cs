@@ -108,8 +108,39 @@ namespace NinjaTrader.NinjaScript.AddOns
                 }
                 todo.Add(new[] { id, msg });
             }
-            if (todo.Count > 0) Task.Run(() => { foreach (string[] c in todo) Run(c[0], c[1]); });
+            if (todo.Count == 0) return 0;
+            bool start;
+            lock (Pending) { foreach (string[] c in todo) Pending.Enqueue(c); start = !draining; draining = true; }
+            if (start) Task.Run((Action)Drain);
             return todo.Count;
+        }
+
+        // ONE AT A TIME, IN ORDER (the review: a Stop must never race an Arm sent before it): every answer's commands go into one
+        // queue, run by one worker until it is empty, so commands run in the order Legion sent them, across answers.
+        private static readonly Queue<string[]> Pending = new Queue<string[]>();
+        private static bool draining;
+        private static void Drain()
+        {
+            while (true)
+            {
+                string[] c;
+                lock (Pending)
+                {
+                    if (Pending.Count == 0) { draining = false; return; }
+                    c = Pending.Dequeue();
+                }
+                try { Run(c[0], c[1]); } catch (Exception ex) { ChartBridgeServer.Log("Legion command " + c[0] + ": " + ex.Message); }
+            }
+        }
+
+        // A press's own answer (Stop all, Kill all): its status line is sent to every trader page, so a command's page never sees it; kept here by
+        // its cid (the command's id) for Run to read. A text that names a failure ("FAILED") makes the command's ack not ok (the review).
+        private static readonly Dictionary<string, string> PressTexts = new Dictionary<string, string>(StringComparer.Ordinal);
+        public static string PressTextFor(string cid) { string t = null; lock (PressTexts) if (cid != null) PressTexts.TryGetValue(cid, out t); return t; }
+        public static void OnPressStatus(string cid, string text)
+        {
+            if (string.IsNullOrEmpty(cid) || !IdRx.IsMatch(cid)) return;
+            lock (PressTexts) { if (PressTexts.Count > KeepIds) PressTexts.Clear(); PressTexts[cid] = text ?? ""; }
         }
 
         // One command: its type from the fixed list, its cid the command's id (any cid it carries is refused), through the page's own handler.
@@ -149,7 +180,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                                 if (t == "reject" && reject == null) reject = Member(j, "reason") ?? "refused";
                                 else if (t == "status" && j.IndexOf(CbJson.Str(id), StringComparison.Ordinal) >= 0) status = Member(j, "text");
                             }
-                        ok = reject == null;
+                        if (status == null) { string pt; lock (PressTexts) if (PressTexts.TryGetValue(id, out pt)) { status = pt; PressTexts.Remove(id); } }
+                        ok = reject == null && (status == null || status.IndexOf("FAILED", StringComparison.Ordinal) < 0);
                         text = reject ?? status ?? "done";
                     }
                 }
@@ -231,6 +263,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             lock (Fills) Fills.Clear();
             lock (Acks) Acks.Clear();
             lock (RunSet) { RunSet.Clear(); RunIds.Clear(); }
+            lock (Pending) Pending.Clear();
+            lock (PressTexts) PressTexts.Clear();
             lock (Sync) { lastCore = null; token = null; lastSentMs = double.NegativeInfinity; lastOkMs = double.NaN; refusedAtMs = double.NegativeInfinity; state = "off"; why = "config.txt names no legion"; sent = 0; failed = 0; }
         }
 
