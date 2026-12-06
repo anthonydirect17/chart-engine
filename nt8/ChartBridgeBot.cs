@@ -23,7 +23,7 @@
 //     for arming (copilot, auto) and for every entry;
 //   rails (release 1, step 1.6b): fail closed: the size, trades a day, losing trades, the day's loss stop and the day's profit
 //     stop, all set on the Bot tab (bot-rails.txt); one missing, 0 or unreadable: no arming and no entry, each missing one
-//     named; the size is capped only by the hard ceiling (ChartBridgeAgents.HardCeiling: 2 minis, 20 micros, raised only by
+//     named; the size is capped only by the hard ceiling (ChartBridgeAgents.BotCeiling from 0.8.0: 2 minis, 20 micros, raised only by
 //     a new ChartBridge build), never by config.txt's maxQty; on the bot's root only (botRoot, default MNQ, or its
 //     micro/mini sibling set from the page); every entry needs a stop; the kill switch; one trade at a time;
 //   the day stops (release 1, step 1.6b, Anthony 2026-11-17 Q7 and 2026-11-18): realized plus open, checked every 500 ms and at
@@ -65,7 +65,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         // ---------------------------------------------------------- fixed rails (PROTOCOL.md "Bot channel", Rails)
         public const string DefaultAccount = ChartBridgeBranches.None;   // 0.5.7 (DECISION 2026-10-14e): None until Anthony chooses an account (botAccount); was Sim101
         // Release 1 (step 1.6b): no fixed size, trades or losses rail. Each is set on the Bot tab (botRails); these bound only what
-        // the page may type for the counts. The size's only bound is ChartBridgeAgents.HardCeiling (a code change to raise).
+        // the page may type for the counts. The size's only bound is ChartBridgeAgents.BotCeiling (0.8.0; HardCeiling before; a code change to raise).
         public const int RailCountMax = 100;
         public const int MaxActionsPerSecond = 10;        // gate 7 for the bot connection
         public const double SilenceMs = 5000, StripEveryMs = 1000, CheckEveryMs = 500;
@@ -383,7 +383,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             catch (Exception ex) { broken = "bot-rails.txt could not be read (" + ex.Message + ")"; }
             if (r != null && r != ConfigRoot && r != Sibling(ConfigRoot)) { Log("bot-rails.txt names root " + r + ", which is neither botRoot " + ConfigRoot + " nor its sibling: the bot trades " + ConfigRoot); r = null; }
             string root = r ?? ConfigRoot;
-            if (broken == null && z > ChartBridgeAgents.HardCeiling(root)) broken = "bot-rails.txt names size " + z + ", above the hard ceiling of " + ChartBridgeAgents.HardCeiling(root) + " for " + root;
+            if (broken == null && z > ChartBridgeAgents.BotCeiling(root)) broken = "bot-rails.txt names size " + z + ", above the hard ceiling of " + ChartBridgeAgents.BotCeiling(root) + " for " + root;
             if (broken != null) { Log(broken + ": no new bot entries until the rails are set again on the Bot tab or the file is deleted"); z = 0; t = 0; l = 0; dl = 0; dp = 0; }
             lock (Sync) { size = z; maxTrades = t; maxLosses = l; dayLoss = dl; dayProfit = dp; railRoot = r; railsBroken = broken == null ? null : broken + ": no new bot entries until the rails are set again on the Bot tab or the file is deleted"; }
         }
@@ -437,13 +437,13 @@ namespace NinjaTrader.NinjaScript.AddOns
         }
 
         // The size the bot trades on root: the Bot tab's, never above the hard ceiling (a ChartBridge constant). 0: not set.
-        public static int SizeFor(string root) { int z; lock (Sync) z = size; return Math.Min(z, ChartBridgeAgents.HardCeiling(root)); }
+        public static int SizeFor(string root) { int z; lock (Sync) z = size; return Math.Min(z, ChartBridgeAgents.BotCeiling(root)); }
 
         // Gate 3's cap for a bot entry (ChartBridgeOrders.PlaceOrderLocked): the Bot tab's size and the hard ceiling only;
         // config.txt's maxQty.<ROOT> caps the ticket and the copier, never the bot (Anthony 2026-11-18, "Bot tab + hard ceiling").
         public static int EntryCap(string root, out string why)
         {
-            int z, ceil = ChartBridgeAgents.HardCeiling(root);
+            int z, ceil = ChartBridgeAgents.BotCeiling(root);
             lock (Sync) z = size;
             why = "the bot's size on the Bot tab; the hard ceiling for " + root + " is " + ceil;
             return Math.Min(z, ceil);
@@ -1424,7 +1424,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (why == null && forAccount != null && forAccount != acct) why = "the bot's account changed from " + forAccount + " to " + acct + " after this proposal: nothing placed";
                 int qty;
                 lock (Sync) qty = size;
-                if (why == null && qty > ChartBridgeAgents.HardCeiling(root)) why = "the bot's size " + qty + " is above the hard ceiling of " + ChartBridgeAgents.HardCeiling(root) + " for " + root + ": set the rails again on the Bot tab";   // release 1 (1.6b): checked again at placement
+                if (why == null && qty > ChartBridgeAgents.BotCeiling(root)) why = "the bot's size " + qty + " is above the hard ceiling of " + ChartBridgeAgents.BotCeiling(root) + " for " + root + ": set the rails again on the Bot tab";   // release 1 (1.6b): checked again at placement
                 if (why == null && qty < 1) why = "the bot's size is not set (the Bot tab)";
                 if (why != null) { lock (Sync) nRefused++; return why; }
                 string text = "{\"type\":\"order\",\"account\":" + CbJson.Str(acct) + ",\"root\":\"" + root + "\",\"side\":\"" + s.Side + "\",\"kind\":\"" + s.Kind + "\",\"qty\":" + qty.ToString(CultureInfo.InvariantCulture) +
@@ -2309,7 +2309,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             string root = (S(d, "root") ?? "").ToUpperInvariant();
             if (root != ConfigRoot && root != Sibling(ConfigRoot)) return "root must be " + ConfigRoot + (Sibling(ConfigRoot) != null ? " or " + Sibling(ConfigRoot) : "") + " (botRoot and its micro/mini sibling)";
             if (ChartBridgeConfig.QuoteOnly(root) || ChartBridgeServer.InstrumentFor(root) == null) return "instrument " + root + " is not traded by ChartBridge";
-            int ceil = ChartBridgeAgents.HardCeiling(root);
+            int ceil = ChartBridgeAgents.BotCeiling(root);
             if (Whole(d, "size", out z) != 1 || z < 1 || z > ceil) return "size must be a whole number from 1 to " + ceil + " for " + root + " (the hard ceiling: 2 minis or 20 micros, raised only by a new ChartBridge build)";
             if (Whole(d, "maxTrades", out t) != 1 || t < 1 || t > RailCountMax) return "maxTrades must be a whole number from 1 to " + RailCountMax;
             if (Whole(d, "maxLosses", out l) != 1 || l < 1 || l > RailCountMax) return "maxLosses must be a whole number from 1 to " + RailCountMax;
@@ -2533,7 +2533,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                  .Append(",\"maxLosses\":").Append(maxLosses > 0 ? maxLosses.ToString(CultureInfo.InvariantCulture) : "null")
                  .Append(",\"maxQty\":").Append(size > 0 ? size.ToString(CultureInfo.InvariantCulture) : "null")   // release 1 (1.6b): the Bot tab's size (null: not set)
                  .Append(",\"size\":").Append(size > 0 ? size.ToString(CultureInfo.InvariantCulture) : "null")
-                 .Append(",\"hardCeiling\":").Append(ChartBridgeAgents.HardCeiling(root))
+                 .Append(",\"hardCeiling\":").Append(ChartBridgeAgents.BotCeiling(root))
                  .Append(",\"dayLoss\":").Append(dayLoss > 0 ? CbJson.Num(dayLoss) : "null")
                  .Append(",\"dayProfit\":").Append(dayProfit > 0 ? CbJson.Num(dayProfit) : "null")
                  .Append(",\"railsMissing\":[").Append(string.Join(",", MissingLocked().Select(x => CbJson.Str(x)))).Append(']')

@@ -415,13 +415,16 @@ test('0.7.2: a page entry\'s fill says "page" to The Desk: every add-on file but
   for (const [f, h] of Object.entries(want)) assert.strictEqual(sha(read(f).replace(/\r/g, '')), h, f + ' is the 0.7.1 file');
 });
 
-test('0.8.0: the feed to Legion and its commands: every add-on file but ChartBridge.cs, ChartBridgeAccounts.cs, ChartBridgeGroups.cs and the new ChartBridgeLegion.cs is the 0.7.2 file byte for byte, the order path among them (while ChartBridge is 0.8.0)', () => {
+test('0.8.0: the feed to Legion and its commands: every add-on file but ChartBridge.cs, ChartBridgeAccounts.cs, ChartBridgeGroups.cs and the new ChartBridgeLegion.cs is the 0.7.2 file byte for byte, the order path among them, but the two pinned below for Anthony\'s size and flat rulings (while ChartBridge is 0.8.0)', () => {
   if (!/public const string Version = "0\.8\.0";/.test(read('ChartBridge.cs'))) return;   // a later release may change them
   const sha = t => crypto.createHash('sha256').update(t).digest('hex');
   const want = {
-    'ChartBridgeAgents.cs': 'b463f87a26c91943724deba575f125143d41810b1212e03f2d9b446cc992a821',
+    // ChartBridgeAgents.cs and ChartBridgeBot.cs: 0.8.0's own (Anthony 2026-12-05, "A" and the 16:00 cutoff): the hard ceiling
+    // minis 4, micros 40 and the agents' shipped MNQ cap 40 (each account's firm limit decides below it); the personal bot's own
+    // BotCeiling and an agent's default size stay minis 2, micros 20; flatAt at the latest 16:00. Nothing else changed in them.
+    'ChartBridgeAgents.cs': 'bc9a0ae87cbb563a3c6c1830bfbf437d24cf13eb35795024d0344485a7089f4c',
     'ChartBridgeBars.cs': '7a9de59769499d804767461f67f8442c7a44a04b8b8bfae8cf6f4879b5186664',
-    'ChartBridgeBot.cs': 'aab143da2f351ed1862a91606d3fed5c01a9d952db07aa411276cbea293dcd2a',
+    'ChartBridgeBot.cs': '22cf279f67321db64029c8b647c913674cfc208809aac48f5b96911998d8777b',   // 0.8.0: HardCeiling read as BotCeiling (the same 2 and 20), nothing else
     'ChartBridgeCopier.cs': '72e1782b10e6689de51cd2f39535c0791347ec363ffbca6dcf0d6fd83fe00412',
     'ChartBridgeMerge.cs': 'c760c7b875ea5a318270958711107ac26faff88503323808f93e59bc37e1261a',
     'ChartBridgeOrderRecord.cs': 'de33b77a1d774d2ce8d11a5f3a8e927f1ff085c7d8f47259ff6a542d18ccc1f1',
@@ -440,7 +443,7 @@ test('0.8.0: the feed to Legion and its commands: every add-on file but ChartBri
     .replace('if (t == "eval" || t == "funded" || t == "live") { v = t; return true; } return false; }   // 0.8.0: live (a Live lane: Anthony\'s own sub account, set by hand; the lane rule never moves one)', 'if (t == "eval" || t == "funded") { v = t; return true; } return false; }')
     .replace('"accountType must be eval, funded, live or - (not set)"', '"accountType must be eval, funded or - (not set)"');
   assert.strictEqual(sha(grp), '1138f5c1f86a3edcec6ca586c1d6589e1ad9f7e7f057a8910527a432cd4b5f94', 'ChartBridgeGroups.cs is the 0.7.2 file but its two Type lines');
-  for (const [f, h] of Object.entries(want)) assert.strictEqual(sha(read(f).replace(/\r/g, '')), h, f + ' is the 0.7.2 file');
+  for (const [f, h] of Object.entries(want)) assert.strictEqual(sha(read(f).replace(/\r/g, '')), h, f + ' is the pinned file');
   // ChartBridgeAccounts.cs: the 0.7.2 file plus the one Legion line after the groups check
   const acc = read('ChartBridgeAccounts.cs').replace(/\r/g, '');
   const line = /\n {16}try \{ ChartBridgeLegion\.Tick\(all, now\); \} catch \(Exception ex\) \{ ChartBridgeServer\.Log\("Legion feed error: " \+ ex\.Message\); \}[^\n]*/;
@@ -459,7 +462,7 @@ test('0.8.0: the feed to Legion and its commands: every add-on file but ChartBri
   assert.match(read('check/OrdersHarness.cs'), /Section\("legion feed \(0\.8\.0\)", LegionHarness\.Run\)/);
   for (const f of ['ChartBridgeLegion.cs', 'check/LegionHarness.cs']) assert.doesNotMatch(read(f), /[\u2013\u2014]/, f + ': no em or en dashes');
   // the commands: a fixed list, never an order, a plan, a change or a cancel; ChartBridge's own handlers decide
-  assert.match(lg, /public static readonly string\[\] Commands = \{ "agentMode", "agentPick", "agentAccount", "agentStopAll", "agentFlattenOff", "accountGroup", "memberBench" \};/);
+  assert.match(lg, /public static readonly string\[\] Commands = \{ "agentMode", "agentPick", "agentAccount", "agentStopAll", "agentFlattenOff", "accountGroup", "memberBench", "agentRules", "groupSave" \};/);
   assert.match(lg, /if \(ChartBridgeGroups\.Handles\(type\)\) ChartBridgeGroups\.OnMessage\(page, type, full\);\n\s*else ChartBridgeAgents\.OnPageMessage\(page, type, full\);/);
   // botsOnly: a page's new entry refused before the order path; exits go
   assert.match(lg, /public static readonly string\[\] EntryTypes = \{ "order", "plan", "groupOrder" \};/);

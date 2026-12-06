@@ -3,14 +3,25 @@
 ## Unreleased (the reset build, in progress): ChartBridge 0.8.0, the feed to Legion (2026-12-05)
 
 ChartBridge 0.8.0 is the ChartBridge side of the reset build (Bot-Lab's Legion, Anthony 2026-12-05: one build, nothing left
-out). The order path itself is unchanged (`ChartBridgeOrders.cs` is the 0.7.2 file): Legion's controls reach it only through
-the page's own handlers and their checks. It is copied by the PC updater and needs F5 in NinjaTrader once
+out). `ChartBridgeOrders.cs` is the 0.7.2 file: Legion's controls reach the order path only through the page's own handlers
+and their checks. Two of Anthony's rulings of 2026-12-05 (Bot-Lab law 2.43, item 185) change an agent's limits, below. It is copied by the PC updater and needs F5 in NinjaTrader once
 flat, with the rest of the reset build. `live/COMPAT.json` `minChartBridge` stays 0.6.2.
 
 In plain words: Legion, the command page on the server, shows every trading PC's lanes, accounts and bots on one page. Each
 PC's ChartBridge now tells it what its own pages already see, once a second when something changed and every 5 seconds as a
 heartbeat, so a quiet PC and a dead one look different.
 
+- **The size ceiling (Anthony 2026-12-05, "I lean A"):** an agent's hard ceiling is 4 minis or 40 micros (2 and 20 before),
+  a backstop: each account's own firm limit (its group rules' max minis and micros, 10 micros one mini, checked on every
+  entry since 0.6.6) decides below it, so a 50K account trades the size its tests used. The agents' shipped MNQ cap is 40
+  (20 before). An agent's default size, with no maxQty line, stays 2 minis or 20 micros; the personal bot keeps its own
+  ceiling of 2 and 20 (`BotCeiling`). The chart page's Agent tab takes 1 to 4 and 1 to 40 (`live/agent-core.js`).
+- **16:00 is the hard cutoff (Anthony 2026-12-05):** an agent's flat time may be 16:00 at the latest (15:59 before), the
+  builds' own cutoff; anything later is refused, on the page and in ChartBridge.
+- **`agentRules` and `groupSave` are Legion commands:** Legion's Arm sends the build's own rules from its roster file (Bot-Lab
+  `specrunner/cbrules.py`, Anthony 2026-12-05: ChartBridge adopts the rules that come with the build), through the page's
+  own handler and every one of its checks, before the pick and Auto. `groupSave` makes a new lane (Legion sends a new group
+  only, named and typed eval, funded or live; Legion's add an account is the existing `accountGroup` with The Desk's rules).
 - **The feed (`nt8/ChartBridgeLegion.cs`):** from the account timer, never NinjaTrader's event thread: the accounts message,
   the groups message, every agent's strip and the bot's strip exactly as the pages get them, the fills of the last 24 hours
   as the pages got them (at most 1000, newest kept), and the last NQ and MNQ prices (null when none is under a minute old),

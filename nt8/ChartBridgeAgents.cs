@@ -14,7 +14,7 @@
 //     auto (placed); every start begins in shadow;
 //   plans: checks 1 to 12 of the contract, in that order, in every mode, and again at the moment of placing;
 //   entries: limit or stop-limit only, always with a stop and a target, at most the agent's maxQty and never above the hard
-//     ceiling (minis 2, micros 20: HardCeiling, a code change and a review to raise); one position and one entry at a time;
+//     ceiling (minis 4, micros 40 from 0.8.0, 2 and 20 before: HardCeiling, a code change and a review to raise); one position and one entry at a time;
 //   ChartBridge's own timers cancel an unfilled entry at its expiry and outside the entry window, and at flatAt cancel every
 //     working order of the agent on its account and roots, then close its position at market, even with the agent gone;
 //   heartbeat: 5 s of silence (or a disconnect, or no connection for 5 s after a start) cancels the agent's unfilled entries,
@@ -158,8 +158,30 @@ namespace NinjaTrader.NinjaScript.AddOns
     public static class ChartBridgeAgents
     {
         // The hard ceiling (PROTOCOL.md "Agent channel", the rule set): a ChartBridge constant. Raising it is a code change and
-        // a review. Minis 2, micros 20; a root with no ceiling here can never be an agent's root.
+        // a review. 0.8.0 (Anthony 2026-12-05, "A"): minis 4, micros 40, the backstop of the largest firm limit any account we
+        // trade has (a 50K's 4 minis); each account's own firm limit (its group rules' maxMinis and maxMicros, 10 micros one
+        // mini, ChartBridgeGroups.FirmMaxFor) decides below it on every entry. Before 0.8.0: minis 2, micros 20. A root with no
+        // ceiling here can never be an agent's root. The personal bot keeps its own (BotCeiling).
         public static int HardCeiling(string root)
+        {
+            switch ((root ?? "").ToUpperInvariant())
+            {
+                case "NQ": return 4;
+                case "ES": return 4;
+                case "MNQ": return 40;
+                case "MES": return 40;
+                default: return 0;
+            }
+        }
+
+        // 0.5.3 (Anthony, 2026-10-10): the agents' MNQ cap of 20 ships with ChartBridge, so any PC can run an agent at its full
+        // plan with nothing set by hand. For agent entries on MNQ it replaces config.txt's gate 3 cap: a maxQty.MNQ line caps the
+        // page, the bot and the copier only. 0: nothing ships for the root (it takes config.txt's cap, as the page's).
+        public static int ShippedConfigCap(string root) { return (root ?? "").ToUpperInvariant() == "MNQ" ? 40 : 0; }   // 0.8.0: 40, the hard ceiling (was 20)
+
+        // The personal bot's ceiling (release 1, 1.6b: "the size capped only by the hard ceiling (2 minis or 20 micros)"): kept at
+        // minis 2, micros 20 when 0.8.0 raised the agents' hard ceiling (Anthony 2026-12-05's "A" is for the lanes' bots).
+        public static int BotCeiling(string root)
         {
             switch ((root ?? "").ToUpperInvariant())
             {
@@ -170,11 +192,6 @@ namespace NinjaTrader.NinjaScript.AddOns
                 default: return 0;
             }
         }
-
-        // 0.5.3 (Anthony, 2026-10-10): the agents' MNQ cap of 20 ships with ChartBridge, so any PC can run an agent at its full
-        // plan with nothing set by hand. For agent entries on MNQ it replaces config.txt's gate 3 cap: a maxQty.MNQ line caps the
-        // page, the bot and the copier only. 0: nothing ships for the root (it takes config.txt's cap, as the page's).
-        public static int ShippedConfigCap(string root) { return (root ?? "").ToUpperInvariant() == "MNQ" ? 20 : 0; }
 
         // At config load, with agents on and a maxQty.MNQ line: said once, so the line is not read as the agents' cap.
         public static void NoteConfigCaps()
@@ -555,7 +572,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             return a == null ? 0 : Math.Min(HardCeiling(root), a.MaxQtyFor(root));
         }
         // 0.5.3 review: the words for the agent's cap that applied (rule: its maxQty for the root): its own rule (the Agent tab)
-        // when below the hard ceiling, else the hard ceiling (a rule is never above it, RulesProblem; with no line it is the ceiling).
+        // when below the hard ceiling, else the hard ceiling (a rule is never above it, RulesProblem; with no line it is DefaultQty from 0.8.0).
         public static string CapWords(string id, string root, int rule)
         {
             int ceil = HardCeiling(root);
@@ -1212,10 +1229,10 @@ namespace NinjaTrader.NinjaScript.AddOns
                 return new Rules { Roots = Roots.ToList(), MaxQty = new Dictionary<string, int>(MaxQty), EntryFrom = EntryFrom, EntryUntil = EntryUntil, FlatAt = FlatAt,
                                    MaxExpireSec = MaxExpireSec, MaxTrades = MaxTrades, MaxLosses = MaxLosses, MarketEntry = MarketEntry, NoTarget = NoTarget, StopEntry = StopEntry };
             }
-            // A root's maxQty: its line, else the hard ceiling (NQ 2 and MNQ 20 are the contract's defaults; ES 2, MES 20).
+            // A root's maxQty: its line, else DefaultQty (0.8.0; the hard ceiling before): NQ 2 and MNQ 20, the contract's defaults; ES 2, MES 20.
             public int QtyFor(string root) { int n; return MaxQty.TryGetValue(root ?? "", out n) ? n : DefaultQty(root); }
         }
-        public static int DefaultQty(string root) { return ChartBridgeAgents.HardCeiling(root); }   // NQ 2, MNQ 20 (the contract's defaults), ES 2, MES 20
+        public static int DefaultQty(string root) { return ChartBridgeAgents.BotCeiling(root); }   // NQ 2, MNQ 20 (the contract's defaults), ES 2, MES 20: unchanged by 0.8.0's higher ceiling
 
         public static string Hm(int minutes) { return (minutes / 60).ToString("00", CultureInfo.InvariantCulture) + ":" + (minutes % 60).ToString("00", CultureInfo.InvariantCulture); }
         public static int ParseHm(string s)
@@ -1228,7 +1245,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         // 0.5.2 (Anthony's rulings, 2026-10-08): the window is in session time, minutes since the 18:00 New York open, so 18:00 is
         // 0, 23:59 is 359, midnight is 360 and 17:00 (the break) is 1380. A window may start at 18:00 and run past midnight.
-        public const int SessionOpenMin = 18 * 60, LastFlatMin = 15 * 60 + 59;
+        public const int SessionOpenMin = 18 * 60, LastFlatMin = 16 * 60;   // 0.8.0 (Anthony 2026-12-05): flat at 16:00 at the latest, the builds' own cutoff (was 15:59)
         public static int Sm(int minuteOfDay) { return ((minuteOfDay - SessionOpenMin) % 1440 + 1440) % 1440; }
         // Seconds since the session's 18:00 open for a New York wall time (0 to 86399).
         public static double SessionSec(DateTime et) { double s = et.TimeOfDay.TotalSeconds - SessionOpenMin * 60; return s < 0 ? s + 86400 : s; }
@@ -1260,7 +1277,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         public static string WindowText(Rules r) { return Hm(r.EntryFrom) + " to " + Hm(r.EntryUntil) + " New York time"; }
 
         // Why a rule set is not allowed, or null (the page's agentRules and the rules file share it). 0.5.2: in session order,
-        // entryFrom before entryUntil before flatAt, flatAt at the latest 15:59 (the 17:00 to 18:00 break and 16:00 to 17:00 stay
+        // entryFrom before entryUntil before flatAt, flatAt at the latest 16:00 (0.8.0; 15:59 before) (the 17:00 to 18:00 break and 16:00 to 17:00 stay
         // out); both 09:45 to 15:00 flat 15:55 and 18:00 to 15:25 flat 15:55 are allowed.
         public static string RulesProblem(Rules r)
         {
@@ -1272,7 +1289,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (q < 1 || q > ChartBridgeAgents.HardCeiling(root)) return "maxQty for " + root + " must be from 1 to " + ChartBridgeAgents.HardCeiling(root) + " (the hard ceiling)";
             }
             if (r.Roots.Distinct().Count() != r.Roots.Count) return "roots names a root twice";
-            if (Sm(r.FlatAt) > Sm(LastFlatMin)) return "flatAt must be 15:59 at the latest (the session runs from 18:00 to 17:00 New York time)";
+            if (Sm(r.FlatAt) > Sm(LastFlatMin)) return "flatAt must be 16:00 at the latest (the session runs from 18:00 to 17:00 New York time)";
             if (Sm(r.EntryFrom) >= Sm(r.EntryUntil)) return "entryFrom must be before entryUntil in the session, which runs from 18:00 to 17:00 New York time (" + Hm(r.EntryFrom) + " to " + Hm(r.EntryUntil) + " goes the wrong way round)";
             if (Sm(r.FlatAt) <= Sm(r.EntryUntil)) return "flatAt must be after entryUntil in the session, which runs from 18:00 to 17:00 New York time";
             if (r.MaxExpireSec < 60 || r.MaxExpireSec > 1800) return "maxExpireSec must be from 60 to 1800";
@@ -2970,7 +2987,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             try
             {
                 List<string> lines = new List<string> { "# ChartBridge rules for agent " + Id + " (written by ChartBridge from the page's Agent tab; do not edit)",
-                    "# roots, maxQty.<ROOT> (1 to the hard ceiling: minis 2, micros 20), entryFrom, entryUntil, flatAt (New York time, in session order from 18:00), maxExpireSec, maxTrades, maxLosses",
+                    "# roots, maxQty.<ROOT> (1 to the hard ceiling: minis 4, micros 40), entryFrom, entryUntil, flatAt (New York time, in session order from 18:00), maxExpireSec, maxTrades, maxLosses",
                     "roots\t" + string.Join(",", r.Roots) };
                 foreach (string root in r.Roots) lines.Add("maxQty." + root + "\t" + r.QtyFor(root).ToString(CultureInfo.InvariantCulture));
                 lines.Add("entryFrom\t" + Hm(r.EntryFrom)); lines.Add("entryUntil\t" + Hm(r.EntryUntil)); lines.Add("flatAt\t" + Hm(r.FlatAt));

@@ -17,7 +17,7 @@
 // Legion's commands (the controls on its pages): Legion's answer to a feed may carry them, one a line after "legion.commands/1",
 // "<id>\t<message>", each message one a signed-in v3 page may send, from a fixed list (Commands): a bot's mode (Stop new trades is
 // Shadow, Resume and Arm are Auto naming the pick and its sha256), its pick, its lane (agentAccount), Stop all automation (Hold:
-// flatten and stop), Flatten and turn off, a member's lane or bench. Each runs through the page's own handler and every one of its
+// flatten and stop), Flatten and turn off, a member's lane or bench, a bot's rules (agentRules: the build's own, Arm), a new lane (groupSave). Each runs through the page's own handler and every one of its
 // checks, as a page of its own that lives for that one command; ChartBridge's own rules decide, never Legion. A command id is run
 // once (the last 500 kept). Its outcome (refused with why, or done with the status line it gave) goes back in the next feeds as
 // "acks" until a feed carrying it was taken.
@@ -76,7 +76,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         }
 
         // ---------------------------------------------------------- Legion's commands (the controls)
-        public static readonly string[] Commands = { "agentMode", "agentPick", "agentAccount", "agentStopAll", "agentFlattenOff", "accountGroup", "memberBench" };
+        public static readonly string[] Commands = { "agentMode", "agentPick", "agentAccount", "agentStopAll", "agentFlattenOff", "accountGroup", "memberBench", "agentRules", "groupSave" };   // Anthony 2026-12-05: agentRules, the build's own rules sent by Legion's Arm from its roster file; groupSave, a new lane (Legion sends a new group only)
         public const string CommandsHead = "legion.commands/1";
         public const int MaxCommands = 50, KeepIds = 500, MaxAcks = 100;
         private static readonly System.Text.RegularExpressions.Regex IdRx = new System.Text.RegularExpressions.Regex("^[A-Za-z0-9_-]{1,40}$");

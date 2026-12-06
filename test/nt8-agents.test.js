@@ -111,7 +111,8 @@ test('0.5.0 agents: the owner lock is in the one choke point for page, bot and a
 
 test('0.5.0 agents: the hard ceiling is a constant; the secret is never logged; every start is shadow', () => {
   const ceil = bodies(acode, 'HardCeiling');
-  assert.match(ceil, /case "NQ": return 2;\s*case "ES": return 2;\s*case "MNQ": return 20;\s*case "MES": return 20;\s*default: return 0;/);
+  assert.match(ceil, /case "NQ": return 4;\s*case "ES": return 4;\s*case "MNQ": return 40;\s*case "MES": return 40;\s*default: return 0;/);   // 0.8.0 (Anthony 2026-12-05, "A")
+  assert.match(bodies(acode, 'BotCeiling'), /case "NQ": return 2;\s*case "ES": return 2;\s*case "MNQ": return 20;\s*case "MES": return 20;\s*default: return 0;/, 'the personal bot keeps 2 and 20');
   assert.match(bodies(acode, 'CapFor'), /Math\.Min\(HardCeiling\(root\), a\.MaxQtyFor\(root\)\)/);
   assert.ok(!/Log\([^;]*\+\s*(secret|given|givenSecret|s)\b(?!\.)/.test(bodies(acode, 'LoadSecret')), 'the secret is never logged');
   assert.match(bodies(acode, 'SecretMatches'), /diff \|= s\[i\] \^ given\[i\];/);
@@ -121,7 +122,7 @@ test('0.5.0 agents: the hard ceiling is a constant; the secret is never logged; 
 });
 
 test('0.5.3 agents: the shipped MNQ cap of 20 is the agents\' own: maxQty.MNQ caps the page, the bot and the copier only', () => {
-  assert.match(bodies(acode, 'ShippedConfigCap'), /return \(root \?\? ""\)\.ToUpperInvariant\(\) == "MNQ" \? 20 : 0;/, 'MNQ 20; nothing ships for any other root');
+  assert.match(bodies(acode, 'ShippedConfigCap'), /return \(root \?\? ""\)\.ToUpperInvariant\(\) == "MNQ" \? 40 : 0;/, 'MNQ 40 (0.8.0; 20 before); nothing ships for any other root');
   assert.match(bodies(acode, 'AgentCap'), /int s = ChartBridgeAgents\.ShippedConfigCap\(root\); return s > 0 \? s : CapFor\(root\);/, 'MNQ never reads maxQty.MNQ; other roots as the page');
   assert.match(bodies(ocode, 'CapFor'), /return MaxQty\.TryGetValue\(root \?\? "", out n\) \? n : DefaultMaxQty;/, 'the page\'s, the bot\'s and the copier\'s cap is unchanged');
   assert.match(ocode, /public const int MaxActionsPerSecond = 10, DefaultMaxQty = 1;/);

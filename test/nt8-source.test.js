@@ -1119,7 +1119,9 @@ test('0.4.0 bot: on by default, the account Anthony chooses (None until then, 0.
   assert.ok(!/public const int MaxQty\b|MaxTradesLimit|MaxLossesLimit/.test(bcode), 'no fixed rail left');
   assert.match(bcode, /public const int RailCountMax = 100;/);
   assert.match(bodyOf(bcode, 'public static int EntryCap(string root, out string why)'), /return Math\.Min\(z, ceil\);/);
-  assert.match(bodyOf(bcode, 'public static int EntryCap(string root, out string why)'), /int z, ceil = ChartBridgeAgents\.HardCeiling\(root\);/);
+  // 0.8.0 (Anthony 2026-12-05): the bot's own ceiling (ChartBridgeAgents.BotCeiling: 2 minis, 20 micros, pinned in nt8-agents.test.js); the agents' HardCeiling rose to 4 and 40
+  assert.match(bodyOf(bcode, 'public static int EntryCap(string root, out string why)'), /int z, ceil = ChartBridgeAgents\.BotCeiling\(root\);/);
+  assert.ok(!/ChartBridgeAgents\.HardCeiling\(/.test(bcode), 'the bot never reads the agents\' hard ceiling (0.8.0)');
   assert.match(bcode, /public const double SilenceMs = 5000/);
   // never places, changes or flattens by itself: the only order calls are a cancel of a bot entry and the two ChartBridgeOrders entry points
   for (const re of [/\.Submit\s*\(/, /\.CreateOrder\s*\(/, /\.Change\s*\(/, /\.Flatten\s*\(/, /OrderAction\./, /\bAtm\w*\./]) assert.ok(!re.test(bcode), 'ChartBridgeBot.cs: ' + re);

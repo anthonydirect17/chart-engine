@@ -223,10 +223,11 @@ test('rules change: flat keys exactly as the contract (section 7), checked again
   assert.match(err({}), /Nothing to change/);
   assert.match(err({ roots: [] }), /at least one root/);
   assert.match(AC.rulesChange(a, form({ roots: ['ES'] }), { roots: ['NQ', 'MNQ'] }).error, /ES is not traded/);
-  assert.match(err({ maxQty: { NQ: '3', MNQ: '20' } }), /NQ must be a whole number from 1 to 2/);
-  assert.match(err({ maxQty: { NQ: '2', MNQ: '21' } }), /MNQ must be a whole number from 1 to 20/);
-  assert.match(err({ maxQty: { NQ: '0', MNQ: '20' } }), /from 1 to 2/);
-  assert.match(err({ maxQty: { NQ: '1.5', MNQ: '20' } }), /from 1 to 2/);
+  assert.match(err({ maxQty: { NQ: '5', MNQ: '20' } }), /NQ must be a whole number from 1 to 4/);   // ChartBridge 0.8.0: the ceiling 4 minis, 40 micros
+  assert.match(err({ maxQty: { NQ: '2', MNQ: '41' } }), /MNQ must be a whole number from 1 to 40/);
+  assert.ok(AC.rulesChange(a, form({ maxQty: { NQ: '4', MNQ: '40' } }), ctx).msg, '4 minis and 40 micros are allowed (0.8.0)');
+  assert.match(err({ maxQty: { NQ: '0', MNQ: '20' } }), /from 1 to 4/);
+  assert.match(err({ maxQty: { NQ: '1.5', MNQ: '20' } }), /from 1 to 4/);
   assert.ok(AC.rulesChange(a, form({ roots: ['MNQ'], maxQty: { NQ: '99', MNQ: '20' }, maxTrades: '5' }), ctx).msg, 'a root not chosen is not checked or sent');
   assert.equal(AC.rulesChange(a, form({ roots: ['MNQ'], maxTrades: '5' }), ctx).msg.maxQtyNQ, undefined);
   assert.match(err({ entryFrom: '9:45' }), /New York time/);
@@ -239,8 +240,8 @@ test('rules change: flat keys exactly as the contract (section 7), checked again
   assert.match(err({ entryFrom: '17:30', entryUntil: '15:25' }), /wrong way round/, 'the break is no start');
   assert.match(err({ entryFrom: '18:00', entryUntil: '15:25', flatAt: '18:30' }), /after new entries end/);
   assert.match(err({ flatAt: '15:00' }), /after new entries end/);
-  assert.match(err({ flatAt: '16:00' }), /15:59 at the latest/);
-  assert.ok(AC.rulesChange(a, form({ flatAt: '15:59' }), ctx).msg);
+  assert.match(err({ flatAt: '16:01' }), /16:00 at the latest/);   // ChartBridge 0.8.0: the builds' 16:00 cutoff
+  assert.ok(AC.rulesChange(a, form({ flatAt: '16:00' }), ctx).msg);
   assert.match(err({ maxExpireSec: '59' }), /from 60 to 1800/);
   assert.match(err({ maxExpireSec: '1801' }), /from 60 to 1800/);
   assert.ok(AC.rulesChange(a, form({ maxExpireSec: '60' }), ctx).msg);

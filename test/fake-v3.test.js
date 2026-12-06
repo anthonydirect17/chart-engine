@@ -875,14 +875,14 @@ test('agents: rules from the page (sections 3 and 7): every allowed value, saved
   const r = o => reasonOf(d.act(Object.assign({}, base, o)));
   assert.match(r({ roots: 'NQ,YM' }), /YM cannot be an agent's root/, 'a valid key set reaches the root check');
   assert.match(r({ roots: 'NQ,NQ' }), /twice/);
-  assert.match(r({ roots: 'NQ,MNQ', maxQtyNQ: 3 }), /maxQtyNQ must be a whole number from 1 to 2/);
-  assert.match(r({ maxQtyMNQ: 21 }), /from 1 to 20/);
+  assert.match(r({ roots: 'NQ,MNQ', maxQtyNQ: 5 }), /maxQtyNQ must be a whole number from 1 to 4/);   // 0.8.0: the ceiling 4 minis, 40 micros
+  assert.match(r({ maxQtyMNQ: 41 }), /from 1 to 40/);
   assert.match(r({ roots: 'MNQ' }), /maxQtyNQ is for a root not in roots/);
   assert.match(r({ entryFrom: '15:00', entryUntil: '10:00', flatAt: '15:55' }), /in the session, which runs from 18:00 to 17:00 New York time \(15:00 to 10:00 goes the wrong way round\)/);   // 0.5.2
   assert.match(r({ entryFrom: '9:45' }), /HH:MM/);
   assert.match(r({ entryUntil: '09:45' }), /before entryUntil/);
   assert.match(r({ flatAt: '11:30' }), /after entryUntil/);
-  assert.match(r({ flatAt: '16:00' }), /15:59 at the latest/);
+  assert.match(r({ flatAt: '16:01' }), /16:00 at the latest/);   // 0.8.0: the builds' 16:00 cutoff
   assert.match(r({ maxExpireSec: 59 }), /60 to 1800/);
   assert.match(r({ maxTrades: 51 }), /1 to 50/);
   assert.match(r({ maxLosses: 21 }), /1 to 20/);
@@ -1169,7 +1169,7 @@ test('as built 3: refused plans reach the pages at most once a second per agent;
   d.advance(1000);
   d.plan({ id: 'r9', qty: 99, riskDollars: 792 });
   const next = d.take('agentPlan')[0];
-  assert.match(next.result, /^refused: qty must be a whole number from 1 to 20 \(the hard ceiling of 20 for MNQ\) \(and 3 more refused plans in the second before, not shown\)$/);
+  assert.match(next.result, /^refused: qty must be a whole number from 1 to 20 \(agent demo's maxQty for MNQ\) \(and 3 more refused plans in the second before, not shown\)$/);   // 0.8.0: its default size 20 is under the ceiling of 40
   d.advance(1000); d.plan({ id: 'r10', qty: 99, riskDollars: 792 }); d.plan({ id: 'r11', qty: 99, riskDollars: 792 });
   d.advance(1000); d.plan({ id: 'r12', qty: 99, riskDollars: 792 });
   assert.match(d.take('agentPlan').pop().result, /\(and 1 more refused plan in the second before, not shown\)$/, 'one: "plan"');
@@ -1271,9 +1271,9 @@ test('as built: only a chosen account is the agent\'s; a clash stands the agent 
   d.act({ type: 'botAccount', account: 'EVAL-A' });
   d.act({ type: 'agentAccount', agent: 'demo', account: 'SIM-AG1' });
   assert.match(reasonOf(d.act({ type: 'botAccount', account: 'SIM-AG1' })), /agent demo's account/);
-  // rules: a chosen root's maxQty left out is its ceiling; a root not chosen takes only 0
+  // rules: a chosen root's maxQty left out is its ceiling (40 micros from 0.8.0); a root not chosen takes only 0
   assert.equal(reasonOf(d.act({ type: 'agentRules', agent: 'demo', roots: 'MNQ', maxQtyNQ: 0, entryFrom: '09:45', entryUntil: '15:00', flatAt: '15:55', maxExpireSec: 900, maxTrades: 0, maxLosses: 0 })), null);
-  assert.deepEqual(d.desk.agentMsg(d.desk.agents.get('demo')).rules.maxQty, { MNQ: 20 });
+  assert.deepEqual(d.desk.agentMsg(d.desk.agents.get('demo')).rules.maxQty, { MNQ: 40 });
   assert.deepEqual(d.desk.agentMsg(d.desk.agents.get('demo')).rules.roots, ['MNQ']);
   d.act({ type: 'agentRules', agent: 'demo', roots: 'NQ,MNQ', entryFrom: '09:45', entryUntil: '15:00', flatAt: '15:55', maxExpireSec: 1800, maxTrades: 0, maxLosses: 0 });
   // the skip carries every plan key; placed says the order and until when; check 3 and 4
@@ -1301,7 +1301,7 @@ test('as built: only a chosen account is the agent\'s; a clash stands the agent 
   assert.equal(x.agentTake('exec').length, 0, 'Anthony\'s fill on its account is not the agent\'s');
 });
 
-test('ChartBridge 0.5.3: an agent\'s MNQ cap is the shipped 20 whatever maxQty.MNQ says; the page keeps the line, or 1', async () => {
+test('ChartBridge 0.5.3: an agent\'s MNQ cap is the shipped one (20; 40 from 0.8.0) whatever maxQty.MNQ says; the page keeps the line, or 1', async () => {
   const d = await makeAgentDesk();
   d.desk.config.maxQty = { NQ: 2 };                                   // this PC's config.txt has no maxQty.MNQ line
   d.hello();
@@ -1318,7 +1318,7 @@ test('ChartBridge 0.5.3: an agent\'s MNQ cap is the shipped 20 whatever maxQty.M
   assert.equal(d.desk.pos('SIM-AG1', 'MNQ').qty, 15);
   assert.match(reasonOf(d.act({ type: 'order', cid: 'x25', account: 'SIM-AG1', root: 'MNQ', side: 'sell', kind: 'market', qty: 25 })), /^SIM-AG1 MNQ belongs to agent demo: use Flatten, or move its stop or target$/, 'more than the position is no exit: refused');
   assert.match(reasonOf(d.act({ type: 'order', cid: 'xb', account: 'SIM-AG1', root: 'MNQ', side: 'buy', kind: 'market', qty: 1 })), /^SIM-AG1 MNQ belongs to agent demo/, 'an add: refused');
-  assert.deepEqual(d.desk.orderCap({ account: 'SIM-AG1', root: 'MNQ', side: 'sell', kind: 'market', qty: 15 }), [20, 'an exit from agent demo\'s position: the hard ceiling of 20 for MNQ', true], 'an exit: the agent\'s cap, named');
+  assert.deepEqual(d.desk.orderCap({ account: 'SIM-AG1', root: 'MNQ', side: 'sell', kind: 'market', qty: 15 }), [20, 'an exit from agent demo\'s position: agent demo\'s maxQty for MNQ', true], 'an exit: the agent\'s cap, named (0.8.0: its default size 20, under the ceiling of 40)');
   assert.deepEqual(d.desk.orderCap({ account: 'Sim101', root: 'MNQ', side: 'sell', kind: 'market', qty: 1 }), [1, 'maxQty.MNQ in config.txt', false], 'any other order: the page\'s cap');
   assert.equal(reasonOf(d.act({ type: 'order', cid: 'x15', account: 'SIM-AG1', root: 'MNQ', side: 'sell', kind: 'market', qty: 15 })), null, 'and the rest: placed');
   assert.equal(d.desk.pos('SIM-AG1', 'MNQ').qty, 0, 'the agent is flat');
@@ -1355,7 +1355,7 @@ test('ChartBridge 0.5.3: an agent\'s MNQ cap is the shipped 20 whatever maxQty.M
   const f = await makeAgentDesk();
   f.desk.config.maxQty = { MNQ: 5, NQ: 2 };
   f.hello();
-  assert.match(f.plan({ qty: 21, riskDollars: 168 }).why, /^qty must be a whole number from 1 to 20 \(the hard ceiling of 20 for MNQ\)$/, 'refused only above 20, and the words name the hard ceiling (never maxQty.MNQ)');
+  assert.match(f.plan({ qty: 21, riskDollars: 168 }).why, /^qty must be a whole number from 1 to 20 \(agent demo's maxQty for MNQ\)$/, 'refused only above its own 20, and the words name its rule (never maxQty.MNQ; 0.8.0: the ceiling is 40)');
 });
 
 /* ======================================================================== ChartBridge 0.5.0 as built at agent-channel 4d4a81f
@@ -1607,7 +1607,7 @@ test('ChartBridge 0.5.2: the full-session window (18:00 to 15:25, flat 15:55) in
   const rules = { type: 'agentRules', cid: 'r', agent: 'demo', roots: 'NQ,MNQ', maxQtyNQ: 2, maxQtyMNQ: 20, entryFrom: '18:00', entryUntil: '15:25', flatAt: '15:55', maxExpireSec: 1800, maxTrades: 0, maxLosses: 0 };
   assert.equal(reasonOf(d.act(rules)), null, '18:00 to 15:25, flat 15:55 is accepted');
   assert.match(reasonOf(d.act(Object.assign({}, rules, { entryFrom: '15:30', entryUntil: '09:00' }))), /goes the wrong way round/);
-  assert.match(reasonOf(d.act(Object.assign({}, rules, { flatAt: '16:30' }))), /15:59 at the latest/);
+  assert.match(reasonOf(d.act(Object.assign({}, rules, { flatAt: '16:30' }))), /16:00 at the latest/);
   d.tick(25400);
   assert.match(d.plan({ price: 25390 }).why, /^the market is closed now/, '17:50: the break');
   let px = 25400;

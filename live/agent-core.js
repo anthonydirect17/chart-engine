@@ -48,9 +48,10 @@ const NOTE_NAME = { look: 'Look', thinking: 'Thinking', lesson: 'Lesson', notebo
 const PROPOSAL_STATES = ['open', 'accepted', 'rejected', 'withdrawn', 'not answered', 'expired'];
 /* the roots that have a size ceiling in the contract (section 3), and the ceiling: a ChartBridge constant */
 const RULE_ROOTS = ['NQ', 'MNQ', 'ES', 'MES'];
-const CEILING = Object.freeze({ NQ: 2, ES: 2, MNQ: 20, MES: 20 });
+const CEILING = Object.freeze({ NQ: 4, ES: 4, MNQ: 40, MES: 40 });   // ChartBridge 0.8.0 (Anthony 2026-12-05, "A"): 4 minis, 40 micros (2 and 20 before); each account's firm limit decides below it
 /* section 3's limits */
-const LIMITS = Object.freeze({ sessionOpen: '18:00', lastFlat: '15:59', expireMin: 60, expireMax: 1800, tradesMax: 50, lossesMax: 20 });
+const DEFAULT_QTY = Object.freeze({ NQ: 2, ES: 2, MNQ: 20, MES: 20 });   // an agent's default size (ChartBridgeAgent.DefaultQty), unchanged by 0.8.0
+const LIMITS = Object.freeze({ sessionOpen: '18:00', lastFlat: '16:00', expireMin: 60, expireMax: 1800, tradesMax: 50, lossesMax: 20 });
 /* ChartBridge 0.5.2: the window in session time, minutes since the 18:00 New York open (18:00 is 0, midnight 360, 17:00 1380) */
 const sessionMin = m => ((m - 18 * 60) % 1440 + 1440) % 1440;
 /* Manrae's defaults (contract section 3); ChartBridge's `agent` message carries the rules in force */
@@ -177,7 +178,7 @@ function rulesForm(rules) {
   const r = parseRules(rules) || parseRules(DEFAULT_RULES);
   const f = { roots: r.roots.slice(), entryFrom: r.entryFrom, entryUntil: r.entryUntil, flatAt: r.flatAt,
     maxExpireSec: isInt(r.maxExpireSec) ? String(r.maxExpireSec) : '', maxTrades: r.maxTrades === null ? '0' : String(r.maxTrades), maxLosses: r.maxLosses === null ? '0' : String(r.maxLosses), maxQty: {}, marketEntry: r.marketEntry, noTarget: r.noTarget, stopEntry: r.stopEntry };
-  for (const x of RULE_ROOTS) f.maxQty[x] = isInt(r.maxQty[x]) ? String(r.maxQty[x]) : String(CEILING[x]);
+  for (const x of RULE_ROOTS) f.maxQty[x] = isInt(r.maxQty[x]) ? String(r.maxQty[x]) : String(DEFAULT_QTY[x]);   // a root not in the rules: the default size, never the ceiling
   return f;
 }
 /**

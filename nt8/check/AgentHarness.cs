@@ -535,9 +535,9 @@ public static class AgentHarness
         refuse(Plan(NewId(), "MNQ", "buy", "limit", "24999", 1, 8, 16, 600, ",\"limitPrice\":24999"), "limitPrice goes on a stopLimit plan only", "check 3: limitPrice on a limit");
         // 4. size, stop, target
         refuse(Plan(NewId(), "MNQ", "buy", "limit", "24999", 0, 0, 16, 1), "qty must be a whole number from 1 to 20", "check 4 before 5 and 6: qty 0");
-        refuse(Plan(NewId(), "NQ", "buy", "limit", "24999", 3, 8, 16, 600), "qty must be a whole number from 1 to 2 (the hard ceiling of 2 for NQ)", "check 4: NQ 3 (ceiling 2; 0.5.3 review: the words name the ceiling)");
-        refuse(Plan(NewId(), "MNQ", "buy", "limit", "24999", 21, 8, 16, 600), "qty must be a whole number from 1 to 20 (the hard ceiling of 20 for MNQ)", "check 4: MNQ 21 (ceiling 20)");
-        ChartBridgeOrders.ReadConfig("maxQty.NQ", "1");   // 0.5.3: MNQ takes the agents' own cap of 20; config.txt's cap holds for NQ
+        refuse(Plan(NewId(), "NQ", "buy", "limit", "24999", 3, 8, 16, 600), "qty must be a whole number from 1 to 2 (agent manrae's maxQty for NQ)", "check 4: NQ 3 (the default rule 2; 0.5.3 review: the words name the cap that applied; 0.8.0: the default rule, under the ceiling of 4)");
+        refuse(Plan(NewId(), "MNQ", "buy", "limit", "24999", 21, 8, 16, 600), "qty must be a whole number from 1 to 20 (agent manrae's maxQty for MNQ)", "check 4: MNQ 21 (the default rule 20; 0.8.0: under the ceiling of 40)");
+        ChartBridgeOrders.ReadConfig("maxQty.NQ", "1");   // 0.5.3: MNQ takes the agents' own cap (40 from 0.8.0, 20 before); config.txt's cap holds for NQ
         refuse(Plan(NewId(), "NQ", "buy", "limit", "24999", 2, 8, 16, 600), "qty 2 is over the NQ cap of 1 (maxQty.NQ in config.txt)", "check 4: config.txt's gate 3 cap still holds (NQ)");
         ChartBridgeOrders.ReadConfig("maxQty.NQ", "5");
         refuse(Plan(NewId(), "MNQ", "buy", "limit", "24999", 1, 0, 16, 600), "every agent entry needs a stop and a target", "check 4: no stop");
@@ -922,18 +922,18 @@ public static class AgentHarness
     static void RulesAndCeiling()
     {
         string file = Path.Combine(Dir, "agent-manrae-rules.txt");
-        P(Rules("NQ,MNQ", ",\"maxQtyNQ\":3,\"maxQtyMNQ\":20", "09:45", "15:00", "15:55", 1800, 0, 0));
-        Check(PageReject().Contains("maxQty for NQ must be from 1 to 2 (the hard ceiling)") && !File.Exists(file), "agentRules: maxQtyNQ 3 is over the hard ceiling: refused");
-        P(Rules("NQ,MNQ", ",\"maxQtyNQ\":2,\"maxQtyMNQ\":21", "09:45", "15:00", "15:55", 1800, 0, 0));
-        Check(PageReject().Contains("maxQty for MNQ must be from 1 to 20 (the hard ceiling)"), "agentRules: maxQtyMNQ 21: refused");
+        P(Rules("NQ,MNQ", ",\"maxQtyNQ\":5,\"maxQtyMNQ\":20", "09:45", "15:00", "15:55", 1800, 0, 0));
+        Check(PageReject().Contains("maxQty for NQ must be from 1 to 4 (the hard ceiling)") && !File.Exists(file), "agentRules: maxQtyNQ 5 is over the hard ceiling (4 from 0.8.0, 2 before): refused");
+        P(Rules("NQ,MNQ", ",\"maxQtyNQ\":2,\"maxQtyMNQ\":41", "09:45", "15:00", "15:55", 1800, 0, 0));
+        Check(PageReject().Contains("maxQty for MNQ must be from 1 to 40 (the hard ceiling)") && !File.Exists(file), "agentRules: maxQtyMNQ 41 (over the ceiling of 40 from 0.8.0, 20 before): refused");
         P(Rules("MNQ", ",\"maxQtyMNQ\":5,\"maxQtyNQ\":2", "09:45", "15:00", "15:55", 1800, 0, 0));
         Check(PageReject().Contains("maxQtyNQ is for a root not in roots: send 0 or leave it out"), "agentRules: a size for a root not chosen is refused");
         P(Rules("MNQ", ",\"maxQtyMNQ\":0", "09:45", "15:00", "15:55", 1800, 0, 0));
-        Check(PageReject().Contains("maxQty for MNQ must be from 1 to 20"), "agentRules: 0 for a chosen root is refused");
+        Check(PageReject().Contains("maxQty for MNQ must be from 1 to 40"), "agentRules: 0 for a chosen root is refused");
         P(Rules("YM", ",\"maxQtyNQ\":2", "09:45", "15:00", "15:55", 1800, 0, 0));
         Check(PageReject().Contains("YM is not a root an agent may trade"), "agentRules: a root with no ceiling: refused");
         foreach (string[] bad in new[] { new[] { "15:00", "10:00", "15:55", "entryFrom must be before entryUntil in the session" }, new[] { "15:00", "15:00", "15:55", "entryFrom must be before entryUntil" },
-                                         new[] { "09:45", "15:00", "15:00", "flatAt must be after entryUntil" }, new[] { "09:45", "15:00", "16:00", "flatAt must be 15:59 at the latest" },
+                                         new[] { "09:45", "15:00", "15:00", "flatAt must be after entryUntil" }, new[] { "09:45", "15:00", "16:01", "flatAt must be 16:00 at the latest" },
                                          new[] { "09:45", "15:00", "9:55", "HH:MM" } })
         {
             P(Rules("MNQ", ",\"maxQtyMNQ\":5", bad[0], bad[1], bad[2], 1800, 0, 0));
@@ -977,21 +977,27 @@ public static class AgentHarness
         Mode("manrae", "auto");
         // the hard ceiling is in the order path too: PlaceAgentEntry never sends more than the ceiling, whatever comes in
         P(Rules("NQ,MNQ", "", "09:45", "15:00", "15:55", 1800, 0, 0));
-        Check(Last(agentOut, "welcome").Contains("\"maxQty\":{\"NQ\":2,\"MNQ\":20}"), "agentRules: a size left out for a chosen root is its hard ceiling");
+        Check(Last(agentOut, "welcome").Contains("\"maxQty\":{\"NQ\":4,\"MNQ\":40}"), "agentRules: a size left out for a chosen root is its hard ceiling (0.8.0: 4 and 40)");
         Order placed;
         int calls = sim.Calls.Count;
-        string why = ChartBridgeOrders.PlaceAgentEntry("manrae", "{\"type\":\"order\",\"account\":\"Sim101\",\"root\":\"MNQ\",\"side\":\"buy\",\"kind\":\"limit\",\"qty\":21,\"price\":24999,\"bracket\":{\"stop\":8,\"target\":16}}", out placed);
-        Check(why != null && why.Contains("qty 21 is over the MNQ cap of 20") && placed == null && sim.Calls.Count == calls, "the order path's own cap for an agent: the hard ceiling (20 MNQ): " + why);
+        string why = ChartBridgeOrders.PlaceAgentEntry("manrae", "{\"type\":\"order\",\"account\":\"Sim101\",\"root\":\"MNQ\",\"side\":\"buy\",\"kind\":\"limit\",\"qty\":41,\"price\":24999,\"bracket\":{\"stop\":8,\"target\":16}}", out placed);
+        Check(why == "qty 41 is over the MNQ cap of 40 (the hard ceiling of 40 for MNQ)" && placed == null && sim.Calls.Count == calls, "the order path's own cap for an agent: the hard ceiling (40 MNQ from 0.8.0; 20 before), its words name the ceiling: " + why);
+        A(Plan(NewId(), "MNQ", "buy", "limit", "24999", 41, 8, 16, 600));
+        Check(AgentReject().Contains("qty must be a whole number from 1 to 40 (the hard ceiling of 40 for MNQ)") && sim.Calls.Count == calls, "check 4 at the ceiling (0.5.3 review: the words name the ceiling; 0.8.0: 40): " + AgentReject());
         why = ChartBridgeOrders.PlaceAgentEntry("manrae", "{\"type\":\"order\",\"account\":\"Sim101\",\"root\":\"MNQ\",\"side\":\"buy\",\"kind\":\"market\",\"qty\":1,\"bracket\":{\"stop\":8,\"target\":16}}", out placed);
         Check(why != null && why.Contains("an agent's entry is a limit or a stop-limit with a stop and a target") && sim.Calls.Count == calls, "the order path refuses an agent market entry by itself");
         why = ChartBridgeOrders.PlaceAgentEntry("manrae", "{\"type\":\"order\",\"account\":\"Sim101\",\"root\":\"MNQ\",\"side\":\"buy\",\"kind\":\"limit\",\"qty\":1,\"price\":24999,\"bracket\":{\"stop\":0,\"target\":16}}", out placed);
         Check(why != null && why.Contains("every agent entry needs a stop and a target") && sim.Calls.Count == calls, "the order path refuses an agent entry with no stop by itself");
         why = ChartBridgeOrders.PlaceAgentEntry("manrae", "{\"type\":\"order\",\"account\":\"EVAL-A\",\"root\":\"MNQ\",\"side\":\"buy\",\"kind\":\"limit\",\"qty\":1,\"price\":24999,\"bracket\":{\"stop\":8,\"target\":16}}", out placed);
         Check(why != null && why.Contains("agent manrae trades its own account Sim101 only") && eval.Calls.Count == 0, "the order path refuses an agent entry on another account by itself");
-        Check(ChartBridgeAgents.HardCeiling("NQ") == 2 && ChartBridgeAgents.HardCeiling("ES") == 2 && ChartBridgeAgents.HardCeiling("MNQ") == 20 && ChartBridgeAgents.HardCeiling("MES") == 20 && ChartBridgeAgents.HardCeiling("YM") == 0,
-              "the hard ceiling: minis 2, micros 20, nothing else");
+        Check(ChartBridgeAgents.HardCeiling("NQ") == 4 && ChartBridgeAgents.HardCeiling("ES") == 4 && ChartBridgeAgents.HardCeiling("MNQ") == 40 && ChartBridgeAgents.HardCeiling("MES") == 40 && ChartBridgeAgents.HardCeiling("YM") == 0,
+              "the hard ceiling (0.8.0, Anthony 2026-12-05 \"A\"): minis 4, micros 40, nothing else");
+        Check(ChartBridgeAgents.BotCeiling("NQ") == 2 && ChartBridgeAgents.BotCeiling("ES") == 2 && ChartBridgeAgents.BotCeiling("MNQ") == 20 && ChartBridgeAgents.BotCeiling("MES") == 20 && ChartBridgeAgents.BotCeiling("YM") == 0
+              && ChartBridgeAgent.DefaultQty("NQ") == 2 && ChartBridgeAgent.DefaultQty("MNQ") == 20,
+              "the personal bot's ceiling and an agent's default size stay minis 2, micros 20");
+        { ChartBridgeAgent.Rules r16 = new ChartBridgeAgent.Rules(); r16.FlatAt = 16 * 60; r16.EntryUntil = 15 * 60 + 50; Check(ChartBridgeAgent.RulesProblem(r16) == null, "flatAt 16:00 is allowed (0.8.0, the builds' cutoff)"); }
         // a rules file over the ceiling cannot be understood: stands down, never written over
-        Corrupt(file, "# made-up\n# test\nroots\tMNQ\nmaxQty.MNQ\t25\n");
+        Corrupt(file, "# made-up\n# test\nroots\tMNQ\nmaxQty.MNQ\t41\n");   // 0.8.0: 41, over the ceiling of 40 (25 before)
     }
 
     // ------------------------------------------------------------ files that cannot be read: stand down, never written over
@@ -1014,7 +1020,7 @@ public static class AgentHarness
         string before = FileText("agent-manrae-rules.txt");
         Restart();
         Check(Last(agentOut, "welcome").Contains("\"mode\":\"shadow\""), "every start puts the agent in shadow (auto never survives a restart)");
-        Check(Last(agentOut, "agentState").Contains("\"standDown\":\"agent-manrae-rules.txt: maxQty for MNQ must be from 1 to 20 (the hard ceiling): no new entries"), "a rules file over the ceiling: stands down: " + Last(agentOut, "agentState"));
+        Check(Last(agentOut, "agentState").Contains("\"standDown\":\"agent-manrae-rules.txt: maxQty for MNQ must be from 1 to 40 (the hard ceiling): no new entries"), "a rules file over the ceiling (0.8.0: 40): stands down: " + Last(agentOut, "agentState"));
         Mode("manrae", "auto");
         Last2();
         A(Good(NewId()));
@@ -2223,7 +2229,7 @@ public static class AgentHarness
             refuse(GPlan(NewId(), "1,1", rev), "sizes has 2 sizes for 3 seats (SIM-A, SIM-B, SIM-C)", "one size short");
             refuse(GPlan(NewId(), "0,0,0", rev), "every size is 0: no seat takes this plan", "every size 0");
             refuse(GPlan(NewId(), "2,1,1", rev, "buy", "24999", null, 1), "qty must be the first seat's size that is not 0 (2)", "qty not the first size");
-            refuse(GPlan(NewId(), "1,21,1", rev), "sizes: SIM-B's 21 is over 20 (the hard ceiling of 20 for MNQ)", "a seat over the ceiling");
+            refuse(GPlan(NewId(), "1,21,1", rev), "sizes: SIM-B's 21 is over 20 (agent manrae's maxQty for MNQ)", "a seat over the agent's cap (its default rule 20; 0.8.0: under the ceiling of 40, so the words name the rule)");
             refuse(GPlan(NewId(), "1,1,1", rev, "buy", "24999", "4"), "riskDollars 4 is not stopTicks x tick x point value x the sum of sizes (12.00)", "riskDollars of one seat");
             string bad = GPlan(NewId(), "1,1,1", rev).Replace("\"sizes\":\"1,1,1\"", "\"sizes\":\"1,x\"");
             refuse(bad, "sizes must be whole numbers in seat order", "sizes not numbers");
@@ -3099,7 +3105,7 @@ public static class AgentHarness
             try
             {
                 ChartBridgeOrders.MaxQty.Remove("MNQ");   // this PC's config.txt has no maxQty.MNQ line
-                Check(ChartBridgeOrders.AgentCap("MNQ") == 20 && ChartBridgeOrders.CapFor("MNQ") == 1, "0.5.3: no maxQty.MNQ line: an agent's MNQ cap is 20, the page's stays 1");
+                Check(ChartBridgeOrders.AgentCap("MNQ") == 40 && ChartBridgeOrders.CapFor("MNQ") == 1, "0.5.3: no maxQty.MNQ line: an agent's MNQ cap is 40 (0.8.0; 20 before), the page's stays 1");
                 Check(ChartBridgeOrders.AgentCap("ES") == 1 && ChartBridgeOrders.AgentCap("NQ") == 5 && ChartBridgeOrders.CapFor("NQ") == 5, "0.5.3: only MNQ ships: ES with no line stays 1; NQ's line holds for both");
                 Advance(500);
                 Check(Last(agentOut, "welcome").Contains("\"maxQty\":{\"NQ\":2,\"MNQ\":20}"), "0.5.3: welcome.rules: MNQ 20 enforced: " + Last(agentOut, "welcome"));
@@ -3109,9 +3115,9 @@ public static class AgentHarness
                 Advance(1000);
                 Order g3o;
                 string g3 = ChartBridgeOrders.PlaceAgentEntry("manrae", "{\"type\":\"order\",\"account\":\"SIM-E\",\"root\":\"MNQ\",\"side\":\"buy\",\"kind\":\"limit\",\"qty\":21,\"price\":24999,\"bracket\":{\"stop\":8,\"target\":16}}", out g3o);
-                Check(g3 == "qty 21 is over the MNQ cap of 20 (the hard ceiling of 20 for MNQ)" && g3o == null, "0.5.3 review: gate 3's words for an agent's MNQ at its default rule name the hard ceiling, never maxQty.MNQ: " + g3);
+                Check(g3 == "qty 21 is over the MNQ cap of 20 (agent manrae's maxQty for MNQ)" && g3o == null, "0.5.3 review: gate 3's words for an agent's MNQ at its default rule name that rule (0.8.0: 20, under the ceiling of 40; the ceiling before), never maxQty.MNQ: " + g3);
                 A(Plan(NewId(), "MNQ", "buy", "limit", "24999", 21, 8, 16, 600));
-                Check(AgentReject().Contains("qty must be a whole number from 1 to 20 (the hard ceiling of 20 for MNQ)"), "0.5.3: 21 MNQ is still over the hard ceiling (plan check 4 names it): " + AgentReject());
+                Check(AgentReject().Contains("qty must be a whole number from 1 to 20 (agent manrae's maxQty for MNQ)"), "0.5.3: 21 MNQ is still over the agent's default rule of 20 (plan check 4 names it; 0.8.0: the rule, the ceiling is 40): " + AgentReject());
                 int calls = sim.Calls.Count;
                 P("{\"type\":\"order\",\"cid\":\"q53\",\"account\":\"Sim101\",\"root\":\"MNQ\",\"side\":\"buy\",\"kind\":\"market\",\"qty\":2,\"bracket\":{\"stop\":8,\"target\":16}}");
                 Check(PageReject().Contains("qty 2 is over the MNQ cap of 1 (maxQty.MNQ in config.txt)") && sim.Calls.Count == calls, "0.5.3: the page's own MNQ order keeps the cap of 1: " + PageReject());
@@ -3120,7 +3126,7 @@ public static class AgentHarness
                 Check(LogCount() == logWas, "0.5.3: no maxQty.MNQ line: nothing to say at start");
                 // a maxQty.MNQ line on this PC: the page's cap only; the agent keeps its own 20
                 ChartBridgeOrders.ReadConfig("maxQty.MNQ", "5");
-                Check(ChartBridgeOrders.AgentCap("MNQ") == 20 && ChartBridgeOrders.CapFor("MNQ") == 5, "0.5.3: maxQty.MNQ = 5: the page's cap is 5, the agent's stays 20");
+                Check(ChartBridgeOrders.AgentCap("MNQ") == 40 && ChartBridgeOrders.CapFor("MNQ") == 5, "0.5.3: maxQty.MNQ = 5: the page's cap is 5, the agent's stays 40 (0.8.0; 20 before)");
                 Advance(500);
                 Check(Last(agentOut, "welcome").Contains("\"maxQty\":{\"NQ\":2,\"MNQ\":20}"), "0.5.3: welcome.rules: still MNQ 20 with the line: " + Last(agentOut, "welcome"));
                 Order e6 = PlacedOn(sime, Plan(NewId(), "MNQ", "buy", "limit", "24999", 6, 8, 16, 600));
@@ -3138,7 +3144,7 @@ public static class AgentHarness
                 P("{\"type\":\"order\",\"cid\":\"q56\",\"account\":\"Sim101\",\"root\":\"MNQ\",\"side\":\"buy\",\"kind\":\"market\",\"qty\":6,\"bracket\":{\"stop\":8,\"target\":16}}");
                 Check(PageReject().Contains("qty 6 is over the MNQ cap of 5 (maxQty.MNQ in config.txt)") && sim.Calls.Count == calls, "0.5.3: the page is still refused above the line's 5: " + PageReject());
                 ChartBridgeAgents.NoteConfigCaps();
-                Check(Logged("config.txt: maxQty.MNQ = 5 caps the page's and the copier's MNQ orders only (release 1: the bot uses its size from the Bot tab); agents use their own MNQ cap of 20 (with the agent's rule and the hard ceiling)"),
+                Check(Logged("config.txt: maxQty.MNQ = 5 caps the page's and the copier's MNQ orders only (release 1: the bot uses its size from the Bot tab); agents use their own MNQ cap of 40 (with the agent's rule and the hard ceiling)"),   // 0.8.0: 40 (20 before)
                       "0.5.3: the line is said in the Output window: it caps the page only");
             }
             finally { ChartBridgeOrders.ReadConfig("maxQty.MNQ", capWas.ToString(CultureInfo.InvariantCulture)); Settle(sime); }
@@ -3984,7 +3990,7 @@ public static class AgentHarness
         Check(Count(page, "reject") == rj, "0.5.2: an entryFrom before 09:30 is no longer refused (any time from 18:00 in session order)");
         foreach (string[] bad in new[] { new[] { "15:30", "09:00", "15:55", "entryFrom must be before entryUntil in the session, which runs from 18:00 to 17:00 New York time (15:30 to 09:00 goes the wrong way round)" },
                                          new[] { "17:30", "15:25", "15:55", "entryFrom must be before entryUntil in the session" },
-                                         new[] { "18:00", "15:25", "16:30", "flatAt must be 15:59 at the latest (the session runs from 18:00 to 17:00 New York time)" },
+                                         new[] { "18:00", "15:25", "16:30", "flatAt must be 16:00 at the latest (the session runs from 18:00 to 17:00 New York time)" },
                                          new[] { "18:00", "15:25", "18:30", "flatAt must be after entryUntil in the session" },
                                          new[] { "18:00", "15:25", "15:20", "flatAt must be after entryUntil in the session" } })
         {
