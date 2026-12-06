@@ -1118,7 +1118,6 @@ namespace NinjaTrader.NinjaScript.AddOns
         // one (plan step 3.5, the Legion review), so a page matches its own press; a page that matches the opening words is unchanged.
         internal static string PressStatus(string text, string cid)
         {
-            try { ChartBridgeLegion.OnPressStatus(cid, text); } catch (Exception) { }   // 0.8.0: Legion's command reads its own press's answer (the review)
             return "{\"type\":\"status\",\"level\":\"warn\",\"text\":" + CbJson.Str(text) + (cid != null ? ",\"cid\":" + CbJson.Str(cid) : "") + "}";
         }
 

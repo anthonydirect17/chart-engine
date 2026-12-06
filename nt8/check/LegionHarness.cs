@@ -178,9 +178,13 @@ public static class LegionHarness
             lock (order) check(string.Join(",", order) == "agentMode,agentStopAll", "commands: the Arm sent first runs first, the Stop after it: " + string.Join(",", order));
             ChartBridgeLegion.RunHook = (t, m) => { lock (seen) seen.Add(t + " " + m); };
             // a press's own answer: its FAILED text makes the ack not ok (the review)
-            ChartBridgeLegion.OnPressStatus("P1", "Stop all: 2 stopped. FAILED, stop it on Legion's Cohorts now: lane9");
-            ChartBridgeLegion.OnPressStatus("bad id!", "x");
-            check(ChartBridgeLegion.PressTextFor("P1") != null && ChartBridgeLegion.PressTextFor("bad id!") == null, "commands: a press's answer kept by its cid only");
+            check(ChartBridgeLegion.AckOk(null, "Stop all: 2 stopped") && !ChartBridgeLegion.AckOk(null, "Stop all: 2 stopped. FAILED, stop it on Legion's Cohorts now: lane9")
+                  && !ChartBridgeLegion.AckOk("refused", null) && ChartBridgeLegion.AckOk(null, null), "commands: a press's FAILED answer is not ok");
+            check(ChartBridgeLegion.RunningPage == null, "commands: no page is among the clients outside a command");
+            int before = ChartBridgeServer.AllClients().Count;
+            ChartBridgeLegion.RunningPage = new ChartBridgeClient(null, -42);
+            check(ChartBridgeServer.AllClients().Count == before + 1, "commands: a running command's page hears every trader page's messages");
+            ChartBridgeLegion.RunningPage = null;
             // the outcomes travel in the feed until one carrying them was taken
             ChartBridgeLegion.Clear(); clock += 6000;
             ChartBridgeLegion.RunHook = null;

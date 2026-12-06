@@ -3035,7 +3035,14 @@ namespace NinjaTrader.NinjaScript.AddOns
             return root != null && Instruments.TryGetValue(root, out inst) ? inst : null;
         }
 
-        public static ICollection<ChartBridgeClient> AllClients() { return Clients.Values; }   // 0.4.0 accounts: ChartBridgeAccounts.cs sends per page
+        public static ICollection<ChartBridgeClient> AllClients()   // 0.4.0 accounts: ChartBridgeAccounts.cs sends per page
+        {
+            ChartBridgeClient legion = ChartBridgeLegion.RunningPage;   // 0.8.0 (the review): a Legion command's own page hears the press's answer too
+            if (legion == null) return Clients.Values;
+            List<ChartBridgeClient> all = new List<ChartBridgeClient>(Clients.Values);
+            all.Add(legion);
+            return all;
+        }
 
         public static void SendToTraders(string json)
         {

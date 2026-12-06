@@ -133,14 +133,14 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
         }
 
-        // A press's own answer (Stop all, Kill all): its status line is sent to every trader page, so a command's page never sees it; kept here by
-        // its cid (the command's id) for Run to read. A text that names a failure ("FAILED") makes the command's ack not ok (the review).
-        private static readonly Dictionary<string, string> PressTexts = new Dictionary<string, string>(StringComparer.Ordinal);
-        public static string PressTextFor(string cid) { string t = null; lock (PressTexts) if (cid != null) PressTexts.TryGetValue(cid, out t); return t; }
-        public static void OnPressStatus(string cid, string text)
+        // A press's own answer (Stop all, Kill all) goes to every trader page (ChartBridgeV3.SendToV3Traders over ChartBridgeServer.AllClients):
+        // while a command runs, its own page is among them (RunningPage, the review), so Run reads that answer by its cid.
+        public static volatile ChartBridgeClient RunningPage;
+
+        // A command's outcome from its page's answers: refused by a reject, and not ok when the press's own answer names a failure (the review).
+        public static bool AckOk(string reject, string status)
         {
-            if (string.IsNullOrEmpty(cid) || !IdRx.IsMatch(cid)) return;
-            lock (PressTexts) { if (PressTexts.Count > KeepIds) PressTexts.Clear(); PressTexts[cid] = text ?? ""; }
+            return reject == null && (status == null || status.IndexOf("FAILED", StringComparison.Ordinal) < 0);
         }
 
         // One command: its type from the fixed list, its cid the command's id (any cid it carries is refused), through the page's own handler.
@@ -167,11 +167,12 @@ namespace NinjaTrader.NinjaScript.AddOns
                         page.Trader = true;
                         try
                         {
+                            RunningPage = page;   // one at a time (Drain), so one page at most
                             ChartBridgeV3.OnClient(page, "{\"type\":\"client\",\"v\":3}");
                             if (ChartBridgeGroups.Handles(type)) ChartBridgeGroups.OnMessage(page, type, full);
                             else ChartBridgeAgents.OnPageMessage(page, type, full);
                         }
-                        finally { page.Close(); }
+                        finally { RunningPage = null; page.Close(); }
                         string reject = null, status = null;
                         lock (got)
                             foreach (string j in got)
@@ -180,8 +181,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                                 if (t == "reject" && reject == null) reject = Member(j, "reason") ?? "refused";
                                 else if (t == "status" && j.IndexOf(CbJson.Str(id), StringComparison.Ordinal) >= 0) status = Member(j, "text");
                             }
-                        if (status == null) { string pt; lock (PressTexts) if (PressTexts.TryGetValue(id, out pt)) { status = pt; PressTexts.Remove(id); } }
-                        ok = reject == null && (status == null || status.IndexOf("FAILED", StringComparison.Ordinal) < 0);
+                        ok = AckOk(reject, status);
                         text = reject ?? status ?? "done";
                     }
                 }
@@ -264,7 +264,6 @@ namespace NinjaTrader.NinjaScript.AddOns
             lock (Acks) Acks.Clear();
             lock (RunSet) { RunSet.Clear(); RunIds.Clear(); }
             lock (Pending) Pending.Clear();
-            lock (PressTexts) PressTexts.Clear();
             lock (Sync) { lastCore = null; token = null; lastSentMs = double.NegativeInfinity; lastOkMs = double.NaN; refusedAtMs = double.NegativeInfinity; state = "off"; why = "config.txt names no legion"; sent = 0; failed = 0; }
         }
 
