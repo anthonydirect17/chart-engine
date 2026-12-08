@@ -1,0 +1,77 @@
+/*
+ * The Flow panel (live/flow.html, live/flow.js; the reset build, item 13b). The workspace's own tokens (workspace.css: --ws-*),
+ * the house style: dark grounds, gold as trim, green and red only for the buying and selling side, IBM Plex. The pieces are the
+ * Bot tab's (bot.css .bt-piece and its header), so the window reads as the same app. Never animated: every readout is a live value.
+ */
+:root { --fl-cond: "IBM Plex Sans Condensed", "IBM Plex Sans", system-ui, sans-serif; --fl-r: 12px; }
+
+.fl-seg { display: inline-flex; background: var(--ws-field); border: 1px solid var(--ws-line2); border-radius: 8px; padding: 2px; gap: 2px; }
+.fl-seg button { height: 22px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--ws-text2); font: 600 11.5px var(--ws-mono); cursor: pointer; }
+.fl-seg button:hover { color: var(--ws-text); }
+.fl-seg button[aria-pressed="true"] { background: var(--ws-tint); color: var(--ws-gold-text); box-shadow: inset 0 0 0 1px var(--ws-tint-line); }
+.fl-seg button:focus-visible { outline: 2px solid var(--ws-gold-text); outline-offset: 1px; }
+.fl-sample { border: 1px dashed var(--ws-gold); color: var(--ws-gold-text); border-radius: 6px; padding: 2px 8px; font: 600 11px var(--fl-cond); letter-spacing: .06em; }
+
+.fl-grid { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 8px; padding: 8px; }
+.fl-piece { background: var(--ws-panel); border: 1px solid var(--ws-line); border-radius: var(--fl-r); min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.fl-chartp { position: relative; }
+.fl-chart { flex: 1 1 auto; min-height: 0; position: relative; }
+.fl-chart > .chart-live { height: 100%; }
+.fl-over { position: absolute; left: 0; top: 0; pointer-events: none; }
+.fl-key { flex: none; display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 6px 12px; border-top: 1px solid var(--ws-line); color: var(--ws-text2); font: 11.5px var(--ws-sans); }
+.fl-key span { display: inline-flex; align-items: center; gap: 6px; }
+.fl-sw { display: inline-block; width: 16px; height: 10px; flex: none; }
+.fl-sw-va { background: rgba(201, 165, 92, .14); border-top: 1px solid rgba(201, 165, 92, .45); border-bottom: 1px solid rgba(201, 165, 92, .45); }
+.fl-sw-poc { height: 0; border-top: 2px solid #E2C687; }
+.fl-sw-npoc { height: 0; border-top: 1.5px dashed #E2C687; }
+.fl-sw-fp { width: 11px; height: 11px; border-radius: 50%; background: rgba(75, 156, 211, .3); border: 1px solid rgba(143, 180, 232, .85); }
+.fl-sw-box { width: 14px; height: 9px; border: 1px solid rgba(236, 233, 226, .55); }
+
+.fl-side { min-height: 0; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; gap: 8px; scrollbar-width: thin; scrollbar-color: var(--ws-line2) transparent; }
+.fl-card { flex: none; }
+.fl-ph { display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-bottom: 1px solid var(--ws-line); min-height: 34px; box-sizing: border-box; }
+.fl-t { font: 600 12px/1.2 var(--fl-cond); letter-spacing: .08em; text-transform: uppercase; color: var(--ws-text); }
+.fl-r { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+.fl-pill { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 1px 9px; font: 600 11px/1.6 var(--fl-cond); letter-spacing: .04em; border: 1px solid var(--ws-tint-line); background: var(--ws-tint); color: var(--ws-soft); white-space: nowrap; }
+.fl-pb { padding: 8px 12px 10px; display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 12px; }
+.fl-note { margin: 4px 0 0; color: var(--ws-muted); font-size: 11px; line-height: 1.45; }
+.fl-faint { color: var(--ws-muted); }
+.fl-dim { opacity: .62; }
+.fl-num, .mono { font-family: var(--ws-mono); font-variant-numeric: tabular-nums; }
+.fl-lab { color: var(--ws-text2); font: 600 11.5px var(--fl-cond); letter-spacing: .03em; min-width: 0; white-space: nowrap; }
+.fl-side .pos { color: var(--ws-buy); }
+.fl-side .neg { color: var(--ws-sell); }
+.fl-sub { margin-top: 4px; color: var(--ws-muted); font: 600 10.5px var(--fl-cond); letter-spacing: .1em; text-transform: uppercase; }
+
+/* value migration: one row a session, its value area on one price scale, the POC a gold tick */
+.fl-ladder { display: flex; flex-direction: column; gap: 5px; }
+.fl-lad { display: grid; grid-template-columns: 44px minmax(0, 1fr) 104px; align-items: center; gap: 8px; }
+.fl-lbar { position: relative; height: 12px; background: var(--ws-row); border-radius: 3px; }
+.fl-lbar i { position: absolute; top: 2px; bottom: 2px; background: rgba(201, 165, 92, .28); border: 1px solid rgba(201, 165, 92, .55); border-radius: 2px; box-sizing: border-box; }
+.fl-lbar b { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #E2C687; }
+.fl-run .fl-lab { color: var(--ws-gold-text); }
+.fl-move { color: var(--ws-text2); text-align: right; white-space: nowrap; font-size: 11.5px; }
+.fl-move.up { color: var(--ws-buy); }
+.fl-move.dn { color: var(--ws-sell); }
+
+/* who is in control: the buying share of each window as a bar */
+.fl-ctl { display: grid; grid-template-columns: 76px minmax(0, 1fr) 64px 62px; align-items: center; gap: 8px; }
+.fl-cbar { position: relative; height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--ws-sell) 55%, transparent); overflow: hidden; }
+.fl-cbar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--ws-buy); }
+.fl-cbar::after { content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--ws-panel); }
+.fl-ctl .fl-num { text-align: right; }
+.fl-flip { margin: 2px 0 0; color: var(--ws-text2); font-size: 11.5px; }
+
+.fl-np { display: grid; grid-template-columns: 44px auto 1fr auto; align-items: center; gap: 8px; }
+.fl-np .fl-faint { text-align: right; }
+.fl-cells { display: flex; flex-direction: column; gap: 3px; }
+.fl-cell { display: flex; align-items: baseline; gap: 10px; }
+.fl-cell > :last-child { margin-left: auto; }
+.fl-box { display: grid; grid-template-columns: 50px auto 1fr auto; align-items: center; gap: 6px 8px; }
+.fl-box .fl-pos { grid-column: 1 / -1; position: relative; height: 6px; border-radius: 3px; background: var(--ws-row); border: 1px solid var(--ws-line2); }
+.fl-box .fl-pos i { position: absolute; top: -3px; width: 2px; height: 10px; margin-left: -1px; background: var(--ws-gold-text); }
+
+@media (max-width: 1100px) {
+  .fl-grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(360px, 1fr) auto; overflow-y: auto; }
+  .fl-side { overflow: visible; }
+}

@@ -30,6 +30,7 @@
     "smoke:mini-ticket": "node test/mini-ticket-smoke.mjs",
     "smoke:workspace": "node test/workspace-smoke.mjs",
     "smoke:legion": "node test/legion-smoke.mjs",
+    "smoke:flow": "node test/flow-smoke.mjs",
     "smoke:ludus": "node test/ludus-smoke.mjs",
     "smoke:castra": "node test/legion-castra-smoke.mjs",
     "smoke:legion-claim": "node test/legion-claim-smoke.mjs",

@@ -3750,6 +3750,9 @@ function create(container, options) {
     priceToY(price) { return yOf(price); },
     /** The x of bar i's centre, CSS px from the left of the chart (as last drawn; G1c, for tests and hosts). */
     barToX(i) { return xOf(i); },
+    /** The plot's size as last drawn ({ w, h }, CSS px from the chart's top left; the price axis, the time axis and the delta
+        pane are outside it): for a host that draws over the candles (the Flow panel, the reset build). Read only. */
+    plotBox() { return { w: plotW, h: plotH }; },
     yToPrice(y) { return priceAt(y); },
     goLive() { V.kin = null; V.follow = true; V.auto = true; dirty = true; },
     /** The price scale lock (1.14.0): locked, a zoom set by hand is kept (no auto-fit near the edge or on scrolling back to

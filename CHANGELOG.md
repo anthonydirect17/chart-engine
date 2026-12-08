@@ -55,6 +55,31 @@ heartbeat, so a quiet PC and a dead one look different.
   `check/orders.sh`). The harness checks 0.7.2 left behind are brought up to it: the page's fill says `page`
   (`AgentHarness`, `GroupsHarness`), and the 1-minute bars' version check reads 0.8.0 (`BarsHarness`).
 
+### The Flow panel (the reset build, item 13b; Anthony 2026-12-08)
+
+Anthony, 2026-12-08: "map flows a little bit better": its own panel on the chart page, live, a 15 minute chart by default
+(5 minutes, 1 hour and 4 hours one click away), full sessions. `live/flow.html` (the workspace's new **Flow** link, or
+http://localhost:8765/flow.html), `live/flow.js`, `live/flow.css`, the pure part `live/flow-core.js`.
+
+- **On the chart,** over the candles: each full session's (18:00 to 17:00 ET) value area (70% of its volume) and POC; the
+  naked POCs (a finished session's POC no later session has traded at) dashed to the right edge with their price; where size
+  traded this session (each half hour's heaviest price, as circles by volume); the 60 and 240 minute boxes.
+- **Beside it,** five readouts: value migration (each session's value against the one before: higher, lower, overlap higher
+  or lower, inside, outside), who is in control (buying less selling over the last 15 minutes, the last hour and the session,
+  and the last change of hands), the naked POCs with their distance from the last price, where size traded (and the session's
+  largest single trades), and the boxes (above, below or inside, and where in them).
+- **Its data is ChartBridge's own, exact:** the session table (0.3.5) and its live trades, the last 5 sessions' tables
+  (`weekProfile`, 0.3.7, never a NinjaTrader request), the delta table (0.6.25) and the 1 minute bars. A session ChartBridge
+  holds no table for says "no table", a partial one says so, and a naked POC behind either is "could not tell", never guessed.
+  Who is in control is this session's only: ChartBridge keeps buying and selling for the running session.
+- **Read only:** the shared feed (`live/feed.js`) lets a panel send `weekProfile` (its own keys only, `weekProfileOf`) beside
+  subscribe, ping and htf; the panel sends it on the instrument's one socket. A chart (`live/live.js`) still sends only
+  subscribe, ping and htf.
+- **The engine:** `plotBox()`, the plot's size as last drawn (read only), so the panel draws inside the candles' area.
+- Tests: `test/flow.test.js` (the value area, the sessions, migration, naked POCs, control, size, the boxes, read only, the
+  words), `npm run smoke:flow` (the page against the fake bridge: the PIN, the five readouts, the drawing, read only, one
+  socket, the bars switch; screenshots `flow-15m`, `flow-1h`).
+
 ## ChartBridge 0.7.2 and chart 1.67.2 (2026-12-04): a page entry's fill says it is Anthony's; the hover says why a fill has no tag
 
 ChartBridge 0.7.2 is copied by the PC updater and needs F5 in NinjaTrader once flat. The page part (the hover) needs no F5.
