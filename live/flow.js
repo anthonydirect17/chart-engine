@@ -62,7 +62,7 @@ function create(o) {
   function mountChart() {
     if (!window.ChartLive || !o.feed || !els.chart) return;
     S.chart = window.ChartLive.mount(els.chart, {
-      feed: o.feed, paneId: 'flow', storagePrefix: 'flow-', toolbar: false, compact: true, view: { root: S.root, tf: S.tf },
+      feed: o.feed, paneId: 'flow', storagePrefix: '', toolbar: false, compact: true, view: { root: S.root, tf: S.tf },
       trade: { pressOff: () => 'The Flow chart is for reading: it takes no orders.', place: () => {}, move: () => {}, cancel: () => {} },
     });
     if (els.ind) { els.ind.append(S.chart.indicators, S.chart.chips); if (S.chart.badge) els.ind.append(S.chart.badge); }
@@ -75,6 +75,14 @@ function create(o) {
       S.offDrawn = S.chart.chart.on('drawn', paint);
     }
   }
+
+  /* The chart page's colors (Anthony 2026-12-08: the same as the rest): the chart is mounted with the workspace's storage
+     keys (storagePrefix ''), so it opens on the candle colors, background and indicator colors chosen there; its own paneId
+     keeps its indicators and drawings apart. A change made in another window comes as a storage event, as the workspace's
+     own windows take it (live/workspace.js). */
+  const COLOR_KEYS = ['live-colors-v1', 'live-indicator-colors-v1'];
+  const onStorage = e => { if (S.chart && e && COLOR_KEYS.includes(e.key)) { try { S.chart.refreshColors(); } catch (err) { /* gone */ } } };
+  window.addEventListener('storage', onStorage);
 
   /* ---------------- the last sessions: one weekProfile request on a stand-in of the shared feed */
   function openWeek() {
@@ -306,7 +314,7 @@ function create(o) {
     view: () => ({ root: S.root, tf: S.tf }),
     refresh: () => refresh(true),
     destroy() {
-      S.destroyed = true; clearInterval(timer);
+      S.destroyed = true; clearInterval(timer); window.removeEventListener('storage', onStorage);
       if (S.offDrawn) S.offDrawn();
       if (S.V) { const V = S.V; S.V = null; V.onmessage = V.onclose = null; try { V.close(); } catch (e) { /* closed */ } }
       if (S.chart) { try { S.chart.destroy(); } catch (e) { /* gone */ } S.chart = null; }

@@ -29,6 +29,9 @@ try {
   page.on('pageerror', e => fail('page error: ' + e.message));
   let unlocked = false;   // before the PIN is typed, the pad's own status checks are refused (403): that is the PIN working
   page.on('console', m => { if (unlocked && m.type() === 'error' && !/favicon|ERR_CONNECTION_REFUSED/.test(m.text())) fail('console error: ' + m.text()); });
+  // Anthony's own chart look (2026-12-08): Black and gold candles on a black ground, chosen on the chart page
+  const LOOK = { up: '#D4B06A', down: '#B8B1A3', bg: '#000000' };
+  await page.addInitScript(look => { try { if (!sessionStorage.getItem('flow-smoke-look')) { localStorage.setItem('live-colors-v1', JSON.stringify(look)); sessionStorage.setItem('flow-smoke-look', '1'); } } catch (e) { /* none */ } }, LOOK);
   await page.goto(`http://localhost:${PORT}/live/flow.html`);
   await page.waitForSelector('.cb-pin #cbPinKeys:not([hidden])', { timeout: 15000 });
   check(await page.textContent('#cbPinTitle') === 'Enter PIN', 'behind the PIN');
@@ -61,6 +64,10 @@ try {
   check(types.every(t => ['subscribe', 'ping', 'htf', 'weekProfile'].includes(t)), 'read only: the bridge received only ' + types.join(', '));
   const ws = (rec.urls || []).filter(u => /\/ws/.test(u)).length;
   check(ws === 1, 'one socket for the instrument, the chart and the week request on it (' + ws + ')');
+  const theme = await page.evaluate(() => { try { return window.flowPanel && document.querySelector('.fl-chart .chart-live') ? JSON.parse(localStorage.getItem('live-colors-v1')) : null; } catch (e) { return null; } });
+  check(theme && theme.up === LOOK.up && theme.bg === LOOK.bg, 'the chart page\'s saved colors are the ones it reads');
+  const bgPx = await page.evaluate(() => { const c = document.querySelector('.fl-chart .ce-canvas'); const g = c.getContext('2d'); const d = g.getImageData(Math.floor(c.width * 0.02), Math.floor(c.height * 0.5), 1, 1).data; return [d[0], d[1], d[2]]; });
+  check(bgPx[0] < 12 && bgPx[1] < 12 && bgPx[2] < 12, 'the chart is drawn on the chosen black ground (' + bgPx.join(',') + ')');
   await page.screenshot({ path: path.join(SHOTS, 'flow-15m.png') });
   await page.click('#flTf button[data-tf="h1"]');
   await sleep(4000);

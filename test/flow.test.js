@@ -179,6 +179,14 @@ test('the page is read only: the shared feed lets weekProfile through with its o
   assert.doesNotMatch(html + js, /[–—]/, 'no en or em dashes');
 });
 
+test('the chart takes the chart page\'s colors: the same storage keys, a change in another window followed', () => {
+  const js = read('live', 'flow.js');
+  assert.match(js, /paneId: 'flow', storagePrefix: '',/, 'the workspace\'s keys (its own paneId for indicators and drawings)');
+  assert.match(js, /addEventListener\('storage', onStorage\)/);
+  assert.match(js, /'live-colors-v1', 'live-indicator-colors-v1'/);
+  assert.match(js, /refreshColors\(\)/);
+});
+
 test('the words carry no Bot-Lab terms (the chart is public)', () => {
   const all = read('live', 'flow.js') + read('live', 'flow-core.js') + read('live', 'flow.html') + read('live', 'flow.css');
   assert.doesNotMatch(all, /\b(chop|choppy|calm|volatile|trend up|trend down|regime)\b/i);

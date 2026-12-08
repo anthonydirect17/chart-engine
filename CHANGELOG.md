@@ -75,10 +75,13 @@ http://localhost:8765/flow.html), `live/flow.js`, `live/flow.css`, the pure part
 - **Read only:** the shared feed (`live/feed.js`) lets a panel send `weekProfile` (its own keys only, `weekProfileOf`) beside
   subscribe, ping and htf; the panel sends it on the instrument's one socket. A chart (`live/live.js`) still sends only
   subscribe, ping and htf.
+- **The chart page's colors** (Anthony 2026-12-08: the same as the rest): the Flow chart reads the chart page's saved candle
+  colors, background and indicator colors (the workspace's storage keys; its own pane for indicators and drawings), and a
+  change made in another window reaches it at once.
 - **The engine:** `plotBox()`, the plot's size as last drawn (read only), so the panel draws inside the candles' area.
 - Tests: `test/flow.test.js` (the value area, the sessions, migration, naked POCs, control, size, the boxes, read only, the
   words), `npm run smoke:flow` (the page against the fake bridge: the PIN, the five readouts, the drawing, read only, one
-  socket, the bars switch; screenshots `flow-15m`, `flow-1h`).
+  socket, the chart page's colors, the bars switch; screenshots `flow-15m`, `flow-1h`).
 
 ## ChartBridge 0.7.2 and chart 1.67.2 (2026-12-04): a page entry's fill says it is Anthony's; the hover says why a fill has no tag
 
