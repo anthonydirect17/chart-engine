@@ -5732,7 +5732,7 @@ Output window and the default is used); `heartbeatFile = off` turns it off (no t
 
 **Errors** never stop ChartBridge: a failed write is said once in the Output window, and once more when a write works again;
 the next try is 60 s later. `/diag` `heartbeat`: `{"on","path","everySec","running","lastWrite","lastError","writes","failures"}`
-(`path` the file in use, `null` when off; `lastWrite` UTC ms or `null`; `lastError` `null` after a good write). Read only: no
+(`path` the file config.txt names, `"default"` for the default file (its path holds the Windows user name), `null` when off; `lastWrite` UTC ms or `null`; `lastError` `null` after a good write). Read only: no
 order, no order path change; the feed to Legion is unchanged.
 
 ### The reset build's order path: the early close flat, the expected position and the held list (0.8.0)

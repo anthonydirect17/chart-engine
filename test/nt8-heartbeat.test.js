@@ -74,6 +74,7 @@ test('heartbeat: started with ChartBridge (last), stopped with it, and on /diag;
   assert.match(main, /b\.Append\(",\\"legion\\":"\)\.Append\(ChartBridgeLegion\.DiagJson\(\)\);\s*b\.Append\(",\\"heartbeat\\":"\)\.Append\(ChartBridgeHeartbeat\.DiagJson\(\)\);/);
   const diag = between(hb, 'public static string DiagJson()', null);
   for (const k of ['on', 'path', 'everySec', 'running', 'lastWrite', 'lastError', 'writes', 'failures']) assert.ok(diag.includes('\\"' + k + '\\":'), '/diag heartbeat has ' + k);
+  assert.match(diag, /shown = configured == null \? "default" : file;/, '/diag never shows the default path (the Windows user name)');
   assert.ok(!/ChartBridgeHeartbeat/.test(read('nt8', 'ChartBridgeLegion.cs')), 'the Legion feed does not carry it');
 });
 

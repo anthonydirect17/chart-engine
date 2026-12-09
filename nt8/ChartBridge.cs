@@ -7471,12 +7471,14 @@ namespace NinjaTrader.NinjaScript.AddOns
             return b.Append("]}").ToString();
         }
 
-        // /diag heartbeat: on, the file in use, the last good write (UTC ms), the last error, counts since this start.
+        // /diag heartbeat: on, the file in use ("default" for the default path, which holds the Windows user name: the review of
+        // 2026-12-09, C5), the last good write (UTC ms), the last error, counts since this start.
         public static string DiagJson()
         {
-            string file = FilePath;
+            string file = FilePath, shown;
+            lock (Sync) shown = configured == null ? "default" : file;
             lock (Sync)
-                return "{\"on\":" + (file != null ? "true" : "false") + ",\"path\":" + CbJson.Str(file) + ",\"everySec\":" + (EveryMs / 1000).ToString(CultureInfo.InvariantCulture) +
+                return "{\"on\":" + (file != null ? "true" : "false") + ",\"path\":" + CbJson.Str(shown) + ",\"everySec\":" + (EveryMs / 1000).ToString(CultureInfo.InvariantCulture) +
                        ",\"running\":" + (timer != null ? "true" : "false") +
                        ",\"lastWrite\":" + (double.IsNaN(lastWriteMs) ? "null" : lastWriteMs.ToString("0", CultureInfo.InvariantCulture)) +
                        ",\"lastError\":" + CbJson.Str(lastError) + ",\"writes\":" + writes.ToString(CultureInfo.InvariantCulture) + ",\"failures\":" + failures.ToString(CultureInfo.InvariantCulture) + "}";
