@@ -742,7 +742,9 @@ test('0.3.7: settlement only from NinjaTrader, higher-timeframe bars only throug
 });
 
 test('0.3.8 q: the Time and Sales category comes from the side tagger\'s quote, with no request and no string made per trade', () => {
-  const tag = code.slice(code.indexOf('out int method, out int cat)'), code.indexOf('public string DiagJson()', code.indexOf('out int method, out int cat)')));
+  // 0.8.0: the body is the overload that also gives the quote (the tick file's bid and ask); the shorter ones call it
+  const tagAt = code.indexOf('out int method, out int cat, out double bid, out double ask)');
+  const tag = code.slice(tagAt, code.indexOf('public string DiagJson()', tagAt));
   assert.match(tag, /int s = ChartBridgeSides\.Classify\(price, q \? b : double\.NaN, q \? a : double\.NaN[^\n]*\n\s*cat = q \? ChartBridgeSides\.Category\(price, b, a\) : ChartBridgeSides\.NoQ;/,
     'q is read from the very quote the side was classified by (b, a), unknown without one');
   assert.match(code, /\+ ChartBridgeSides\.QJson\(cat\) \+ "\}";/, 'the live tick ends with the q field from QJson');

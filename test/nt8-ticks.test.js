@@ -30,7 +30,7 @@ test('tick file: never an order, never the order lane, never an account in a mes
 
 test('tick file: the hot path is one counter and one enqueue, a full queue drops and counts', () => {
   const hot = between(ticks, 'public static void OnTrade(', 'public static void NoteFeedDrop(');
-  assert.match(hot, /if \(!capturing \|\| root != Root\) return;/, 'NQ only, nothing while off');
+  assert.match(hot, /if \(!capturing \|\| root == null \|\| Array\.IndexOf\(roots, root\) < 0\) return;/, 'the roots of tickFileRoots only (NQ by default), nothing while off');
   assert.match(hot, /if \(Interlocked\.Increment\(ref queued\) > QueueMax\)\s*\{\s*Interlocked\.Decrement\(ref queued\);\s*Interlocked\.Increment\(ref droppedQueue\);/);
   assert.match(hot, /Queue\.Enqueue\(/);
   for (const re of [/\block\s*\(/, /File\./, /FileStream/, /Wait\(/, /Sleep\(/, /Log\(/, /UtcNow/, /NowUtcMs/]) assert.ok(!re.test(hot), 'the hot path must not ' + re);
@@ -65,7 +65,7 @@ test('tick file: the final pull goes through the gate, only in its start window,
 test('tick file: installed, compiled by the checks, no em or en dashes', () => {
   assert.ok(JSON.parse(read('nt8', 'install-files.json')).addons.includes('nt8/ChartBridgeTicks.cs'));
   for (const f of ['check.sh', 'orders.sh']) assert.match(read('nt8', 'check', f), /ChartBridgeTicks\.cs/);
-  for (const f of [['nt8', 'ChartBridgeTicks.cs'], ['nt8', 'check', 'BarsHarness.cs'], ['nt8', 'PROTOCOL.md']])
+  for (const f of [['nt8', 'ChartBridgeTicks.cs'], ['nt8', 'check', 'BarsHarness.cs'], ['nt8', 'check', 'TicksHarness.cs'], ['nt8', 'PROTOCOL.md']])
     assert.doesNotMatch(read(...f), /[–—]/, f.join('/') + ': no em or en dashes');
 });
 
@@ -97,12 +97,12 @@ test('tick file (Anthony 2026-11-03): the morning catch-up before 09:15 ET is th
   assert.match(win, /if \(et\.DayOfWeek == DayOfWeek\.Saturday \|\| et\.DayOfWeek == DayOfWeek\.Sunday\) return false;\s*return et\.TimeOfDay >= MorningStart && et\.TimeOfDay < MorningEnd;/);
   // review LOW 1, pending Anthony's answer: the window's start is one named line, 00:00 today (the behaviour unchanged)
   assert.match(ticks, /public static TimeSpan MorningStart = new TimeSpan\(0, 0, 0\);/);
-  assert.match(win, /public static bool InDayStartWindow\(DateTime et\) \{ return ChartBridgeBars\.In1sStartWindow\(et\) \|\| InMorningWindow\(et\); \}/);
+  assert.match(win, /public static bool InDayStartWindow\(DateTime et\) \{ return ChartBridgeBars\.In1sStartWindow\(et\) \|\| \(Morning && InMorningWindow\(et\)\); \}/);
   // dayState says when the next pull can go
   assert.match(win, /string morning = MorningStart == TimeSpan\.Zero \? "before " \+ Hm\(MorningEnd\) : Hm\(MorningStart\) \+ " to " \+ Hm\(MorningEnd\);\s*return "waiting: the final pull goes 16:15 to 17:50 ET on weekdays, " \+ morning \+ " ET on weekday mornings, and on the weekend";/);
   // the window is checked by the gate as it sends (none starts at 09:15 or later); one already out is never cut
   const plan = between(ticks, 'public static bool PlanDay(', 'public static TickCheckResult FinishDay(string key');
-  assert.match(plan, /if \(morning\) t\.MayStart = \(\) => InMorningWindow\(NowEt\(\)\);/);
+  assert.match(plan, /if \(morning\) t\.MayStart = \(\) => InMorningWindow\(NowEt\(\)\) && Morning;/);
   assert.match(plan, /if \(t\.NotStarted\) \{ dayState = DayWaitText; return true; \}\s*if \(t\.Error != null\) \{ LaterDay\(/, 'not started is not a try');
   const run = between(main, 'private static void RunBars(', 'req0.Request(');
   assert.ok(run.indexOf('t.MayStart') >= 0 && run.indexOf('t.MayStart') < run.indexOf('new BarsRequest('), 'MayStart is asked before the request is made');
@@ -203,4 +203,49 @@ test('tick file (0.6.14 review): the span floor, the skew trim, inGap holes, and
   const finish = between(ticks, 'private static TickCheckResult FinishDay(KeyFiles k', 'private static string ShareText(');
   assert.match(finish, /new\[\] \{ "\.day\.sent", "\.day\.jsonl\.refused", "\.day\.jsonl\.unstored" \}/);
   assert.match(finish, /DayAgainAt\.Remove\(file\); DayAgainTries\.Remove\(file\); AsideFailed\.Remove\(file\);/);
+});
+
+test('tick file (0.8.0, Bot-Lab plan item 13d): a list of roots, NQ by default; each chunk and day says its contract\'s root', () => {
+  assert.match(ticks, /private static volatile string\[\] roots = new string\[\] \{ Root \};/);
+  assert.match(ticks, /public const string Root = "NQ";/);
+  assert.match(between(ticks, 'public static void ResetConfig()', 'public static bool ReadConfig('), /roots = new string\[\] \{ Root \};/, 'a reload goes back to NQ only');
+  assert.match(between(ticks, 'public static bool ReadConfig(', 'public static string[] ParseRoots('), /if \(key == "tickFileRoots"\) \{ roots = ParseRoots\(val\); return true; \}/);
+  assert.match(between(ticks, 'public static string[] ParseRoots(', 'public static string RootOfContract('), /return list\.Count > 0 \? list\.ToArray\(\) : new string\[\] \{ Root \};/, 'an empty list is NQ only');
+  assert.ok(!/"root\\":\\"NQ\\"/.test(ticks), 'no message hard-codes root NQ');
+  const chunk = between(ticks, 'public static string ChunkJson(', 'private static void AppendTicks(');
+  assert.match(chunk, /\.Append\(",\\"root\\":"\)\.Append\(CbJson\.Str\(RootOfContract\(k\.Contract\)\)\)/);
+  const parts = between(ticks, 'private static List<string> DayParts(KeyFiles k', 'private static readonly Regex StoredRx');
+  assert.match(parts, /\.Append\(",\\"root\\":"\)\.Append\(CbJson\.Str\(RootOfContract\(k\.Contract\)\)\)/);
+  assert.match(ticks, /public static string KeyOf\(string session, string contract\) \{ return session \+ " " \+ contract; \}/, 'files keyed by session and contract');
+  assert.match(read('nt8', 'ChartBridge.cs'), /tickFileRoots = NQ, ES/, 'config.txt documented');
+  assert.match(between(ticks, 'public static string DiagJson()', '\n    }\n}'), /\\"byRoot\\":\{/);
+  // each contract's final pull goes one at a time through the gate: one key a pass
+  const plan = between(ticks, 'public static bool PlanDay(', 'public static TickCheckResult FinishDay(string key');
+  assert.match(plan, /string key = due\[0\];/);
+  assert.equal((plan.match(/ChartBridgeServer\.GateBars\(/g) || []).length, 1);
+});
+
+test('tick file (0.8.0): the bid and ask the side used, in the raw line (u,p,v,s,m,b,a) and the chunk (cols u,p,v,s,b,a); the day keeps u,p,v,s', () => {
+  const md = between(main, 'private static void OnMarketData(', '// ---------------------------------------------------------- history backfill');
+  assert.match(md, /int side = SideTagger\(root\)\.Tag\(e\.Price, e\.Time, e\.Bid, e\.Ask, out method, out cat, out qBid, out qAsk\);/);
+  assert.match(md, /ChartBridgeTicks\.OnTrade\([^;]*side, method, qBid, qAsk\); \}/);
+  assert.match(main, /bid = q \? b : double\.NaN; ask = q \? a : double\.NaN;/, 'the quote the side rule used, none when it had none');
+  const write = between(ticks, 'private static int WriteBatch()', '// ---------------------------------------------------------- 2. chunks');
+  assert.match(write, /if \(QuoteKnown\(r\.B\)\) b\.Append\(r\.B\.ToString\("R", Inv\)\);/);
+  assert.match(write, /if \(QuoteKnown\(r\.A\)\) b\.Append\(r\.A\.ToString\("R", Inv\)\);/);
+  assert.match(between(ticks, 'public static bool ParseLine(', 'public static List<TickRec> ReadAllLive('), /if \(f\.Length != 5 && f\.Length != 7\) return false;/, 'an earlier release\'s line still reads');
+  assert.match(between(ticks, 'private static int CutLocked()', 'private static string CutLine('), /while \(j < i && commas < 4\)/, 'the side counts read the method field, not the last one');
+  assert.match(between(ticks, 'public static string ChunkJson(', 'private static void AppendTicks('), /\\"cols\\":\[\\"u\\",\\"p\\",\\"v\\",\\"s\\",\\"b\\",\\"a\\"\],\\"ticks\\":\["\);\s*AppendTicks\(b, t, 0, t\.Count, true\);/);
+  const parts = between(ticks, 'private static List<string> DayParts(KeyFiles k', 'private static readonly Regex StoredRx');
+  assert.match(parts, /\\"cols\\":\[\\"u\\",\\"p\\",\\"v\\",\\"s\\"\],\\"ticks\\":\["\);\s*AppendTicks\(b, t, p \* per, Math\.Min\(t\.Count, \(p \+ 1\) \* per\), false\);/);
+  assert.match(between(ticks, 'private static void AppendTicks(', '// ---------------------------------------------------------- sending'), /QuoteKnown\(t\[i\]\.B\) \? CbJson\.Num\(t\[i\]\.B\) : "null"/);
+});
+
+test('tick file (0.8.0): tickFileMorning = off turns off the weekday morning catch-up only; on by default', () => {
+  assert.match(between(ticks, 'public static void ResetConfig()', 'public static bool ReadConfig('), /morningOff = false;/);
+  assert.match(between(ticks, 'public static bool ReadConfig(', 'public static string[] ParseRoots('), /if \(key == "tickFileMorning"\)/);
+  assert.match(ticks, /public static bool InPackAskWindow\(DateTime et\) \{ return ChartBridgeBars\.In1sWindow\(et\) \|\| InMorningWindow\(et\); \}/, 'the packed ask (no NinjaTrader request) keeps its windows');
+  assert.match(read('nt8', 'ChartBridge.cs'), /tickFileMorning = off/, 'config.txt documented');
+  assert.match(read('nt8', 'check', 'BarsHarness.cs'), /TicksMorningSwitch\(dir\);/);
+  assert.match(read('nt8', 'check', 'orders.sh'), /check\/TicksHarness\.cs/);
 });

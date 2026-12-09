@@ -55,6 +55,35 @@ heartbeat, so a quiet PC and a dead one look different.
   `check/orders.sh`). The harness checks 0.7.2 left behind are brought up to it: the page's fill says `page`
   (`AgentHarness`, `GroupsHarness`), and the 1-minute bars' version check reads 0.8.0 (`BarsHarness`).
 
+### The tick file for more roots, with the bid and ask at each trade (Anthony 2026-12-08, Bot-Lab plan item 13d)
+
+In plain words: the tick file that sends each session's NQ trades to The Desk can now record ES (or any root named) as well,
+each contract on its own, and each trade it records carries the bid and ask its side was judged by. A PC that sets nothing
+records NQ only, exactly as before. The Desk's side (taking ES and the new columns) is a separate change to The Desk; it goes
+in first.
+
+- **`tickFileRoots = NQ, ES`** (config.txt; default NQ only): the roots whose trades are captured. Files, cuts, chunks and the
+  final day were already keyed by session and contract, so each contract keeps its own; a chunk's and a day part's `root` now
+  comes from its contract (`"ES 12-26"` is `ES`), never a fixed `NQ`. Each contract's final pull (the evening window, 16:15 to
+  17:50 ET, the weekend, and the morning catch-up) runs one after another through the same gate, one a pass, oldest key
+  first, each with its own check and retries.
+- **The bid and ask at each trade:** the side tagger (`LiveSideTagger.Tag`) now also gives the quote it judged the side by
+  (none when it had none or it was stale), and the tick file writes it: the raw line is `u,p,v,s,m,b,a` (b and a empty when
+  not known), a chunk's `cols` are `["u","p","v","s","b","a"]` (null when not known). A raw line of an earlier release still
+  reads. A cut's side counts read each line's method field, not its last. The final pull's day parts and its history check are
+  unchanged (`cols` `["u","p","v","s"]`).
+- **`tickFileMorning = off`** (config.txt; default on): no weekday morning catch-up of the final pull, for a PC whose bots trade
+  the overnight session (the server). The evening window and the weekend stay; `dayState` says so; the packed asks keep their
+  windows (they never ask NinjaTrader anything).
+- **`/diag` `tickFile`:** `roots`, `morning`, and `byRoot` (per root: trades written this run, files, bytes, chunks, sent, days,
+  packed). The Output window's lines say "the tick file" instead of "the NQ tick file".
+- **PROTOCOL.md** "The NQ tick file to The Desk" (its name kept) says all of it.
+- Tests: `nt8/check/TicksHarness.cs` (run inside `BarsHarness`, in `check/orders.sh`): the roots list and the capture gate,
+  each contract its own files and chunk root, `/diag` per root, the tagger's quote, the raw line and the chunk with and
+  without a bid and ask, an old raw line, the side counts, the day parts unchanged, each contract's final pull through the
+  gate (one waiting never holding the other), the morning switch (pure, through the pull, and turned off while a pull waits at
+  the gate). `BarsHarness` and `test/nt8-ticks.test.js` brought up to the new raw line, chunk and gate.
+
 ## ChartBridge 0.7.2 and chart 1.67.2 (2026-12-04): a page entry's fill says it is Anthony's; the hover says why a fill has no tag
 
 ChartBridge 0.7.2 is copied by the PC updater and needs F5 in NinjaTrader once flat. The page part (the hover) needs no F5.

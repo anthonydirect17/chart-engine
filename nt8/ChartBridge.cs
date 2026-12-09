@@ -127,6 +127,10 @@ namespace NinjaTrader.NinjaScript.AddOns
         //                                  they can never trade. Requests still have to come from this PC.
         //                                  One line: the last allowOrigins line wins. Non-ASCII hosts in punycode.)
         //   bars = on, barsRoots, pc      (0.3.6: daily 1-minute bars to The Desk; off by default; see ChartBridgeBars.cs)
+        //   tickFile = off, tickFileMaxMB = 2048
+        //                                 (the tick file to The Desk, on with bars = on; see ChartBridgeTicks.cs)
+        //   tickFileRoots = NQ, ES        (0.8.0: the roots whose trades the tick file captures, each contract its own file; default NQ)
+        //   tickFileMorning = off         (0.8.0: no weekday morning catch-up of the tick file's final pull; default on)
         //   bars1s, bars1sRoots           (0.6.9 to 0.6.14: the 1 second pull; retired in 0.6.15, the NQ tick file is the one source:
         //                                  such a line does nothing, one Output line per such config line; see ChartBridgeBars.cs)
         //   bot = off, botRoot, botLibrary (0.4.0: the bot channel, on by default, on the account chosen on the Bot tab; see ChartBridgeBot.cs)
@@ -184,7 +188,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 else if (ChartBridgeBot.ReadConfig(key, val)) { }    // 0.4.0 bot: bot, botRoot, botLibrary (ChartBridgeBot.cs)
                 else if (ChartBridgeAgents.ReadConfig(key, val)) { }   // 0.5.0 agents: agents = manrae (ChartBridgeAgents.cs)
                 else if (ChartBridgeClock.ReadConfig(key, val)) { }   // 0.5.6: timeServer = time.windows.com, or off (ChartBridgeClock)
-                else if (ChartBridgeTicks.ReadConfig(key, val)) { }   // tickFile = off, tickFileMaxMB (ChartBridgeTicks.cs)
+                else if (ChartBridgeTicks.ReadConfig(key, val)) { }   // tickFile = off, tickFileMaxMB, tickFileRoots, tickFileMorning (ChartBridgeTicks.cs)
                 else if (ChartBridgeBars.ReadConfig(key, val)) { }   // bars, barsRoots, pc (ChartBridgeBars.cs)
                 else if (ChartBridgeOrders.ReadConfig(key, val)) { }   // trading, tradeAccounts, maxQty.<ROOT>, maxTicksAway, maxBracketTicks, merge, orderTypes, strategies
                 else if (Array.IndexOf(ChartBridgeSwitches.Names, key) >= 0) { }   // accountChecks, cancelFromList: read by ChartBridgeSwitches.Note above
@@ -2049,6 +2053,14 @@ namespace NinjaTrader.NinjaScript.AddOns
         // the side used; ChartBridgeSides.NoQ without one.
         public int Tag(double price, DateTime time, double eventBid, double eventAsk, out int method, out int cat)
         {
+            double bid, ask;
+            return Tag(price, time, eventBid, eventAsk, out method, out cat, out bid, out ask);
+        }
+
+        // bid, ask (0.8.0, the tick file): the quote the side was judged by (as of the trade, the same tie rule), NaN for both when
+        // it had none (no quote yet, or one older than QuoteMaxAge): what the tick file writes beside each trade.
+        public int Tag(double price, DateTime time, double eventBid, double eventAsk, out int method, out int cat, out double bid, out double ask)
+        {
             lock (sync)
             {
                 if (session.NewSession(time)) { hasLast = false; lastSide = 0; }   // 18:00 ET: the tick rule starts over
@@ -2061,6 +2073,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 }
                 int s = ChartBridgeSides.Classify(price, q ? b : double.NaN, q ? a : double.NaN, hasLast, lastPrice, lastSide, out method);
                 cat = q ? ChartBridgeSides.Category(price, b, a) : ChartBridgeSides.NoQ;
+                bid = q ? b : double.NaN; ask = q ? a : double.NaN;
                 if (cat == ChartBridgeSides.NoQ) catNone++; else catCounts[cat + 2]++;
                 bool q2 = Quote(time, true, out b2, out a2);
                 int m2;
@@ -3251,8 +3264,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                 string root = RootOf(e.Instrument);
                 double t = ChartBridgeTime.EtSeconds(utc);
                 ChartBridgeOrders.NoteLast(root, e.Price, t, e.Volume);   // the trade's New York time (the bar trail's bars) and, 0.7.0, its volume (the engine's own levels)
-                int method, cat;
-                int side = SideTagger(root).Tag(e.Price, e.Time, e.Bid, e.Ask, out method, out cat);
+                int method, cat; double qBid, qAsk;
+                int side = SideTagger(root).Tag(e.Price, e.Time, e.Bid, e.Ask, out method, out cat, out qBid, out qAsk);   // 0.8.0: and the quote it used, for the tick file
                 string json = "{\"type\":\"tick\",\"root\":" + CbJson.Str(root) +
                     ",\"t\":" + CbJson.Num3(t) +
                     ",\"u\":" + CbJson.Num3(ChartBridgeTime.UtcMs(utc)) +
@@ -3294,8 +3307,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                 // 0.4.0: tape timing counters (/diag "tape"), after the trade went out, on their own: never stop a trade (ChartBridgeTape.cs)
                 try { ChartBridgeTape.OnPrint(root, book.Tick, ChartBridgeTime.UtcMs(utc), rx, t, e.Price); }
                 catch (Exception tx) { ChartBridgeTape.Failed(tx); }
-                // the NQ tick file (ChartBridgeTicks.cs): one enqueue on a bounded queue, never a wait (a full queue drops and counts)
-                try { ChartBridgeTicks.OnTrade(root, e.Instrument != null ? e.Instrument.FullName : null, book.Tick, ChartBridgeTime.UtcMs(utc), e.Price, e.Volume, side, method); }
+                // the tick file (ChartBridgeTicks.cs; 0.8.0: the roots of tickFileRoots, with the bid and ask the side used): one enqueue on
+                // a bounded queue, never a wait (a full queue drops and counts)
+                try { ChartBridgeTicks.OnTrade(root, e.Instrument != null ? e.Instrument.FullName : null, book.Tick, ChartBridgeTime.UtcMs(utc), e.Price, e.Volume, side, method, qBid, qAsk); }
                 catch (Exception) { }
                 HtfOnTrade(root, e.Time, t, e.Price, e.Volume);   // 0.3.7: the forming 4h, 1D and 1W bars, from this trade (no request)
                 ChartBridgeBot.OnTick(json);   // 0.4.0 bot: every live trade to the bot (one read when none is connected)

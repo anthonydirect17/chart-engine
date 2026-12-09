@@ -1367,12 +1367,41 @@ file). This release adds; it retires nothing (the 1-minute request, the evening 
 `nt8/ChartBridgeTicks.cs`. On with `bars = on`; `tickFile = off` in `config.txt` turns only it off; `tickFileMaxMB` (default 2048,
 at least 16) bounds the `ticks/` folder next to `config.txt`.
 
-- **Live capture.** Every NQ trade ChartBridge receives (`OnMarketData`, after the pages, the tape counters and the forming bars
+**More roots, and the bid and ask at each trade (0.8.0, Anthony 2026-12-08, Bot-Lab plan item 13d).** The section's name is kept;
+what it says of NQ holds for every root captured.
+
+- `tickFileRoots = NQ, ES` in `config.txt` names the roots whose trades are captured: a comma list, upper case, each once, a word
+  that is not letters and digits left out. **Default NQ only**: a PC with no such line (or an empty one) captures exactly what it
+  did before. `tickFile = off` is still the way to capture nothing. Every file was already keyed by session and contract, so each
+  contract has its own raw file, state, cuts, chunks, final pull and day file (`ticks/2026-12-08_ES_12-26.raw` beside
+  `ticks/2026-12-08_NQ_12-26.raw`). A chunk's and a day part's `root` is its contract's: the first word of NinjaTrader's name
+  (`"ES 12-26"` is `ES`). A root taken out of the list later is no longer captured; its files stay and go on as before (chunks,
+  final pull, deletion). A root The Desk does not take is refused there (`400`), its chunks and day set aside and its raw kept, as
+  for any refusal: list only roots The Desk takes.
+- Each contract's **final pull** runs on its own, one after another through the same gate: one request a pass of the bars worker,
+  oldest `<session contract>` key first (`2026-12-08 ES 12-26` before `2026-12-08 NQ 12-26`), each with its own check against its
+  own live capture, its own 15 minute / 3 times retry (one contract waiting never holds another) and its own day file. The windows
+  are the same for every contract.
+- **The bid and ask at each trade.** Each captured trade carries the bid and ask its side was judged by: the live side rule's own
+  quote (`LiveSideTagger`, the quote as of the trade, stamped before it, no older than 60 s), the same one that gave `s`. None when
+  that rule had no quote (none seen yet, one side or both stale, after a market data reset). The raw line gains `b,a` after its
+  fields (`u,p,v,s,m,b,a`, each empty when not known); a chunk's `cols` are `["u","p","v","s","b","a"]` and each trade
+  `[u,p,v,s,b,a]`, `b` and `a` `null` when not known. A raw line of an earlier release (`u,p,v,s,m`, a session that started before
+  the update) still reads, with `null` for both. The side counts of a cut read each line's method (its fifth field), not its last.
+  **The final pull's day parts are unchanged** (`cols` `["u","p","v","s"]`, NinjaTrader's history; the check as before).
+- `tickFileMorning = off` turns off the weekday **morning catch-up** of the final pull (below); default on, as before. With it off a
+  final pull starts only in the evening window and on the weekend, a morning pull waiting at the gate when it is turned off never
+  goes out (the gate asks as it sends), and `dayState` says `waiting: the final pull goes 16:15 to 17:50 ET on weekdays and on the
+  weekend (tickFileMorning = off: no weekday morning catch-up)`. The packed asks (a post to The Desk, never a NinjaTrader request)
+  keep their windows. For a PC whose bots trade the overnight session (Anthony 2026-12-08: the server sets it off).
+
+- **Live capture.** Every NQ trade (0.8.0: every trade of a root in `tickFileRoots`) ChartBridge receives (`OnMarketData`, after the pages, the tape counters and the forming bars
   took it, in its own `try`) goes on a bounded queue (200,000 trades): one counter and one enqueue, no lock the order lane or the
   chart feed holds, no file, no clock. A full queue **drops the trade and counts it** (`droppedQueue`); it never waits. A thread of
   its own (`ChartBridge tick file`, below normal priority) writes the queue every 250 ms to `ticks/<session>_<contract>.raw`, one
-  line a trade, `u,p,v,s,m`: `u` NinjaTrader's time of the trade in UTC ms, `p` price, `v` volume, `s` side (1 buy, -1 sell, 0 none,
-  the live side rule), `m` the side's method (0 none, 2 bidAsk, 3 tickRule). The session is the CME session the trade's New York
+  line a trade, `u,p,v,s,m,b,a` (`u,p,v,s,m` before 0.8.0): `u` NinjaTrader's time of the trade in UTC ms, `p` price, `v` volume, `s`
+  side (1 buy, -1 sell, 0 none, the live side rule), `m` the side's method (0 none, 2 bidAsk, 3 tickRule), `b` and `a` the bid and
+  ask the side rule judged by (0.8.0; empty when not known). The session is the CME session the trade's New York
   time is in (18:00 to 17:00, dated the day it ends); a trade in the 17:00 to 18:00 break is left out and counted (`outside`). Over
   `tickFileMaxMB` a batch is dropped and counted (`droppedDisk`). `<same>.state` starts `run <12 hex>`, `tick <size>`, `contract`,
   `session`. No request goes to NinjaTrader for the capture, at any hour. The folder's size against `tickFileMaxMB` (`/diag`
@@ -1389,11 +1418,14 @@ at least 16) bounds the `ticks/` folder next to `config.txt`.
   it reads the files again, so a sender of an earlier start still running can never write the same `cut <seq>` with other bytes.
 
   ```json
-  {"v":1,"source":"chartbridge","bridge":"0.6.15","pc":"WORK","root":"NQ","contract":"NQ 12-26","tick":0.25,
-   "session":"2026-10-30","run":"a1b2c3d4e5f6","seq":12,"count":1834,"volume":2301,
-   "first":1793397600123,"last":1793397779950,"lost":0,"gaps":0,
-   "sides":{"bidAsk":1700,"tickRule":130,"none":4},"cols":["u","p","v","s"],"ticks":[[1793397600123,25000.25,1,1]]}
+  {"v":1,"source":"chartbridge","bridge":"0.8.0","pc":"WORK","root":"ES","contract":"ES 12-26","tick":0.25,
+   "session":"2026-12-08","run":"a1b2c3d4e5f6","seq":12,"count":1834,"volume":2301,
+   "first":1796740200123,"last":1796740379950,"lost":0,"gaps":0,
+   "sides":{"bidAsk":1700,"tickRule":130,"none":4},"cols":["u","p","v","s","b","a"],
+   "ticks":[[1796740200123,6000.25,1,1,6000,6000.25],[1796740200456,6000,2,-1,null,null]]}
   ```
+
+  Before 0.8.0 `root` was always `NQ` and `cols` `["u","p","v","s"]` with four values a trade.
 
   `lost`: trades dropped (queue or disk) since the chunk before; `gaps`: feed drops while the market was open since the chunk
   before. Both go to the session they fall in (the dropped trade's time, the feed drop's time) and to **every** file of that
@@ -1582,7 +1614,10 @@ at least 16) bounds the `ticks/` folder next to `config.txt`.
   (per contract: the session and seq of the latest chunk taken), `days` (per session and contract: `check`, `stored`, `packed`,
   `rule` from 0.6.14),
   `recheck` (0.6.14: the days failed under the old rule still to be checked again), `packWait` (per session and contract: `lastPart`, `asked`), `rawOld`, `rawOldNote`, `dayState`, `lastDay`, `deskHasNoTicks`,
-  `lastError`.
+  `lastError`. 0.8.0 adds `roots` (the `tickFileRoots` list), `morning` (`tickFileMorning`, true when on) and `byRoot`, one entry
+  per root of the list and per other root a file or a day of the folder is of: `written` (trades written this run), `files` (raw
+  files there), `bytes` (their size), `chunks` and `sent` (cut and taken), `days` (days in `tickdays.txt`) and `packed` (of them
+  packed), all counts.
 
 ## Orders (protocol v2, Step 2: trading from the chart)
 

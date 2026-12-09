@@ -415,7 +415,7 @@ test('0.7.2: a page entry\'s fill says "page" to The Desk: every add-on file but
   for (const [f, h] of Object.entries(want)) assert.strictEqual(sha(read(f).replace(/\r/g, '')), h, f + ' is the 0.7.1 file');
 });
 
-test('0.8.0: the feed to Legion and its commands: every add-on file but ChartBridge.cs, ChartBridgeAccounts.cs (its bracket for Legion too), ChartBridgeGroups.cs and the new ChartBridgeLegion.cs is the 0.7.2 file byte for byte, the order path among them, but the two pinned below for Anthony\'s size and flat rulings (while ChartBridge is 0.8.0)', () => {
+test('0.8.0: the feed to Legion and its commands: every add-on file but ChartBridge.cs, ChartBridgeAccounts.cs (its bracket for Legion too), ChartBridgeGroups.cs, ChartBridgeTicks.cs (the tick file for more roots, with the bid and ask: test/nt8-ticks.test.js) and the new ChartBridgeLegion.cs is the 0.7.2 file byte for byte, the order path among them, but the two pinned below for Anthony\'s size and flat rulings (while ChartBridge is 0.8.0)', () => {
   if (!/public const string Version = "0\.8\.0";/.test(read('ChartBridge.cs'))) return;   // a later release may change them
   const sha = t => crypto.createHash('sha256').update(t).digest('hex');
   const want = {
@@ -433,11 +433,11 @@ test('0.8.0: the feed to Legion and its commands: every add-on file but ChartBri
     'ChartBridgeStops.cs': 'f2d74c58a904a5ba448ca5ebceb05f25b01d55642ddfdf1323b0c7dbf95f5d3c',
     'ChartBridgeStrategies.cs': '5540baeb3e1272a3a995cb2ff71330608e39351c2a636c2da451c435c59efffb',
     'ChartBridgeTape.cs': 'b5150cf7dbea2244da11d49511d163b4666a2403b9e21ebd10ea44a25da87fd1',
-    'ChartBridgeTicks.cs': 'def1e998f0e49dda1287d5422a6375ea8152646f62e86bc0c34d34b219cb7851',
+    // ChartBridgeTicks.cs: 0.8.0's own (Anthony 2026-12-08, Bot-Lab plan item 13d): tickFileRoots, the bid and ask, tickFileMorning
     'ChartBridgeV3.cs': '4ea9774ee3d30e619d1b849965b68565c24eed8f276194deaf93ee23242261dc',
   };
   const addons = JSON.parse(read('install-files.json')).addons.map(f => f.replace(/^nt8\//, ''));
-  assert.deepStrictEqual(addons.filter(f => !want[f]).sort(), ['ChartBridge.cs', 'ChartBridgeAccounts.cs', 'ChartBridgeGroups.cs', 'ChartBridgeLegion.cs'], 'every add-on file is checked or named as changed');
+  assert.deepStrictEqual(addons.filter(f => !want[f]).sort(), ['ChartBridge.cs', 'ChartBridgeAccounts.cs', 'ChartBridgeGroups.cs', 'ChartBridgeLegion.cs', 'ChartBridgeTicks.cs'], 'every add-on file is checked or named as changed');
   // ChartBridgeGroups.cs: the 0.7.2 file but its two Type lines (a group's Type may be live)
   const grp = read('ChartBridgeGroups.cs').replace(/\r/g, '')
     .replace('if (t == "eval" || t == "funded" || t == "live") { v = t; return true; } return false; }   // 0.8.0: live (a Live lane: Anthony\'s own sub account, set by hand; the lane rule never moves one)', 'if (t == "eval" || t == "funded") { v = t; return true; } return false; }')

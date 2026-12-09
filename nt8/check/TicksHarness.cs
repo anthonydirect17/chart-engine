@@ -1,0 +1,301 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text.RegularExpressions;
+using NinjaTrader.Cbi;
+using NinjaTrader.Data;
+using NinjaTrader.NinjaScript.AddOns;
+
+// ChartBridge 0.8.0, the tick file for more roots (Anthony 2026-12-08, Bot-Lab plan item 13d), run inside BarsHarness (its stand-in
+// NinjaTrader, gate and Desk; called after Retired1s):
+//   TicksRoots: tickFileRoots (default NQ only, so a PC that sets nothing captures what it did before), the capture gate, each
+//     contract its own raw file, cuts and chunks, the chunk's root from its contract, /diag counts per root.
+//   TicksQuotes: the bid and ask the side was judged by, in the raw line (u,p,v,s,m,b,a, empty when not known) and the chunk
+//     (cols u,p,v,s,b,a, null when not known); a raw line of an earlier release still reads; the sides' counts from the method
+//     field, not the last one; the final day's parts keep u,p,v,s.
+//   TicksPullPerContract: each contract's final pull, one after another through the gate, one a pass; one that fails never holds
+//     the other.
+//   TicksMorningSwitch: tickFileMorning = off: no weekday morning catch-up; the evening window and the weekend stay.
+// Made-up prices only; nothing here is market data.
+public static partial class BarsHarness
+{
+    static void FeedRoot(string root, string contract, DateTime etWall, double p, long v, int side, int method, double bid, double ask)
+    {
+        ChartBridgeTicks.OnTrade(root, contract, 0.25, Ms(EtToUtc(etWall)), p, v, side, method, bid, ask);
+    }
+    static int Queued() { return (int)typeof(ChartBridgeTicks).GetField("queued", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null); }
+    static string ByRoot(string root) { return Regex.Match(TickDiag(), "\"" + root + "\":\\{\"written\":[^}]*\\}").Value; }
+
+    static void TicksRoots(string dir)
+    {
+        // the list: upper case, each once, in the order given; a word not letters and digits left out; empty is NQ only
+        ChartBridgeTicks.ResetConfig();
+        Check(ChartBridgeTicks.Roots.SequenceEqual(new[] { "NQ" }), "tick roots: NQ only by default (a PC that sets nothing captures what it did before)");
+        foreach (var c in new[] {
+            new { In = "NQ, ES", Want = new[] { "NQ", "ES" } },
+            new { In = " es ,nq,ES", Want = new[] { "ES", "NQ" } },
+            new { In = "", Want = new[] { "NQ" } },
+            new { In = " , ", Want = new[] { "NQ" } },
+            new { In = "N-Q, ES", Want = new[] { "ES" } },
+            new { In = "MNQ,MES", Want = new[] { "MNQ", "MES" } } })
+        {
+            ChartBridgeTicks.ResetConfig();
+            Check(ChartBridgeTicks.ReadConfig("tickFileRoots", c.In) && ChartBridgeTicks.Roots.SequenceEqual(c.Want),
+                  "tick roots: tickFileRoots = \"" + c.In + "\" is " + string.Join(", ", ChartBridgeTicks.Roots));
+        }
+        ChartBridgeTicks.ResetConfig();
+        Check(ChartBridgeTicks.Roots.SequenceEqual(new[] { "NQ" }), "tick roots: ResetConfig (a config reload) goes back to NQ only");
+        Check(ChartBridgeTicks.RootOfContract("ES 12-26") == "ES" && ChartBridgeTicks.RootOfContract("NQ 03-27") == "NQ" && ChartBridgeTicks.RootOfContract("mes 12-26") == "MES" &&
+              ChartBridgeTicks.RootOfContract("") == "" && ChartBridgeTicks.RootOfContract(null) == "",
+              "tick roots: a contract's root is the first word of NinjaTrader's name");
+        Check(ChartBridgeTicks.ContractOfKey("2026-10-06 ES 12-26") == "ES 12-26", "tick roots: the contract of a key");
+
+        // the gate with the default list: ES is not captured, NQ is
+        ChartBridgeBars.UtcNow = () => EtToUtc(W(2026, 10, 6, 10, 0));
+        TickFresh(dir);
+        FeedRoot("ES", "ES 12-26", W(2026, 10, 6, 9, 30), 6000, 1, 1, ChartBridgeSides.BidAsk, double.NaN, double.NaN);
+        Check(Queued() == 0, "tick roots: with no tickFileRoots line an ES trade is not captured (as before)");
+        FeedRoot("NQ", "NQ 12-26", W(2026, 10, 6, 9, 30), 25000, 1, 1, ChartBridgeSides.BidAsk, double.NaN, double.NaN);
+        Check(Queued() == 1, "tick roots: an NQ trade is");
+        ChartBridgeTicks.WriteOnce();
+
+        // tickFileRoots = NQ, ES: both captured, each contract its own files; MNQ still not
+        TickFresh(dir);
+        ChartBridgeTicks.ReadConfig("tickFileRoots", "NQ, ES");
+        Desk desk = new Desk();
+        string urlWas = ChartBridgeConfig.DeskUrl;
+        ChartBridgeConfig.DeskUrl = desk.Url;
+        try
+        {
+            for (int i = 0; i < 4; i++) FeedRoot("NQ", "NQ 12-26", W(2026, 10, 6, 9, 30).AddSeconds(i), 25000 + i * 0.25, 1, 1, ChartBridgeSides.BidAsk, double.NaN, double.NaN);
+            for (int i = 0; i < 3; i++) FeedRoot("ES", "ES 12-26", W(2026, 10, 6, 9, 30).AddSeconds(i), 6000 + i * 0.25, 2, -1, ChartBridgeSides.BidAsk, double.NaN, double.NaN);
+            FeedRoot("MNQ", "MNQ 12-26", W(2026, 10, 6, 9, 31), 25000, 1, 1, ChartBridgeSides.BidAsk, double.NaN, double.NaN);
+            FeedRoot(null, null, W(2026, 10, 6, 9, 31), 25000, 1, 1, ChartBridgeSides.BidAsk, double.NaN, double.NaN);
+            Check(Queued() == 7, "tick roots: NQ and ES captured, MNQ (not in the list) and a trade with no root not: " + Queued());
+            Check(ChartBridgeTicks.WriteOnce() == 7, "tick roots: 7 trades written");
+            string nqRaw = Path.Combine(TicksDir(dir), "2026-10-06_NQ_12-26.raw"), esRaw = Path.Combine(TicksDir(dir), "2026-10-06_ES_12-26.raw");
+            Check(File.Exists(nqRaw) && File.Exists(esRaw) && File.ReadAllLines(nqRaw).Length == 4 && File.ReadAllLines(esRaw).Length == 3 &&
+                  !File.Exists(Path.Combine(TicksDir(dir), "2026-10-06_MNQ_12-26.raw")),
+                  "tick roots: each contract its own raw file, keyed by session and contract");
+            string[] esState = File.ReadAllLines(Path.Combine(TicksDir(dir), "2026-10-06_ES_12-26.state"));
+            Check(esState.Contains("contract ES 12-26") && esState.Contains("session 2026-10-06"), "tick roots: the ES state file names its contract and session");
+            Check(ChartBridgeTicks.CutOnce() == 2, "tick roots: one cut for each contract");
+            string es1 = ChartBridgeTicks.ChunkJson("2026-10-06 ES 12-26", 1), nq1 = ChartBridgeTicks.ChunkJson("2026-10-06 NQ 12-26", 1);
+            Check(es1 != null && es1.Contains("\"root\":\"ES\",\"contract\":\"ES 12-26\",\"tick\":0.25,\"session\":\"2026-10-06\"") && Field1s(es1, "count") == "3" && Field1s(es1, "volume") == "6",
+                  "tick roots: the ES chunk's root comes from its contract: " + (es1 ?? "null").Substring(0, Math.Min(200, (es1 ?? "null").Length)));
+            Check(nq1 != null && nq1.Contains("\"root\":\"NQ\",\"contract\":\"NQ 12-26\"") && Field1s(nq1, "count") == "4", "tick roots: the NQ chunk says NQ, as before");
+            Check(Field1s(es1, "run") != Field1s(nq1, "run"), "tick roots: each file its own run");
+            Check(ChartBridgeTicks.SendChunks(null) == 2 && desk.AllTicks().Count(b => b.StartsWith("/api/ticks/chunk ")) == 2 &&
+                  desk.AllTicks().Any(b => b.Contains("\"root\":\"ES\",\"contract\":\"ES 12-26\"")) && desk.AllTicks().Any(b => b.Contains("\"root\":\"NQ\",\"contract\":\"NQ 12-26\"")),
+                  "tick roots: both chunks go to /api/ticks/chunk");
+            // /diag: the list, the morning switch and the counts per root
+            string d = TickDiag();
+            Check(d.Contains("\"roots\":[\"NQ\",\"ES\"],\"morning\":true,"), "tick roots: /diag lists the roots and the morning switch: " + d.Substring(0, Math.Min(400, d.Length)));
+            Check(ByRoot("ES").StartsWith("\"ES\":{\"written\":3,\"files\":1,\"bytes\":" + new FileInfo(esRaw).Length + ",\"chunks\":1,\"sent\":1,\"days\":0,\"packed\":0}") &&
+                  ByRoot("NQ").StartsWith("\"NQ\":{\"written\":4,\"files\":1,") && ByRoot("NQ").Contains("\"chunks\":1,\"sent\":1,") && ByRoot("MNQ") == "",
+                  "tick roots: /diag byRoot counts each root: " + ByRoot("ES") + " " + ByRoot("NQ"));
+            Check(d.Contains("\"lastSent\":{\"ES 12-26\":\"2026-10-06 #1\",\"NQ 12-26\":\"2026-10-06 #1\"}"), "tick roots: lastSent per contract");
+            // ES taken out of the list later: its files stay, its trades are no longer captured, /diag still counts what is there
+            ChartBridgeTicks.ReadConfig("tickFileRoots", "NQ");
+            FeedRoot("ES", "ES 12-26", W(2026, 10, 6, 9, 40), 6001, 1, 1, ChartBridgeSides.BidAsk, double.NaN, double.NaN);
+            Check(Queued() == 0 && ByRoot("ES").Contains("\"files\":1,") && TickDiag().Contains("\"roots\":[\"NQ\"],"),
+                  "tick roots: a root taken out of the list is no longer captured; its files stay and /diag still counts them: " + ByRoot("ES"));
+        }
+        finally { desk.Stop(); ChartBridgeConfig.DeskUrl = urlWas; ChartBridgeTicks.ResetConfig(); typeof(ChartBridgeTicks).GetField("capturing", BindingFlags.NonPublic | BindingFlags.Static).SetValue(null, false); }
+    }
+
+    static void TicksQuotes(string dir)
+    {
+        // the side tagger gives the quote it judged by, and none when it had none or it was stale
+        DateTime t0 = new DateTime(2026, 10, 6, 9, 30, 0);
+        LiveSideTagger tg = new LiveSideTagger();
+        int m, cat; double qb, qa;
+        int s0 = tg.Tag(25000, t0, double.NaN, double.NaN, out m, out cat, out qb, out qa);
+        Check(double.IsNaN(qb) && double.IsNaN(qa) && m != ChartBridgeSides.BidAsk, "tick quotes: no quote seen yet: no bid or ask");
+        tg.NoteQuote(true, 24999.75, t0); tg.NoteQuote(false, 25000, t0);
+        int s1 = tg.Tag(25000, t0.AddMilliseconds(5), double.NaN, double.NaN, out m, out cat, out qb, out qa);
+        Check(qb == 24999.75 && qa == 25000 && m == ChartBridgeSides.BidAsk && s1 == 1, "tick quotes: the bid and ask the side was judged by (a buy at the ask): " + qb + " " + qa);
+        int m6; int s6 = tg.Tag(25000, t0.AddMilliseconds(6), double.NaN, double.NaN, out m6);
+        Check(s6 == 1 && m6 == ChartBridgeSides.BidAsk, "tick quotes: the older Tag gives the same side");
+        tg.Tag(25000, t0.AddSeconds(61), double.NaN, double.NaN, out m, out cat, out qb, out qa);
+        Check(double.IsNaN(qb) && double.IsNaN(qa) && m != ChartBridgeSides.BidAsk, "tick quotes: a quote older than a minute is not used: no bid or ask");
+        tg.NoteQuote(true, 25000.25, t0.AddSeconds(62));
+        tg.Tag(25000.5, t0.AddSeconds(62).AddMilliseconds(1), double.NaN, double.NaN, out m, out cat, out qb, out qa);
+        Check(double.IsNaN(qb) && double.IsNaN(qa), "tick quotes: a fresh bid with a stale ask is no quote: neither written");
+
+        // the raw line: u,p,v,s,m,b,a; empty when not known
+        ChartBridgeBars.UtcNow = () => EtToUtc(W(2026, 10, 6, 10, 0));
+        TickFresh(dir);
+        ChartBridgeTicks.ReadConfig("tickFileRoots", "ES, NQ");
+        try
+        {
+            DateTime w0 = W(2026, 10, 6, 9, 30);
+            FeedRoot("ES", "ES 12-26", w0, 6000.25, 3, 1, ChartBridgeSides.BidAsk, 6000, 6000.25);
+            FeedRoot("ES", "ES 12-26", w0.AddSeconds(1), 6000, 1, -1, ChartBridgeSides.TickRule, double.NaN, double.NaN);
+            FeedRoot("ES", "ES 12-26", w0.AddSeconds(2), 6000.5, 2, 1, ChartBridgeSides.TickRule, 6000.25, 6000.5);   // a tick rule side beside a quote
+            FeedRoot("ES", "ES 12-26", w0.AddSeconds(3), 6000.5, 1, 0, ChartBridgeSides.None, 0, -1);                 // nothing usable: not known
+            ChartBridgeTicks.WriteOnce();
+            string esRaw = Path.Combine(TicksDir(dir), "2026-10-06_ES_12-26.raw");
+            string[] lines = File.ReadAllLines(esRaw);
+            long u0 = Ms(EtToUtc(w0));
+            Check(lines.Length == 4 && lines[0] == u0 + ",6000.25,3,1,2,6000,6000.25" && lines[1] == (u0 + 1000) + ",6000,1,-1,3,," &&
+                  lines[2] == (u0 + 2000) + ",6000.5,2,1,3,6000.25,6000.5" && lines[3] == (u0 + 3000) + ",6000.5,1,0,0,,",
+                  "tick quotes: the raw line is u,p,v,s,m,b,a, b and a empty when not known: " + string.Join(" | ", lines));
+            // a line of an earlier release (u,p,v,s,m) in the same file still reads, with no bid or ask
+            File.AppendAllText(esRaw, (u0 + 4000) + ",6000.75,4,1,2\n");
+            TickRec tr;
+            Check(ChartBridgeTicks.ParseLine((u0 + 4000) + ",6000.75,4,1,2", "ES 12-26", out tr) && tr.V == 4 && double.IsNaN(tr.B) && double.IsNaN(tr.A),
+                  "tick quotes: a five-field line of an earlier release reads, no bid or ask");
+            Check(ChartBridgeTicks.ParseLine(u0 + ",6000.25,3,1,2,6000,6000.25", "ES 12-26", out tr) && tr.B == 6000 && tr.A == 6000.25 && tr.M == 2,
+                  "tick quotes: a seven-field line reads its bid and ask");
+            Check(ChartBridgeTicks.ParseLine(u0 + ",6000.25,3,1,2,,", "ES 12-26", out tr) && double.IsNaN(tr.B) && double.IsNaN(tr.A), "tick quotes: empty bid and ask read as not known");
+            Check(ChartBridgeTicks.ParseLine(u0 + ",6000.25,3,1,2,x,0", "ES 12-26", out tr) && tr.P == 6000.25 && double.IsNaN(tr.B) && double.IsNaN(tr.A),
+                  "tick quotes: an unreadable bid or ask is not known; the trade still counts");
+            Check(!ChartBridgeTicks.ParseLine(u0 + ",6000.25,3,1,2,6000", "ES 12-26", out tr) && !ChartBridgeTicks.ParseLine(u0 + ",6000.25,3,1", "ES 12-26", out tr),
+                  "tick quotes: a line of six or four fields is not a trade");
+            // the chunk: cols u,p,v,s,b,a, null when not known; the sides' counts read the method field (the fifth), not the last
+            Check(ChartBridgeTicks.CutOnce() == 1, "tick quotes: one cut");
+            string c1 = ChartBridgeTicks.ChunkJson("2026-10-06 ES 12-26", 1);
+            string want = "\"cols\":[\"u\",\"p\",\"v\",\"s\",\"b\",\"a\"],\"ticks\":[[" + u0 + ",6000.25,3,1,6000,6000.25],[" + (u0 + 1000) + ",6000,1,-1,null,null],[" +
+                          (u0 + 2000) + ",6000.5,2,1,6000.25,6000.5],[" + (u0 + 3000) + ",6000.5,1,0,null,null],[" + (u0 + 4000) + ",6000.75,4,1,null,null]]}";
+            Check(c1 != null && c1.EndsWith(want), "tick quotes: the chunk's cols are u,p,v,s,b,a and each trade its bid and ask or null: " + c1);
+            Check(c1 != null && c1.Contains("\"count\":5,\"volume\":11,") && c1.Contains("\"sides\":{\"bidAsk\":2,\"tickRule\":2,\"none\":1}"),
+                  "tick quotes: the chunk's side counts come from each line's method, with the bid and ask after it (and from an old line too): " + c1);
+            Check(c1 == ChartBridgeTicks.ChunkJson("2026-10-06 ES 12-26", 1), "tick quotes: the chunk read again is the same");
+            // the final day keeps its parts as they were: u,p,v,s from NinjaTrader's history, the root from the contract
+            TickDayBuild hist = new TickDayBuild();
+            foreach (long du in new long[] { 0, 1000, 2000, 3000, 4000 }) hist.Ticks.Add(new TickRec { U = u0 + du, P = 6000.5, V = du == 0 ? 3 : du == 2000 ? 2 : du == 4000 ? 4 : 1, S = 1, M = ChartBridgeSides.BidAsk, B = 6000.25, A = 6000.5, Contract = "ES 12-26" });
+            hist.BidAsk = 5;
+            TickCheckResult chk = ChartBridgeTicks.FinishDay("2026-10-06 ES 12-26", hist);
+            string[] parts = File.ReadAllLines(Path.Combine(TicksDir(dir), "2026-10-06_ES_12-26.day.jsonl"));
+            Check(chk.Passed && parts.Length == 1 && parts[0].Contains("\"root\":\"ES\",\"contract\":\"ES 12-26\"") && parts[0].Contains("\"cols\":[\"u\",\"p\",\"v\",\"s\"],\"ticks\":[[" + u0 + ",6000.5,3,1],") &&
+                  !parts[0].Contains("\"b\""),
+                  "tick quotes: the final day's parts keep u,p,v,s (the history check unchanged), their root from the contract: " + chk.Status + " " + (parts.Length > 0 ? parts[0].Substring(0, Math.Min(240, parts[0].Length)) : ""));
+            Check(ByRoot("ES").Contains("\"days\":1,\"packed\":0}"), "tick quotes: /diag byRoot counts the ES day: " + ByRoot("ES"));
+        }
+        finally { ChartBridgeTicks.ResetConfig(); typeof(ChartBridgeTicks).GetField("capturing", BindingFlags.NonPublic | BindingFlags.Static).SetValue(null, false); }
+    }
+
+    static void TicksPullPerContract(string dir)
+    {
+        DateTime now = EtToUtc(W(2026, 10, 6, 17, 6));
+        Desk desk = Fresh(dir, "NQ", now);
+        Func<BarsRequest, Bars> answerWas = answerTicks;
+        try
+        {
+            TickFresh(dir);
+            typeof(ChartBridgeTicks).GetMethod("LoadDays", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, null);   // no day done from an earlier case
+            ChartBridgeTicks.ReadConfig("tickFileRoots", "NQ, ES");
+            List<DateTime> walls = new List<DateTime>();
+            for (int i = 0; i < 40; i++) walls.Add(W(2026, 10, 6, 9, 30).AddSeconds(i * 7).AddMilliseconds(120));
+            foreach (DateTime w in walls)
+            {
+                FeedRoot("NQ", "NQ 12-26", w, 25000, 1, 1, ChartBridgeSides.BidAsk, 24999.75, 25000);
+                FeedRoot("ES", "ES 12-26", w, 6000, 2, 1, ChartBridgeSides.BidAsk, 5999.75, 6000);
+            }
+            ChartBridgeTicks.WriteOnce();
+            bool esEmpty = true;
+            answerTicks = r =>
+            {
+                bool es = r.Instrument.FullName.StartsWith("ES");
+                Bars b = new Bars();
+                if (es && esEmpty) return b;
+                foreach (DateTime w in walls) { b.Add(NtOf(w), es ? 6000 : 25000, es ? 6000 : 25000, es ? 6000 : 25000, es ? 6000 : 25000, es ? 2 : 1); b.Bids.Add(es ? 5999.75 : 24999.75); b.Asks.Add(es ? 6000 : 25000); }
+                return b;
+            };
+            Check(ChartBridgeTicks.DaysToPull(now).SequenceEqual(new[] { "2026-10-06 ES 12-26", "2026-10-06 NQ 12-26" }), "tick pull per contract: both contracts' closed sessions are due, oldest key first");
+            // ES first (its key sorts first); NinjaTrader has nothing for it: it waits 15 minutes, NQ is not held
+            int m0 = MadeCount();
+            Check(ChartBridgeTicks.PlanDay(null) && TicksMade(m0).Count == 1 && TicksMade(m0)[0].Instrument.FullName == "ES 12-26" &&
+                  TickDiag().Contains("\"lastError\":\"2026-10-06 ES 12-26: NinjaTrader has no trades for it\""),
+                  "tick pull per contract: one request a pass, ES first; nothing for it: tried again later");
+            m0 = MadeCount();
+            Check(ChartBridgeTicks.PlanDay(null) && TicksMade(m0).Count == 1 && TicksMade(m0)[0].Instrument.FullName == "NQ 12-26" && Lines(dir, "ticks/tickdays.txt").Contains("2026-10-06 NQ 12-26\texact\t0\t0\t2"),
+                  "tick pull per contract: the next pass pulls NQ through the gate, its day exact; ES waiting does not hold it");
+            m0 = MadeCount();
+            Check(!ChartBridgeTicks.PlanDay(null) && TicksMade(m0).Count == 0, "tick pull per contract: then nothing is due until ES's 15 minutes pass");
+            // 15 minutes later: ES again, with history now
+            esEmpty = false;
+            DateTime later = now.AddMinutes(16);
+            ChartBridgeBars.UtcNow = () => later;
+            m0 = MadeCount();
+            List<BarsRequest> asked;
+            Check(ChartBridgeTicks.PlanDay(null) && (asked = TicksMade(m0)).Count == 1 && asked[0].Instrument.FullName == "ES 12-26" && IsSession(asked[0], D(2026, 10, 6)) &&
+                  Lines(dir, "ticks/tickdays.txt").Contains("2026-10-06 ES 12-26\texact\t0\t0\t2"),
+                  "tick pull per contract: ES pulled from the session's open to its close, its own check against its own live capture: exact");
+            string esDay = File.ReadAllText(Path.Combine(TicksDir(dir), "2026-10-06_ES_12-26.day.jsonl"));
+            string nqDay = File.ReadAllText(Path.Combine(TicksDir(dir), "2026-10-06_NQ_12-26.day.jsonl"));
+            Check(esDay.Contains("\"root\":\"ES\",\"contract\":\"ES 12-26\"") && esDay.Contains("\"setTicks\":40,\"setVolume\":80,") && nqDay.Contains("\"root\":\"NQ\",\"contract\":\"NQ 12-26\"") && nqDay.Contains("\"setVolume\":40,"),
+                  "tick pull per contract: each day file its own contract, root and trades");
+            m0 = MadeCount();
+            Check(!ChartBridgeTicks.PlanDay(null) && TicksMade(m0).Count == 0 && DayStateNow() == "\"idle\"", "tick pull per contract: both done, nothing more asked");
+            // the day parts go to The Desk in the evening window, each its own
+            Check(ChartBridgeTicks.SendDays(null) == 2 && desk.AllTicks().Count(b => b.StartsWith("/api/ticks/day ") && b.Contains("\"root\":\"ES\"")) == 1 &&
+                  desk.AllTicks().Count(b => b.StartsWith("/api/ticks/day ") && b.Contains("\"root\":\"NQ\"")) == 1,
+                  "tick pull per contract: each day goes to /api/ticks/day");
+            Check(ByRoot("ES").Contains("\"days\":1,") && ByRoot("NQ").Contains("\"days\":1,"), "tick pull per contract: /diag counts a day for each root");
+        }
+        finally { answerTicks = answerWas; desk.Stop(); ChartBridgeTicks.Stop(); ChartBridgeTicks.ResetConfig(); typeof(ChartBridgeTicks).GetField("capturing", BindingFlags.NonPublic | BindingFlags.Static).SetValue(null, false); }
+    }
+
+    static void TicksMorningSwitch(string dir)
+    {
+        // pure: the switch, its values, the windows and the wait text
+        ChartBridgeTicks.ResetConfig();
+        Check(ChartBridgeTicks.Morning, "tick morning switch: on by default (as before)");
+        DateTime wed0840 = W(2026, 10, 7, 8, 40), wed1620 = W(2026, 10, 7, 16, 20), sat0840 = W(2026, 10, 10, 8, 40), mon0030 = W(2026, 10, 12, 0, 30);
+        Check(ChartBridgeTicks.InDayStartWindow(wed0840) && ChartBridgeTicks.InDayStartWindow(mon0030), "tick morning switch: on: a weekday morning may start a final pull");
+        foreach (string off in new[] { "off", "OFF", "false", "0" })
+        {
+            ChartBridgeTicks.ResetConfig();
+            Check(ChartBridgeTicks.ReadConfig("tickFileMorning", off) && !ChartBridgeTicks.Morning, "tick morning switch: tickFileMorning = " + off + " turns it off");
+        }
+        Check(!ChartBridgeTicks.InDayStartWindow(wed0840) && !ChartBridgeTicks.InDayStartWindow(mon0030) && !ChartBridgeTicks.InDayStartWindow(W(2026, 10, 7, 9, 14)),
+              "tick morning switch: off: no weekday morning starts a final pull");
+        Check(ChartBridgeTicks.InDayStartWindow(wed1620) && ChartBridgeTicks.InDayStartWindow(sat0840) && !ChartBridgeTicks.InDayStartWindow(W(2026, 10, 7, 12, 0)),
+              "tick morning switch: off: the evening window and the weekend stay; trading hours never");
+        Check(ChartBridgeTicks.InMorningWindow(wed0840), "tick morning switch: the morning window itself is unchanged (only its use for the pull is off)");
+        Check(ChartBridgeTicks.InPackAskWindow(wed0840), "tick morning switch: the packed ask (a post to The Desk, never a NinjaTrader request) keeps its windows");
+        Check(ChartBridgeTicks.DayWaitText == "waiting: the final pull goes 16:15 to 17:50 ET on weekdays and on the weekend (tickFileMorning = off: no weekday morning catch-up)",
+              "tick morning switch: dayState says when the next pull can go: " + ChartBridgeTicks.DayWaitText);
+        ChartBridgeTicks.ReadConfig("tickFileMorning", "maybe");
+        Check(!ChartBridgeTicks.Morning, "tick morning switch: a value that is not on or off changes nothing");
+        ChartBridgeTicks.ReadConfig("tickFileMorning", "on");
+        Check(ChartBridgeTicks.Morning && ChartBridgeTicks.DayWaitText.Contains("before 09:15 ET on weekday mornings"), "tick morning switch: on again");
+        ChartBridgeTicks.ResetConfig();
+        Check(ChartBridgeTicks.Morning, "tick morning switch: ResetConfig (a config reload) turns it back on");
+
+        // through PlanDay: off, Wednesday 08:40 with yesterday's session not done: nothing asked; 16:20 the same day pulls it
+        DateTime wedUtc = EtToUtc(wed0840);
+        Desk desk = Fresh(dir, "NQ", wedUtc);
+        string doneLine = "2026-10-06 NQ 12-26\texact\t0\t0\t2";
+        try
+        {
+            TickMorningSetup(dir, wedUtc);
+            ChartBridgeTicks.ReadConfig("tickFileMorning", "off");
+            int m0 = MadeCount();
+            Check(!ChartBridgeTicks.PlanDay(null) && TicksMade(m0).Count == 0 && !Lines(dir, "ticks/tickdays.txt").Any() && DayStateNow() == "\"" + ChartBridgeTicks.DayWaitText + "\"",
+                  "tick morning switch: off: a weekday 08:40 asks NinjaTrader nothing, dayState says why: " + DayStateNow());
+            Check(TickDiag().Contains("\"morning\":false,"), "tick morning switch: /diag says it is off");
+            ChartBridgeBars.UtcNow = () => EtToUtc(wed1620);
+            m0 = MadeCount();
+            Check(ChartBridgeTicks.PlanDay(null) && TicksMade(m0).Count == 1 && Lines(dir, "ticks/tickdays.txt").Contains(doneLine), "tick morning switch: off: the same day goes in the evening window");
+            // on (the default): the same morning pulls, as before
+            TickMorningSetup(dir, wedUtc);
+            m0 = MadeCount();
+            Check(ChartBridgeTicks.PlanDay(null) && TicksMade(m0).Count == 1 && Lines(dir, "ticks/tickdays.txt").Contains(doneLine), "tick morning switch: on (no line): the weekday morning catch-up as before");
+            // switched off while a morning pull waits at the gate: it never goes out (the gate asks MayStart as it sends)
+            TickMorningSetup(dir, wedUtc);
+            BarsRequest.AutoAnswer = AnswerLikeNt;
+            int calls = 0;
+            ChartBridgeBars.UtcNow = () => { if (System.Threading.Interlocked.Increment(ref calls) == 2) ChartBridgeTicks.ReadConfig("tickFileMorning", "off"); return wedUtc; };
+            m0 = MadeCount();
+            ChartBridgeTicks.PlanDay(null);
+            Check(TicksMade(m0).Count == 0 && !Lines(dir, "ticks/tickdays.txt").Any() && !TickDiag().Contains("\"lastError\":\"2026-10-06"),
+                  "tick morning switch: turned off before the gate sends a morning pull: nothing goes out, not counted as a try: " + DayStateNow());
+        }
+        finally { desk.Stop(); ChartBridgeTicks.Stop(); ChartBridgeTicks.ResetConfig(); typeof(ChartBridgeTicks).GetField("capturing", BindingFlags.NonPublic | BindingFlags.Static).SetValue(null, false); }
+    }
+}
