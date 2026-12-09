@@ -55,6 +55,27 @@ heartbeat, so a quiet PC and a dead one look different.
   `check/orders.sh`). The harness checks 0.7.2 left behind are brought up to it: the page's fill says `page`
   (`AgentHarness`, `GroupsHarness`), and the 1-minute bars' version check reads 0.8.0 (`BarsHarness`).
 
+### The heartbeat file (Anthony 2026-12-09: an e-mail when NinjaTrader is down on the server)
+
+NinjaTrader on the server needs a sign-in by hand after a crash or a restart. ServerWatch, on the same PC, e-mails Anthony when
+NinjaTrader is closed, sits at its sign-in window, or a connection drops; it cannot see inside NinjaTrader, so ChartBridge now
+writes a small file it reads. Read only: `ChartBridgeOrders.cs` is unchanged and the feed to Legion is unchanged.
+
+- **The file (`ChartBridgeHeartbeat` in `nt8/ChartBridge.cs`):** every 60 s while ChartBridge runs (the first at once),
+  `{"format":"chartbridge.heartbeat/1","at":<UTC ms>,"version":"0.8.0","connections":[{"name","status","price"}]}`: each of
+  NinjaTrader's connections by its own name (never an account, a user name or a password) with its status in lower case
+  (`connected`, `connecting`, `connectionlost`, `disconnecting`, `disconnected`), and its price feed apart (`price`, the same
+  words: orders up with prices down reads status `connected`, price `connectionlost`). Written whole to a temp file beside it, then
+  replaced, so a reader never sees half a file. No add-on runs at NinjaTrader's sign-in window, so a stale file means NinjaTrader
+  is not running, not signed in, or ChartBridge did not start.
+- **config.txt:** the default is `<NinjaTrader's user data folder>\ChartBridge\heartbeat.json`; `heartbeatFile = <full path>`
+  moves it, `heartbeatFile = off` turns it off. A failed write is said once in the Output window and never stops ChartBridge.
+- **`/diag` `heartbeat`:** the path in use, the last write, the last error, counts.
+- **PROTOCOL.md** "The heartbeat file (0.8.0)" says all of it.
+- **Tests:** `nt8/check/HeartbeatHarness.cs` (in `check:orders`: the exact shape, names only, the replace over a half temp file,
+  the off switch, a full path elsewhere, a write error that never throws and is said once, the timer started and stopped,
+  `/diag`), `test/nt8-heartbeat.test.js` (the config key, the default path, the hooks, C# 5).
+
 ### The order path: the early close flat, the runner's expected position and the held list (Bot-Lab plan items 10 to 12)
 
 In plain words: on a day the CME closes early (the day after Thanksgiving and Christmas Eve at 13:15, a holiday halt at 13:00)
