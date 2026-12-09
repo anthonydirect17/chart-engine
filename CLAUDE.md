@@ -23,5 +23,7 @@
   and `100.64.0.10`); scheduled work runs overnight (4.1; the PC page updaters move to an overnight check,
   `update-pc.ps1 register -DailyAt 03:45`, Anthony 2026-11-04, BOARD.md GO log; the code's default is unchanged
   for now); the PC updaters read a private chart-engine with a fine-grained read-only token for it alone, never the
-  whole-account login (8.5); ChartBridge never runs on HOMESERVER (10.8).
+  whole-account login (8.5). ChartBridge runs on HOMESERVER and trades bots there since SERVER_RULES 2.2 (2026-12-05:
+  rule 2 removed, Anthony: "you can remove that rule"; decision `2026-12-05_server-may-trade.md` in Bot-Lab); the old
+  10.8 "never on HOMESERVER" no longer holds.
 - Ask Anthony before anything uncertain; Anthony does not want guessing.

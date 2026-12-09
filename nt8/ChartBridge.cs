@@ -7410,7 +7410,9 @@ namespace NinjaTrader.NinjaScript.AddOns
             finally { Interlocked.Exchange(ref writing, 0); }
         }
 
-        // NinjaTrader's connections: { name, status } each, sorted by name. A connection whose name cannot be read has a null name.
+        // NinjaTrader's connections: { name, status, price } each, sorted by name. A connection whose name cannot be read has a null
+        // name. price is the connection's price feed (PriceStatus): a connection whose orders are up but whose prices are down reads
+        // status "connected" and price "connectionlost", so a watcher can tell (the Live connection is kept for its data).
         public static List<string[]> Connections()
         {
             List<string[]> list = new List<string[]>();
@@ -7420,7 +7422,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     foreach (Connection c in Connection.Connections)
                     {
                         if (c == null) continue;
-                        list.Add(new[] { NameOf(c), StatusOf(c) });
+                        list.Add(new[] { NameOf(c), StatusOf(c), PriceOf(c) });
                         if (list.Count >= MaxConnections) break;
                     }
             }
@@ -7449,6 +7451,11 @@ namespace NinjaTrader.NinjaScript.AddOns
             try { return c.Status.ToString().ToLowerInvariant(); } catch (Exception) { return "unknown"; }
         }
 
+        private static string PriceOf(Connection c)
+        {
+            try { return c.PriceStatus.ToString().ToLowerInvariant(); } catch (Exception) { return "unknown"; }
+        }
+
         public static string Json(double at, string version, List<string[]> connections)
         {
             StringBuilder b = new StringBuilder("{\"format\":");
@@ -7457,7 +7464,9 @@ namespace NinjaTrader.NinjaScript.AddOns
             for (int i = 0; i < connections.Count; i++)
             {
                 if (i > 0) b.Append(',');
-                b.Append("{\"name\":").Append(CbJson.Str(connections[i][0])).Append(",\"status\":").Append(CbJson.Str(connections[i][1])).Append('}');
+                b.Append("{\"name\":").Append(CbJson.Str(connections[i][0])).Append(",\"status\":").Append(CbJson.Str(connections[i][1]));
+                if (connections[i].Length > 2) b.Append(",\"price\":").Append(CbJson.Str(connections[i][2]));
+                b.Append('}');
             }
             return b.Append("]}").ToString();
         }

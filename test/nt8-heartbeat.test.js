@@ -44,7 +44,8 @@ test('heartbeat: the format, every 60 s, connection names and status only', () =
   assert.match(json, /new StringBuilder\("\{\\"format\\":"\);/);
   assert.match(json, /\.Append\(",\\"at\\":"\)\.Append\(at\.ToString\("0", CultureInfo\.InvariantCulture\)\);/);
   assert.match(json, /\.Append\(",\\"version\\":"\)\.Append\(CbJson\.Str\(version\)\)\.Append\(",\\"connections\\":\["\);/);
-  assert.match(json, /b\.Append\("\{\\"name\\":"\)\.Append\(CbJson\.Str\(connections\[i\]\[0\]\)\)\.Append\(",\\"status\\":"\)\.Append\(CbJson\.Str\(connections\[i\]\[1\]\)\)\.Append\('\}'\);/);
+  assert.match(json, /b\.Append\("\{\\"name\\":"\)\.Append\(CbJson\.Str\(connections\[i\]\[0\]\)\)\.Append\(",\\"status\\":"\)\.Append\(CbJson\.Str\(connections\[i\]\[1\]\)\);/);
+  assert.match(json, /",\\"price\\":"\)\.Append\(CbJson\.Str\(connections\[i\]\[2\]\)\)/);   // the price feed apart (PriceStatus)
   assert.match(between(hb, 'public static bool WriteNow()', 'public static List<string[]> Connections()'), /Json\(at, ChartBridgeServer\.Version, Connections\(\)\)/);
   // names only: Options.Name read by name, nothing else of Options; no account, no account list, no user name or password
   const names = between(hb, 'public static List<string[]> Connections()', 'public static string Json(');

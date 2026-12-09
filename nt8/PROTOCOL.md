@@ -5708,7 +5708,7 @@ and then put in place with `File.Replace` (`File.Move` the first time), so a rea
 
 ```
 {"format":"chartbridge.heartbeat/1","at":<UTC ms>,"version":"0.8.0",
- "connections":[{"name":"<the connection's name as set in NinjaTrader>","status":"connected"}]}
+ "connections":[{"name":"<the connection's name as set in NinjaTrader>","status":"connected","price":"connected"}]}
 ```
 
 - `connections`: every connection in NinjaTrader's list (`Connection.Connections`), sorted by name, at most 50. `name` is
@@ -5717,6 +5717,9 @@ and then put in place with `File.Replace` (`File.Move` the first time), so a rea
 - `status`: NinjaTrader's connection status in lower case: `connected`, `connecting`, `connectionlost`, `disconnecting` or
   `disconnected` (`unknown` when it cannot be read). Anything but `connected` is not connected. A connection NinjaTrader has
   taken out of its list is not in the file at all, so a reader checks the names it expects.
+- `price`: the connection's price feed (`PriceStatus`), in the same words. A connection can be `connected` for orders with
+  its price feed down (`price` `connectionlost`): a reader that needs the data (the Live connection is kept for its order
+  flow data) counts a connection up only when both read `connected`.
 - `at`: ChartBridge's clock (UTC ms) at the write. A reader judges staleness by `at` (or the file's time).
 
 **Stale means down.** A file older than a few minutes (or missing) means NinjaTrader is not running, sits at its sign-in

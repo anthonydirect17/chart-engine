@@ -67,8 +67,9 @@ public static class HeartbeatHarness
         bool ok = ChartBridgeHeartbeat.WriteNow();
         string text = Read(def);
         string want = "{\"format\":\"chartbridge.heartbeat/1\",\"at\":1796000000123,\"version\":\"" + ChartBridgeServer.Version + "\",\"connections\":[" +
-                      "{\"name\":null,\"status\":\"disconnected\"},{\"name\":\"Apex\",\"status\":\"connecting\"},{\"name\":\"Live\",\"status\":\"connectionlost\"}," +
-                      "{\"name\":\"Lucid\",\"status\":\"connected\"},{\"name\":\"Sim \\\"Feed\\\"\",\"status\":\"disconnecting\"}]}";
+                      "{\"name\":null,\"status\":\"disconnected\",\"price\":\"connected\"},{\"name\":\"Apex\",\"status\":\"connecting\",\"price\":\"connected\"}," +
+                      "{\"name\":\"Live\",\"status\":\"connectionlost\",\"price\":\"connected\"}," +
+                      "{\"name\":\"Lucid\",\"status\":\"connected\",\"price\":\"connected\"},{\"name\":\"Sim \\\"Feed\\\"\",\"status\":\"disconnecting\",\"price\":\"connected\"}]}";
         check(ok && text == want, "shape: format, at (whole UTC ms), version, connections sorted by name, status in lower case, a name not readable null: " + text);
         check(ChartBridgeServer.Version == "0.8.0", "version 0.8.0 in the file");
         check(text != null && !text.Contains("made-up-user") && !text.Contains("made-up-pass") && !text.Contains("MADEUP-ACCT") && !Regex.IsMatch(text, "\"(user|account|password|accounts)\""),
@@ -87,9 +88,15 @@ public static class HeartbeatHarness
         lock (Connection.Connections) Connection.Connections[0].Status = ConnectionStatus.Disconnected;
         ok = ChartBridgeHeartbeat.WriteNow();
         string text2 = Read(def);
-        check(ok && text2 != null && text2.StartsWith("{\"format\":\"chartbridge.heartbeat/1\",\"at\":1796000060123,") && text2.EndsWith("]}") && text2.Contains("{\"name\":\"Lucid\",\"status\":\"disconnected\"}"),
+        check(ok && text2 != null && text2.StartsWith("{\"format\":\"chartbridge.heartbeat/1\",\"at\":1796000060123,") && text2.EndsWith("]}") && text2.Contains("{\"name\":\"Lucid\",\"status\":\"disconnected\",\"price\":\"connected\"}"),
               "replaced whole: the next write's time and status, a leftover half temp file overwritten: " + text2);
         check(!File.Exists(def + ".tmp") && Directory.GetFiles(Path.GetDirectoryName(def)).Length == 1, "after a replace only heartbeat.json is in the folder (no temp, no backup)");
+        lock (Connection.Connections) { Connection.Connections[0].Status = ConnectionStatus.Connected; Connection.Connections[0].PriceStatus = ConnectionStatus.ConnectionLost; }
+        ChartBridgeHeartbeat.WriteNow();
+        string text3 = Read(def);
+        check(text3 != null && text3.Contains("{\"name\":\"Lucid\",\"status\":\"connected\",\"price\":\"connectionlost\"}"),
+              "the price feed is reported apart: orders connected, prices lost reads price connectionlost: " + text3);
+        lock (Connection.Connections) Connection.Connections[0].PriceStatus = ConnectionStatus.Connected;
         lock (Connection.Connections) Connection.Connections.Clear();
         ok = ChartBridgeHeartbeat.WriteNow();
         check(ok && Read(def) == "{\"format\":\"chartbridge.heartbeat/1\",\"at\":1796000060123,\"version\":\"0.8.0\",\"connections\":[]}", "no connection: an empty list, still written: " + Read(def));

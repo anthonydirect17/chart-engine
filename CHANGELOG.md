@@ -62,9 +62,10 @@ NinjaTrader is closed, sits at its sign-in window, or a connection drops; it can
 writes a small file it reads. Read only: `ChartBridgeOrders.cs` is unchanged and the feed to Legion is unchanged.
 
 - **The file (`ChartBridgeHeartbeat` in `nt8/ChartBridge.cs`):** every 60 s while ChartBridge runs (the first at once),
-  `{"format":"chartbridge.heartbeat/1","at":<UTC ms>,"version":"0.8.0","connections":[{"name","status"}]}`: each of
+  `{"format":"chartbridge.heartbeat/1","at":<UTC ms>,"version":"0.8.0","connections":[{"name","status","price"}]}`: each of
   NinjaTrader's connections by its own name (never an account, a user name or a password) with its status in lower case
-  (`connected`, `connecting`, `connectionlost`, `disconnecting`, `disconnected`). Written whole to a temp file beside it, then
+  (`connected`, `connecting`, `connectionlost`, `disconnecting`, `disconnected`), and its price feed apart (`price`, the same
+  words: orders up with prices down reads status `connected`, price `connectionlost`). Written whole to a temp file beside it, then
   replaced, so a reader never sees half a file. No add-on runs at NinjaTrader's sign-in window, so a stale file means NinjaTrader
   is not running, not signed in, or ChartBridge did not start.
 - **config.txt:** the default is `<NinjaTrader's user data folder>\ChartBridge\heartbeat.json`; `heartbeatFile = <full path>`
