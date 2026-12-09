@@ -1348,7 +1348,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             public string Id, Action, Root, Side, Kind, PriceText, LimitText, RiskText, ConfText, Setup, Reason, Result;
             public int Qty, StopTicks, TargetTicks, ExpireSec;
             public bool HasQty, HasStop, HasTarget, HasExpire;
-            public bool HeldNoted;   // 0.8.0 (item 12): its hold over the ceiling or cap is on Legion's held list once, however often it is checked
+            public readonly HashSet<string> HeldNoted = new HashSet<string>(StringComparer.Ordinal);   // 0.8.0 (item 12): each of its holds (limit and where) is on Legion's held list once, however often it is checked
             public double Price, Limit, Risk, Conf, At, ExpiresAt;
             // 0.6.0 (a group): sizes in seat order (0: that seat sits it out, the runner's call), the seatsRev it was sized for; and,
             // from the checks, the seats it was checked on, why each that cannot take it sits out, and each seat's result
@@ -4183,14 +4183,16 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
         }
 
-        // 0.8.0 (Bot-Lab reset build item 12): a plan refused for its size over the ceiling or the cap goes on Legion's held list
-        // (ChartBridgeLegion.NoteHeld) once per plan, and only when the agent is not in shadow (in shadow nothing was going to be placed).
-        // Read only: the refusal is the same words as before.
+        // 0.8.0 (Bot-Lab reset build item 12, widened by the coordinator for checklist 2.13): a plan refused, or a group seat sitting it
+        // out, for a limit goes on Legion's held list (ChartBridgeLegion.NoteHeld) once per plan and hold (its limit word and where),
+        // and only when the agent is not in shadow (in shadow nothing was going to be placed): its size over the ceiling or the cap
+        // ("ceiling", "cap"), the day's profit or loss stop reached ("dayStop", "dayLoss"), a firm guard (ChartBridgeGroups.FirmWord:
+        // "firmDirection", "firmPc", "firmUnknown") and a group seat whose size is 0 ("size0"). Read only: the refusal is the same.
         private string HeldBack(Plan p, string limit, string where, string root, int qty, string why)
         {
             bool shadow;
             lock (Sync) shadow = mode == "shadow";
-            if (!shadow && !p.HeldNoted) { p.HeldNoted = true; ChartBridgeLegion.NoteHeld("agent " + Id, where, root, qty, limit, why); }
+            if (!shadow && p.HeldNoted.Add(limit + "|" + where)) ChartBridgeLegion.NoteHeld("agent " + Id, where, root, qty, limit, why);
             return why;
         }
 
@@ -4229,17 +4231,18 @@ namespace NinjaTrader.NinjaScript.AddOns
             string latch = LatchProblem();
             if (latch != null) return latch;
             if (lg && (grp || !SeatSim(acct))) return LeagueRefusal;   // 0.6.2: a league seat enters only while its account is Sim (read fresh)
-            string[] outs = null;
+            string[] outs = null, outWords = null;   // 0.8.0 (item 12): outWords, a seat's held-list word (size0 or a firm guard's), else null
             if (grp)
             {
                 string gw = GroupPlanProblem(p, gid, seats, rev);
                 if (gw != null) return gw;
                 string cw = AccountConflict();
                 if (cw != null) return cw;
-                outs = new string[seats.Count];
+                outs = new string[seats.Count]; outWords = new string[seats.Count];
                 // 0.6.7: a benched seat sits out whatever size it was sent (read fresh too: a bench since the plan was sized)
                 HashSet<string> benchFresh = ChartBridgeGroups.BenchedOf(gid);
                 for (int i = 0; i < seats.Count; i++) outs[i] = benchNow.Contains(seats[i]) || benchFresh.Contains(seats[i]) ? "benched" : p.Sizes[i] == 0 ? "its size is 0 (no room for 1 contract)" : AccountProblemFor(seats[i], true);
+                for (int i = 0; i < seats.Count; i++) if (p.Sizes[i] == 0 && outs[i] == "its size is 0 (no room for 1 contract)") outWords[i] = "size0";   // 0.8.0 (item 12): the runner sized it out (no room)
                 // plan step 3.2 (item 113): a seat Stop all automation took sits out until 18:00 ET; the group's other seats trade as before
                 string stopDay = SessionOf(NowEt());
                 for (int i = 0; i < seats.Count; i++) if (outs[i] == null && ChartBridgeAgents.DayReachedWords(stopDay, ChartBridgeAgents.StopKey(seats[i])) != null) outs[i] = "taken off by Stop all automation until 18:00 ET";
@@ -4314,10 +4317,10 @@ namespace NinjaTrader.NinjaScript.AddOns
             // 9b. 0.6.19: an account this plan would go to is already at or over its day's profit stop (the account's day counts
             // every trader on it, so one that was flat when the mark was reached opens nothing after it)
             string dayWhy = DayStopRefusal(p, grp ? (IEnumerable<string>)seats : new[] { acct });
-            if (dayWhy != null) return dayWhy;
+            if (dayWhy != null) return HeldBack(p, "dayStop", whereHeld, root, p.Qty, dayWhy);   // 0.8.0 (item 12)
             // 9c. 0.6.22: the same for the day's LOSS stop
             string lossWhy2 = DayLossRefusal(p, grp ? (IEnumerable<string>)seats : new[] { acct });
-            if (lossWhy2 != null) return lossWhy2;
+            if (lossWhy2 != null) return HeldBack(p, "dayLoss", whereHeld, root, p.Qty, lossWhy2);   // 0.8.0 (item 12)
             // 9d. plan step 3.2: an account Stop all automation took from a trader is closed to every trader until 18:00 ET (a group's seat sits out, above)
             if (!grp) { string stopWhy = ChartBridgeAgents.DayReachedWords(SessionOf(NowEt()), ChartBridgeAgents.StopKey(acct)); if (stopWhy != null) return stopWhy; }
             if (!grp)
@@ -4327,8 +4330,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                 string lockWhy = ChartBridgeAgents.EntryCheck("agent:" + Id, a, root);
                 if (lockWhy != null) return lockWhy;
                 // 10b. 0.5.8 (G3 a): one direction per group (advisory here; the binding check runs under PlaceLock in PlaceOrderLocked)
-                string groupWhy = ChartBridgeGroups.AdvisoryEntryCheck("agent:" + Id, a, root, p.Side == "buy", p.Qty, true, false);
-                if (groupWhy != null) return groupWhy;
+                string firmWord, groupWhy = ChartBridgeGroups.AdvisoryEntryCheck("agent:" + Id, a, root, p.Side == "buy", p.Qty, true, false, out firmWord);
+                if (groupWhy != null) return firmWord != null ? HeldBack(p, firmWord, acct, root, p.Qty, groupWhy) : groupWhy;   // 0.8.0 (item 12): a firm guard is a hold
             }
             else
                 for (int i = 0; i < seats.Count; i++)
@@ -4336,7 +4339,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                     if (outs[i] != null) continue;
                     // 10 and 10b on each seat (0.6.0): a position or order that is not the agent's, or the one-direction check, sits it out
                     Account a = FindAccount(seats[i]);
-                    outs[i] = ChartBridgeAgents.EntryCheck("agent:" + Id, a, root) ?? ChartBridgeGroups.AdvisoryEntryCheck("agent:" + Id, a, root, p.Side == "buy", p.Sizes[i], true, false);
+                    string firmWord;
+                    outs[i] = ChartBridgeAgents.EntryCheck("agent:" + Id, a, root);
+                    if (outs[i] == null) { outs[i] = ChartBridgeGroups.AdvisoryEntryCheck("agent:" + Id, a, root, p.Side == "buy", p.Sizes[i], true, false, out firmWord); outWords[i] = firmWord; }   // 0.8.0 (item 12)
                 }
             // 11. the price (v2 gate 5): on the grid, a fresh last trade, the side of the market; a stop-limit's limit within 20 ticks
             bool buy = p.Side == "buy";
@@ -4363,6 +4368,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (grp)
             {
                 p.SeatNames = seats.ToArray(); p.Outs = outs;
+                for (int i = 0; i < seats.Count; i++) if (outWords[i] != null) HeldBack(p, outWords[i], seats[i], root, p.Sizes[i], outs[i]);   // 0.8.0 (item 12): each seat held back sits out, noted
                 if (outs.All(x => x != null))
                     return "no seat of " + KeyWords(used) + " can take this plan: " + string.Join("; ", seats.Select((x, i) => x + ": " + outs[i]));
             }
@@ -6699,6 +6705,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             DateTime etStrip = NowEt();
             Rules early = ForSession(r, etStrip);   // 0.8.0 (item 10)
             TimeSpan? earlyAt = ChartBridgeCme.EarlyClose(ChartBridgeCme.TradingDay(etStrip));
+            bool earlyCovered = ChartBridgeCme.CalendarCovers(ChartBridgeCme.TradingDay(etStrip));
             EvalExpected(Now());
             string expected = ExpectedJson();   // 0.8.0 (item 11)
             StringBuilder b = new StringBuilder("{\"type\":\"agent\"");
@@ -6732,8 +6739,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (dayLoss > 0) b.Append(",\"dayLoss\":").Append(CbJson.Num(dayLoss));   // 0.6.22: the session's plan loss stop, only when set   // 0.6.19: the session's plan value, only when set (for the pages: Fleet shows it)
                 if (gid != null) b.Append(",\"group\":").Append(GroupJson(gid)).Append(",\"seatsRev\":").Append(seatsRev.ToString(CultureInfo.InvariantCulture));   // 0.6.0
                 if (seats != null) b.Append(",\"seats\":").Append(seats);
-                if (earlyAt.HasValue) b.Append(",\"earlyClose\":{\"close\":").Append(CbJson.Str(Hm((int)earlyAt.Value.TotalMinutes))).Append(",\"entryUntil\":").Append(CbJson.Str(Hm(early.EntryUntil)))
+                if (earlyAt.HasValue) b.Append(",\"earlyClose\":{\"covered\":true,\"close\":").Append(CbJson.Str(Hm((int)earlyAt.Value.TotalMinutes))).Append(",\"entryUntil\":").Append(CbJson.Str(Hm(early.EntryUntil)))
                                          .Append(",\"flatAt\":").Append(CbJson.Str(Hm(early.FlatAt))).Append('}');   // 0.8.0 (item 10): only on a session the CME closes early, with the times in force
+                else if (!earlyCovered) b.Append(",\"earlyClose\":{\"covered\":false,\"close\":null,\"entryUntil\":null,\"flatAt\":null}");   // a session past the shared calendar: nothing is cut, and Legion can say so
             }
             if (expected != null) b.Append(",\"expected\":").Append(expected);   // 0.8.0 (item 11): only once its runner stated one
             return b.Append('}').ToString();

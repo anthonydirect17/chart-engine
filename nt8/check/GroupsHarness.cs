@@ -2071,7 +2071,10 @@ public static class GroupsHarness
         G("memberRules", MR("SIM-B", R("50000", "0", "2000", "eod", "50100", "3000", ",\"maxMinis\":4,\"maxMicros\":40")));
         // the daily loss reached: one alert, then no machine entry for the rest of that trading day; his own orders still go
         Money(simC, 24400, 0, 0);
-        Clear(); Tick(); Tick();
+        Clear(); ChartBridgeLegion.Clear(); Tick(); Tick();
+        // 0.8.0 (item 12, widened): the daily loss hit is on Legion's held list once, its own word (dailyLossHit), no root or size
+        Check(Regex.IsMatch(ChartBridgeLegion.HeldJson(ChartBridgeLegion.NowMs()), "^\\[\\{\"at\":[0-9]+,\"last\":[0-9]+,\"n\":1,\"who\":\"the account\",\"account\":\"SIM-C\",\"root\":\"\",\"qty\":0,\"limit\":\"dailyLossHit\",\"why\":\"SIM-C reached its daily loss limit of \\$500.00 \\(daily room -\\$100.00\\)"),
+              "LIM held (0.8.0): the daily loss hit on Legion's held list once (two ticks): " + ChartBridgeLegion.HeldJson(ChartBridgeLegion.NowMs()));
         Check(RiskAlertCount() == 1 && RiskAlerts().Contains("{\"type\":\"riskAlert\",\"kind\":\"dailyLoss\",\"account\":\"SIM-C\",\"text\":\"SIM-C reached its daily loss limit of $500.00 (daily room -$100.00): the bot, the agents and the copier send no new entry on it until the next trading day (18:00 ET). Your own orders are not held, and nothing was flattened.\"}"),
               "LIM daily: the room at -100: one riskAlert (two ticks): " + RiskAlerts());
         Check(simC.Calls.All(c => !c.StartsWith("flatten")) && simC.Orders.Count(o => o.OrderState == OrderState.Working) == 0, "LIM daily: nothing flattens or places anything on its own");

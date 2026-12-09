@@ -1512,8 +1512,12 @@ namespace NinjaTrader.NinjaScript.AddOns
         // plan check 10b asks it without (advisory). wantsLegs: a stop or a target asked with it; strategy: an Order Strategy.
         // R12 review nit 3: the agent's plan check 10b asks the same, advisory: a refusal there is the trader's own (its log), no Output line
         public static string AdvisoryEntryCheck(string source, Account a, string root, bool isBuy, int qty, bool wantsLegs, bool strategy) { return EntryCheck(source, a, root, isBuy, qty, wantsLegs, strategy, true); }
-        public static string EntryCheck(string source, Account a, string root, bool isBuy, int qty, bool wantsLegs, bool strategy, bool advisory = false)
+        // 0.8.0 (item 12): the plan check's form that also says which firm guard refused (FirmWord), null when none did
+        public static string AdvisoryEntryCheck(string source, Account a, string root, bool isBuy, int qty, bool wantsLegs, bool strategy, out string firmWord) { return EntryCheck(source, a, root, isBuy, qty, wantsLegs, strategy, true, out firmWord); }
+        public static string EntryCheck(string source, Account a, string root, bool isBuy, int qty, bool wantsLegs, bool strategy, bool advisory = false) { string ignored; return EntryCheck(source, a, root, isBuy, qty, wantsLegs, strategy, advisory, out ignored); }
+        public static string EntryCheck(string source, Account a, string root, bool isBuy, int qty, bool wantsLegs, bool strategy, bool advisory, out string firmWord)
         {
+            firmWord = null;
             if (a == null || a.Name == null) return null;
             // Review of #48 (items 1 and 2): a true exit of the account's own position passes first, whatever else holds (an
             // unreadable groups.txt included): no stop, target or strategy, the other side of its position by both readings, and
@@ -1527,7 +1531,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             catch (Exception) { exit = false; }
             if (exit) return null;
             string firmWhy = FirmEntryWhy(source, a, root, isBuy, opposite, !advisory);   // plan step 3.5 (0.6.25): one direction per firm, one PC per firm; logged only for a real order attempt (advisory: plan check 10b)
-            if (firmWhy != null) return firmWhy;
+            if (firmWhy != null) return HeldFirm(source, a.Name, root, qty, advisory, firmWhy, out firmWord);   // 0.8.0 (item 12): its word, and Legion's held list
             EnsureLoaded();
             Group g;
             List<string> members;
@@ -3235,8 +3239,10 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (fresh)
             {
                 double limit = n.R != null && n.R.DailyLoss > 0 ? n.R.DailyLoss : n.MyDaily ?? 0;
-                RiskAlert("dailyLoss", n.Name, n.Name + " reached its daily loss" + (limit > 0 ? " limit of " + Usd(limit) : "") + " (daily room " + Usd(n.RoomDaily.Value) +
-                          "): the bot, the agents and the copier send no new entry on it until the next trading day (18:00 ET). Your own orders are not held, and nothing was flattened.");
+                string hitText = n.Name + " reached its daily loss" + (limit > 0 ? " limit of " + Usd(limit) : "") + " (daily room " + Usd(n.RoomDaily.Value) +
+                          "): the bot, the agents and the copier send no new entry on it until the next trading day (18:00 ET). Your own orders are not held, and nothing was flattened.";
+                RiskAlert("dailyLoss", n.Name, hitText);
+                ChartBridgeLegion.NoteHeld("the account", n.Name, "", 0, "dailyLossHit", hitText);   // 0.8.0 (item 12): the daily loss hit, on Legion's held list
             }
             return hit;
         }
@@ -3463,6 +3469,12 @@ namespace NinjaTrader.NinjaScript.AddOns
             return null;
         }
 
+        // 0.8.0 (item 12): the held list's word for a firm guard's refusal (FirmEntryWhy's words): "firmDirection" (one direction per
+        // firm), "firmPc" (one PC per firm), "firmUnknown" (the firm not known: no reading or a stale one, no firm in the ledger, a prop
+        // account of no known firm holding against it, its positions not readable). Pinned on every form by check/OrderPathHarness.cs.
+        public static string FirmWord(string why) { return why == null ? null : why.StartsWith("Firm ", StringComparison.Ordinal) ? "firmDirection" : why.StartsWith("No new entry on ", StringComparison.Ordinal) ? "firmPc" : "firmUnknown"; }
+        // A real order attempt (not the plan check: the agent notes its own) by the bot, an agent or the copier goes on the held list; Anthony's own ticket never does.
+        private static string HeldFirm(string source, string account, string root, int qty, bool advisory, string why, out string word) { word = FirmWord(why); if (!advisory && source != null && source != "page") ChartBridgeLegion.NoteHeld(source.StartsWith("agent:", StringComparison.Ordinal) ? "agent " + source.Substring(6) : source == "bot" ? "the bot" : source == "copier" ? "the copier" : source, account, root, qty, word, why); return why; }
         // The firm guards of one new entry (EntryCheck, under PlaceLock, after an exit of the account's own position has passed).
         private static string FirmEntryWhy(string source, Account a, string root, bool isBuy, bool opposite, bool log)
         {

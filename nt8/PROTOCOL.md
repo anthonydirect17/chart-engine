@@ -5718,8 +5718,9 @@ at 13:10 by its rules (the CME early close at 13:15 less 5 minutes)").
   `CalendarTo`: 2024-01-01 to 2027-12-31). `test/nt8-early-close.test.js` holds them to the shared file row for row, so a
   new shared calendar fails that test until the table is copied again. Outside the range nothing is cut, as Bot-Lab's engine
   and runner do (no early close is guessed).
-- The strip `agent` gains `"earlyClose":{"close":"13:15","entryUntil":"13:09","flatAt":"13:10"}` (the times in force) only on
-  such a session. `/diag` `agents.<id>.earlyClose`: `{"today":"13:15" or null,"covered":true|false,"calendarTo":"2027-12-31"}`.
+- The strip `agent` gains `"earlyClose":{"covered":true,"close":"13:15","entryUntil":"13:09","flatAt":"13:10"}` (the times in
+  force) only on such a session, and `"earlyClose":{"covered":false,"close":null,"entryUntil":null,"flatAt":null}` on a session
+  past the shared calendar (nothing is cut there, and Legion can say the calendar does not cover it). `/diag` `agents.<id>.earlyClose`: `{"today":"13:15" or null,"covered":true|false,"calendarTo":"2027-12-31"}`.
 
 **The runner's expected position (item 11).** A new agent message (the smallest that fits the strict form, which has no
 signed numbers):
@@ -5744,19 +5745,31 @@ its way reads as a mismatch for a moment), with one Output and agent-log line wh
 flag only:** nothing places, changes, cancels or closes anything because of it. `/diag` `agents.<id>.expected`:
 `{"stated","mismatched","flagged"}`, counts only. Legion shows "matches the broker" from `match`.
 
-**The held list (item 12; Legion checklist 2.13).** Every entry ChartBridge held back by a limit goes on the feed's `held`:
+**The held list (item 12; Legion checklist 2.13, display only).** Every entry ChartBridge held back by a limit, and an account's
+daily loss hit, goes on the feed's `held`:
 
 ```
 {"at":<UTC ms first>,"last":<UTC ms latest>,"n":<times>,"who":"agent <id>"|"the bot"|"the copier","account":"<account, or the group's name>",
- "root","qty","limit":"max"|"dailyLoss"|"floor"|"daily"|"ceiling"|"cap","why":"<the refusal's own words>"}
+ "root","qty","limit":<the reason word below>,"why":"<the refusal's own words>"}
 ```
 
 - `max`, `dailyLoss`, `floor`, `daily`: the firm's limits on the bot's, an agent's or the copier's entry (`MachineHold`,
   "The firm's floor, Remove a follower and the firm's limits on entries (0.6.6)"): the firm's max contracts, the daily loss
   reached today, past the room to the floor, past the daily room. The page still gets its `riskAlert`.
 - `ceiling`, `cap`: an agent's plan over its size ceiling (the hard ceiling of 4 minis or 40 micros, or its own `maxQty`) or
-  over this PC's own cap (`maxQty.<ROOT>` in config.txt): once per plan, and not while the agent is in shadow (nothing was
-  going to be placed). A group plan names the seat whose size is over, or the group when its `qty` is.
+  over this PC's own cap (`maxQty.<ROOT>` in config.txt). A group plan names the seat whose size is over, or the group when its
+  `qty` is.
+- `firmDirection`, `firmPc`, `firmUnknown`: the go-live guards ("One direction per firm, one PC per firm and the GO size"): a
+  new entry against its firm's direction; a trader's entry on a firm that runs on another PC (or with no PC set, or this PC's
+  name not known); the firm not known (no reading or a stale one, no firm in The Desk's ledger, a prop account of no known firm
+  holding against it, its positions not readable). From an agent's plan check (each seat of a group that sits out for it), and
+  from the real order attempt of the bot, an agent or the copier. Anthony's own ticket is never on the list.
+- `dayStop`, `dayLoss`: an agent's plan refused because the day's profit or loss stop is reached on its account (or a seat).
+- `size0`: a group seat the runner sized 0 (no room for 1 contract), so it sits the plan out (`qty` 0).
+- `dailyLossHit`: an account reached its daily loss (the page's `riskAlert` kind `dailyLoss`), once a trading day; `who` is
+  `"the account"`, `root` `""`, `qty` 0.
+- An agent's own holds (`ceiling`, `cap`, the firm words at its plan check, `dayStop`, `dayLoss`, `size0`) are noted once per
+  plan and hold, and not while the agent is in shadow (nothing was going to be placed).
 - The same hold again (the same who, account, root, size, limit and words) folds into its row (`n`, `last`) and moves to the
   newest place, so a runner asking every second never floods the list. Bounded: at most 50 rows, the newest kept, each for
   24 hours from its last time. Why 50: the feed goes out up to once a second and a row carries its words (a few hundred

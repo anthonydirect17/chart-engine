@@ -86,16 +86,24 @@ except the early close's earlier times.
   plan over its size ceiling or this PC's cap (`ceiling`, `cap`; once per plan, not in shadow), each with who, the account
   (or the group), root, size, the limit and the refusal's own words. The same hold folds into its row (`n`, `last`). At
   most 50 rows, newest kept, 24 hours each (why 50: PROTOCOL.md). `/diag` `legion.held` is the count. Read only.
+  Widened (the coordinator, for checklist 2.13, display only), each with its own word: the go-live guards (`firmDirection`,
+  `firmPc`, `firmUnknown`, `ChartBridgeGroups.FirmWord`; an agent's plan check and each group seat it sits out, and the real
+  order attempt of the bot, an agent or the copier, never Anthony's own ticket), the day's profit and loss stops (`dayStop`,
+  `dayLoss`), a group seat sized 0 (`size0`) and an account's daily loss hit (`dailyLossHit`, once a trading day). The strip's
+  `earlyClose` says `covered` (false, with the times null, on a session past the shared calendar).
 - Tests: `nt8/check/OrderPathHarness.cs` (run inside `AgentHarness`, in `check/orders.sh`): the calendar's rows, the cut on
   every kind of session (an overnight window, rules already earlier, Good Friday), an agent's plan refused at 13:09:30 and
   placed at 13:08, its flatten at 13:10 and not at 13:09:59; every refusal of `expected`, the strip's rows, the flag after
   5 s and said once, the match again, nothing sent to NinjaTrader, the feed, the runner gone; the held list's fold, bound,
-  age and feed, an agent's ceiling and cap holds. `GroupsHarness` checks each firm's-limit hold on the list. The 0.5.2
+  age and feed, an agent's ceiling and cap holds, each firm guard's word and the bot's attempt (Anthony's ticket left out), the
+  day's loss and profit stops, a seat sized 0 (`GroupTrading`), the strip's `covered` false in 2028. `GroupsHarness` checks
+  each firm's-limit hold on the list and the daily loss hit once. The 0.5.2
   review's halt checks (a position held into a holiday halt or an early close is never closed into the halted market, and
   closes at the open) moved from 2026's sessions to 2028's, past the shared calendar where nothing is cut: on 2026's an agent
   is now flat 5 minutes before the halt, so a position reaches the halt only when that flatten could not run.
   `test/nt8-early-close.test.js` pins the calendar's rows, the cut's constants, the message's keys and the list's bound;
-  `test/nt8-record.test.js`'s 0.8.0 pins name `ChartBridgeAgents.cs` and `ChartBridgeGroups.cs` as changed for these items.
+  `test/nt8-record.test.js`'s 0.8.0 pins name `ChartBridgeAgents.cs` and `ChartBridgeGroups.cs` as changed for these items
+  (the groups file by its exact diff), and `test/nt8-agents.test.js`'s source pins follow the plan check's new lines.
 - PROTOCOL.md: "The reset build's order path: the early close flat, the expected position and the held list (0.8.0)", and
   the feed's `held`.
 

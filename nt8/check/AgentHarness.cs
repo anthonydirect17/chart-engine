@@ -2250,6 +2250,10 @@ public static partial class AgentHarness
             Check(ans.Count == 4 && ans[1].Contains("\"answer\":\"refused\",\"text\":\"not in this trade: its size is 0 (no room for 1 contract)\",\"account\":\"SIM-B\"") &&
                   ans[2].Contains("\"text\":\"not in this trade: SIM-C is not connected\",\"account\":\"SIM-C\"") && ans[3].Contains("placed on SIM-A 2 (order ") && ans[3].Contains("SIM-C not in this trade: SIM-C is not connected"),
                   "0.6.0: a refused answer per seat sitting out, with why; the plan's answer names them: " + string.Join(" | ", ans));
+            // 0.8.0 (item 12, widened): the seat sized 0 is on Legion's held list (size0); a seat out for another reason (not connected) is not
+            string hs = ChartBridgeLegion.HeldJson(ChartBridgeLegion.NowMs());
+            Check(hs.Contains("\"who\":\"agent manrae\",\"account\":\"SIM-B\",\"root\":\"MNQ\",\"qty\":0,\"limit\":\"size0\",\"why\":\"its size is 0 (no room for 1 contract)\"") && !hs.Contains("SIM-C is not connected"),
+                  "0.8.0: the seat sized 0 on Legion's held list (size0), not the one not connected: " + hs);
             string st = Last(agentOut, "agentState");
             Check(st.Contains("{\"account\":\"SIM-B\",\"owns\":false,\"position\":null,\"pnlToday\":0,\"trades\":0,\"out\":\"its size is 0 (no room for 1 contract)\"}") && st.Contains("\"out\":\"SIM-C is not connected\"}"),
                   "0.6.0: agentState.seats: each seat's \"not in this trade\" reason: " + st);

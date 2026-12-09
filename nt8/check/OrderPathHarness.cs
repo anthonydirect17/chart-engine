@@ -91,7 +91,7 @@ public static partial class AgentHarness
             Order none = PlacedOn(sim, Good(NewId()));
             Check(none == null && sim.Calls.Count == calls && AgentReject().Contains("outside agent manrae's entry window (09:45 to 13:09 New York time; cut for the CME early close at 13:15)"),
                   "early close: a plan at 13:09:30 is refused, nothing sent, the cut said: " + AgentReject());
-            Check(Regex.IsMatch(M.StripJson(), "\"earlyClose\":\\{\"close\":\"13:15\",\"entryUntil\":\"13:09\",\"flatAt\":\"13:10\"\\}") && M.StripJson().Contains("\"flatAt\":\"15:55\""),
+            Check(Regex.IsMatch(M.StripJson(), "\"earlyClose\":\\{\"covered\":true,\"close\":\"13:15\",\"entryUntil\":\"13:09\",\"flatAt\":\"13:10\"\\}") && M.StripJson().Contains("\"flatAt\":\"15:55\""),
                   "early close: the strip says the close and the times in force, beside the rules as set: " + M.StripJson());
             Check(M.DiagJson().Contains("\"earlyClose\":{\"today\":\"13:15\",\"covered\":true,\"calendarTo\":\"2027-12-31\"}") && M.DiagJson().EndsWith(",\"league\":false}"), "early close: /diag says today's close and the calendar's end: " + M.DiagJson());
             et = new DateTime(2026, 11, 27, 13, 8, 0);
@@ -135,7 +135,12 @@ public static partial class AgentHarness
             et = new DateTime(2026, 12, 23, 13, 10, 0);
             Advance(500);
             Mode("manrae", "auto");
-            Check(PlacedOn(sim, Good(NewId())) != null, "a full session (2026-12-23): a plan at 13:10 is placed as before: " + AgentReject());
+            Check(PlacedOn(sim, Good(NewId())) != null && !M.StripJson().Contains("\"earlyClose\""), "a full session (2026-12-23): a plan at 13:10 is placed as before, no earlyClose on the strip: " + AgentReject());
+            Settle(sim);
+            et = new DateTime(2028, 11, 24, 10, 0, 0);   // past the shared calendar (its last day 2027-12-31): nothing is cut, and the strip says so
+            Advance(500);
+            Check(M.StripJson().Contains("\"earlyClose\":{\"covered\":false,\"close\":null,\"entryUntil\":null,\"flatAt\":null}") && M.DiagJson().Contains("\"earlyClose\":{\"today\":null,\"covered\":false"),
+                  "early close: a session the shared calendar does not cover: the strip says covered false (nothing cut): " + M.StripJson());
             Settle(sim);
             Mode("manrae", "shadow");
         });
@@ -228,6 +233,65 @@ public static partial class AgentHarness
                 Check(core.Contains("\"held\":[{\"at\":") && core.Contains("\"who\":\"the copier\"") && ChartBridgeLegion.DiagJson().Contains("\"held\":1"), "held: on Legion's feed, and its count on /diag: " + ChartBridgeLegion.DiagJson());
             }
             finally { ChartBridgeLegion.NowMs = was; ChartBridgeLegion.Clear(); }
+        });
+
+        Part("item 12, widened: the firm guards and the day's profit and loss stops on the held list", () =>
+        {
+            Check(ChartBridgeGroups.FirmWord("Firm X is long on NQ, MNQ, ES and MES (P +1 NQ): a sell on Q would go against it") == "firmDirection" &&
+                  ChartBridgeGroups.FirmWord("No new entry on Q: firm X runs on PC-B, not on this PC (PC-A): one PC per firm") == "firmPc" &&
+                  ChartBridgeGroups.FirmWord("No new entry by a trader on Q: the firms were not read, so one PC per firm and one direction per firm cannot be checked") == "firmUnknown" &&
+                  ChartBridgeGroups.FirmWord("Q has no firm in The Desk's account ledger: no new entry by a trader or the bot there") == "firmUnknown" && ChartBridgeGroups.FirmWord(null) == null,
+                  "held: each firm guard's words have their own word");
+            prop1 = prop1 ?? Account.All.FirstOrDefault(x => x.Name == "PROP-1"); prop2 = prop2 ?? Account.All.FirstOrDefault(x => x.Name == "PROP-2");
+            PropStart("PROP-2", true);
+            Mode("manrae", "auto");
+            ChartBridgeLegion.Clear();
+            // one direction per firm: PROP-1 (same firm) long NQ, the trader's sell on PROP-2
+            Firms(true, Here, 0);
+            SetPos(prop1, nq, 1);
+            int c2 = prop2.Calls.Count;
+            A(Sell(NewId(), "MNQ"));
+            string h = ChartBridgeLegion.HeldJson(ChartBridgeLegion.NowMs());
+            Check(AgentReject().Contains("is long on NQ, MNQ, ES and MES") && h.Contains("\"who\":\"agent manrae\",\"account\":\"PROP-2\",\"root\":\"MNQ\",\"qty\":1,\"limit\":\"firmDirection\",\"why\":\"Firm "),
+                  "held: one direction per firm (firmDirection): " + h);
+            // the bot's real attempt goes on the list too; Anthony's own ticket never does
+            Gate("bot", prop2, "MNQ", false);
+            Gate("page", prop2, "ES", false);
+            h = ChartBridgeLegion.HeldJson(ChartBridgeLegion.NowMs());
+            Check(h.Contains("\"who\":\"the bot\",\"account\":\"PROP-2\",\"root\":\"MNQ\",\"qty\":1,\"limit\":\"firmDirection\"") && !h.Contains("\"who\":\"page\"") && !h.Contains("\"root\":\"ES\""),
+                  "held: the bot's refused entry is there, Anthony's own ticket is not: " + h);
+            SetPos(prop1, nq, 0); Settle(prop1);
+            // one PC per firm: the firm runs on another PC
+            Firms(true, "MADE-UP-OTHER-PC", 0);
+            A(Good(NewId()));
+            h = ChartBridgeLegion.HeldJson(ChartBridgeLegion.NowMs());
+            Check(AgentReject().Contains("one PC per firm") && h.Contains("\"account\":\"PROP-2\",\"root\":\"MNQ\",\"qty\":1,\"limit\":\"firmPc\""), "held: one PC per firm (firmPc): " + AgentReject());
+            // the firm not known: the reading too old for a trader
+            Firms(true, Here, 1e9);
+            A(Good(NewId()));
+            h = ChartBridgeLegion.HeldJson(ChartBridgeLegion.NowMs());
+            Check(AgentReject().Contains("cannot be checked") && h.Contains("\"account\":\"PROP-2\",\"root\":\"MNQ\",\"qty\":1,\"limit\":\"firmUnknown\""), "held: the firm not known (firmUnknown): " + AgentReject());
+            Check(prop2.Calls.Count == c2, "held: nothing reached NinjaTrader");
+            DefaultFirms();
+            Mode("manrae", "shadow");
+            // the day's loss and profit stops: a plan whose own mark is already passed
+            DayStopFresh();   // manrae on SIM-E, auto
+            ChartBridgeLegion.Clear();
+            sime.Items[AccountItem.UnrealizedProfitLoss] = -400;
+            A(WithDayLoss(Good(NewId()), "300"));
+            h = ChartBridgeLegion.HeldJson(ChartBridgeLegion.NowMs());
+            Check(AgentReject().Contains("the day's loss stop is reached") && h.Contains("\"account\":\"SIM-E\",\"root\":\"MNQ\",\"qty\":1,\"limit\":\"dayLoss\",\"why\":\"the day's loss stop is reached"), "held: the day's loss stop (dayLoss): " + h);
+            ChartBridgeAgents.ForgetDayReachedForCheck();
+            DayStopFresh();
+            sime.Items[AccountItem.UnrealizedProfitLoss] = 400;
+            A(WithDayStop(Good(NewId()), "300"));
+            h = ChartBridgeLegion.HeldJson(ChartBridgeLegion.NowMs());
+            Check(AgentReject().Contains("profit stop is reached") && h.Contains("\"account\":\"SIM-E\",\"root\":\"MNQ\",\"qty\":1,\"limit\":\"dayStop\""), "held: the day's profit stop (dayStop): " + AgentReject() + " " + h);
+            sime.Items.Remove(AccountItem.UnrealizedProfitLoss);
+            Settle(sime);
+            ChartBridgeAgents.ForgetDayReachedForCheck();
+            Mode("manrae", "shadow");
+            ChartBridgeLegion.Clear();
         });
 
         Part("item 12: an agent's plan over its ceiling or cap goes on the held list once", () =>

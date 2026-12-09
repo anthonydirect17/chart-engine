@@ -359,7 +359,7 @@ test('0.6.19 the day\'s profit stop: the plan\'s dayStopDollars, the smaller of 
   assert.match(check, /StartFlatten\("Agent " \+ Id \+ ": " \+ DayStopWords \+ [^\n]*, true, x\.Name, false, true\);/, 'its own flatten, on that account only, its own orders only');
   assert.ok(!/PlaceOrder|Submit\(|\.Cancel\(|Flatten\(new|GroupCancel/.test(check.replace(/StartFlatten\(/g, '')), 'the check itself places and cancels nothing: the flatten job does, as at the flat time');
   assert.match(acode, /CheckDayStop\(seats, roots\);[^\n]*\n\s*CheckDayLoss\(seats, roots\);[^\n]*\n\s*CheckTimeStops\(seats, now\);[^\n]*\n\s*if \(flatHours\) StartFlatten\(/, 'checked every pass, before the flat time\'s own flatten (0.7.0: the time stops beside them)');
-  assert.match(acode, /if \(lossWhy != null\) return lossWhy;[\s\S]{0,400}string dayWhy = DayStopRefusal\(p, grp \? \(IEnumerable<string>\)seats : new\[\] \{ acct \}\);\s*if \(dayWhy != null\) return dayWhy;/, 'plan check 9b: no new entry on an account already at its mark');
+  assert.match(acode, /if \(lossWhy != null\) return lossWhy;[\s\S]{0,400}string dayWhy = DayStopRefusal\(p, grp \? \(IEnumerable<string>\)seats : new\[\] \{ acct \}\);\s*if \(dayWhy != null\) return HeldBack\(p, "dayStop", whereHeld, root, p\.Qty, dayWhy\);/, 'plan check 9b: no new entry on an account already at its mark (0.8.0: the same refusal, noted on Legion\'s held list)');
   const refusal = bodies(acode, 'DayStopRefusal');
   assert.match(refusal, /if \(p != null && p\.DayStopText != null\) plan = p\.DayStop;/, 'the plan\'s own value counts for it');
   assert.match(refusal, /string was = ChartBridgeAgents\.DayReachedWords\(today, name\);\s*if \(was != null\) return was;/, 'F5: reached once this session, by any trader: refused whatever the plan names');
@@ -462,7 +462,7 @@ test('0.6.0 group trading: one plan, each seat through PlaceAgentEntry on its ow
   assert.ok(!/\.Submit\s*\(|\.CreateOrder\s*\(/.test(seats), 'no order call of its own');
   const checks = bodies(acode, 'Checks');
   assert.match(checks, /outs\[i\] = benchNow\.Contains\(seats\[i\]\) \|\| benchFresh\.Contains\(seats\[i\]\) \? "benched" : p\.Sizes\[i\] == 0 \? "its size is 0 \(no room for 1 contract\)" : AccountProblemFor\(seats\[i\], true\);/, 'Q1 b: size 0, not tradable or not connected: that seat sits out (0.6.7: a benched seat too)');
-  assert.match(checks, /outs\[i\] = ChartBridgeAgents\.EntryCheck\("agent:" \+ Id, a, root\) \?\? ChartBridgeGroups\.AdvisoryEntryCheck\("agent:" \+ Id, a, root, p\.Side == "buy", p\.Sizes\[i\], true, false\);/, 'Q1 b: the owner lock and the one-direction check per seat');
+  assert.match(checks, /outs\[i\] = ChartBridgeAgents\.EntryCheck\("agent:" \+ Id, a, root\);\s*if \(outs\[i\] == null\) \{ outs\[i\] = ChartBridgeGroups\.AdvisoryEntryCheck\("agent:" \+ Id, a, root, p\.Side == "buy", p\.Sizes\[i\], true, false, out firmWord\); outWords\[i\] = firmWord; \}/, 'Q1 b: the owner lock and the one-direction check per seat (0.8.0: the firm guard\'s word kept for the held list)');
   assert.match(checks, /if \(outs\.All\(x => x != null\)\)\s*return "no seat of "/, 'refused only when no seat can take it');
   assert.match(bodies(acode, 'GroupPlanProblem'), /if \(p\.SeatsRev != rev\) return "the group changed; size again";/, 'a stale seatsRev refuses the whole plan');
   assert.match(checks, /open = Seats\.Values\.Any\(x => x\.openTag != null \|\| x\.Sticky\.Count > 0\);/, 'one at a time across every seat');
@@ -561,7 +561,8 @@ test('plan step 3.5 (0.6.25): one direction per firm, one PC per firm and the GO
   const gcode = strip(read('ChartBridgeGroups.cs'));
   // the order gate: every entry (every source) meets the firm guards after an exit of its own position has passed
   const ec = bodies(gcode, 'EntryCheck');
-  assert.match(ec, /if \(exit\) return null;\s*string firmWhy = FirmEntryWhy\(source, a, root, isBuy, opposite, !advisory\);\s*if \(firmWhy != null\) return firmWhy;\s*EnsureLoaded\(\);/);
+  assert.match(ec, /if \(exit\) return null;\s*string firmWhy = FirmEntryWhy\(source, a, root, isBuy, opposite, !advisory\);\s*if \(firmWhy != null\) return HeldFirm\(source, a\.Name, root, qty, advisory, firmWhy, out firmWord\);\s*EnsureLoaded\(\);/);
+  assert.match(bodies(gcode, 'HeldFirm'), /word = FirmWord\(why\);[\s\S]*return why;/, '0.8.0: HeldFirm returns the firm guard\'s own words unchanged (the held list is display only)');
   const fe = bodies(gcode, 'FirmEntryWhy');
   assert.doesNotMatch(fe, /Flatten\(|Cancel\(|Submit\(|Change\(/, 'the firm guard only refuses: it never closes, cancels or places');
   assert.match(fe, /FirmMarket\(h\.Root\) == market/);
@@ -580,7 +581,7 @@ test('plan step 3.5 (0.6.25): one direction per firm, one PC per firm and the GO
   assert.match(fe, /if \(!his && FirmScope\(m\.Name\)\) unknown\.AddRange\(/);
   assert.match(bodies(acode, 'GoSizeProblem'), /KeysProblem\(text, "", "live", "playbook", "bots"\)/);
   assert.match(bodies(gcode, 'FirmsFrom'), /if \(!ChartBridgeBot\.JsonValid\(body\)\)/);
-  assert.equal((acode.match(/ChartBridgeGroups\.AdvisoryEntryCheck\("agent:" \+ Id, a, root, p\.Side == "buy", [^)]*, true, false\)/g) || []).length, 2, 'both plan check 10b calls are advisory');
+  assert.equal((acode.match(/ChartBridgeGroups\.AdvisoryEntryCheck\("agent:" \+ Id, a, root, p\.Side == "buy", [^)]*, true, false, out firmWord\)/g) || []).length, 2, 'both plan check 10b calls are advisory (0.8.0: with the firm guard\'s word for the held list)');
   assert.doesNotMatch(acode, /ChartBridgeGroups\.EntryCheck\(/, 'the agents file asks the group and firm rules only as advisory');
 });
 
