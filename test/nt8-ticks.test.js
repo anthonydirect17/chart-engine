@@ -259,3 +259,23 @@ test('tick file (0.8.0): tickFileMorning = off turns off the weekday morning cat
   assert.match(read('nt8', 'check', 'BarsHarness.cs'), /TicksMorningSwitch\(dir\);/);
   assert.match(read('nt8', 'check', 'orders.sh'), /check\/TicksHarness\.cs/);
 });
+
+test('tick file (0.8.0 review D7): ES never costs NQ data: the other roots\' own queue count, budget and drops; their refused or old files pruned, NQ never', () => {
+  const hot = between(ticks, 'public static void OnTrade(string root, string contract, double tick, double utcMs, double price, long volume, int side, int method, double bid, double ask)', 'public static void NoteFeedDrop(');
+  assert.match(hot, /bool other = root != Root;/);
+  assert.match(hot, /if \(Interlocked\.Increment\(ref queuedOther\) > OtherQueueMax\)/, 'the other roots queue on their own count');
+  assert.ok(hot.indexOf('ref queuedOther') < hot.indexOf('ref queued)'), 'NQ\'s count is never taken by another root');
+  const write = between(ticks, 'private static int WriteBatch()', '// ---------------------------------------------------------- 2. chunks');
+  assert.match(write, /bool nqFull = total - oth > MaxBytes - \(OtherLane\(\) \? budget : 0\);/);
+  assert.match(write, /bool otherFull = oth > budget \|\| total > MaxBytes;/);
+  assert.match(ticks, /public static long OtherBudget \{ get \{ return Math\.Min\(OtherMaxBytes, MaxBytes \/ 2\); \} \}/);
+  assert.match(ticks, /string key = other \? session \+ " other" : session;/, 'drops per session and lane');
+  assert.match(ticks, /DropsOf\(s, false\)\[1\]\+\+; DropsOf\(s, true\)\[1\]\+\+;/, 'a feed drop flags both lanes');
+  const prune = between(ticks, 'public static int PruneOthers()', 'private static readonly HashSet<string> PrunedSaid');
+  assert.match(prune, /if \(!m\.Success \|\| m\.Groups\[2\]\.Value\.ToUpperInvariant\(\) == Root\) continue;/, 'NQ is never pruned');
+  assert.match(prune, /\.day\.jsonl\.refused/);
+  assert.match(prune, /age > OtherKeepDays/);
+  assert.match(ticks, /public static int OtherKeepDays = 14;/);
+  assert.match(between(ticks, 'private static void SenderLoop(', '// ----'), /ScanFolder\(\); PruneOthers\(\); CutOnce\(gen\);/);
+  assert.match(read('nt8', 'check', 'BarsHarness.cs'), /TicksOtherLane\(dir\);/);
+});

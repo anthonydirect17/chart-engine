@@ -1378,6 +1378,24 @@ what it says of NQ holds for every root captured.
   (`"ES 12-26"` is `ES`). A root taken out of the list later is no longer captured; its files stay and go on as before (chunks,
   final pull, deletion). A root The Desk does not take is refused there (`400`), its chunks and day set aside and its raw kept, as
   for any refusal: list only roots The Desk takes.
+- **ES never costs NQ data** (review D7). The roots other than NQ (ES, and any other listed) are one lane of their own:
+  - **The queue:** they queue on their own count, up to 100,000 trades (`OtherQueueMax`); NQ's 200,000 (`QueueMax`) is NQ's own,
+    so a burst of ES never fills the queue NQ needs. A full lane drops and counts only its own trades.
+  - **The disk:** `tickFileOtherMB` (default 512, at least 16, at most half of `tickFileMaxMB`) is their budget inside
+    `tickFileMaxMB`. While another root is listed or has files in the folder, NQ's files may use `tickFileMaxMB` less that budget
+    and the other roots' files that budget; each lane over its own drops only its own trades (`droppedDisk` counts both,
+    `droppedDiskOther` theirs). With NQ only and no other root's files NQ has the whole of `tickFileMaxMB`, as before. A file's
+    root is read from its name (`<session>_<root>_...`).
+  - **The drops:** an other root's lost trades go to that lane's session drops, never to NQ's files, so an ES drop is never an
+    NQ `lost` or gap (a feed drop, which hits every root, still flags every file of its session).
+  - **Pruned:** a root other than NQ keeps no day The Desk refused (`<same>.day.jsonl.refused`: an older Desk that does not take
+    the root; it is never sent again without a hand fix) and no file of a session more than 14 New York days old
+    (`OtherKeepDays`: twice `rawOld`'s 7 days; by then every final pull try and a week of daily packed asks are past and `/diag`
+    has listed the raw in `rawOld` for a week, so a day still not packed will not be without a hand fix and only takes room NQ may
+    need). Every file of that session and contract goes (raw, state, day files, last part), the key is forgotten, and the Output
+    window says so with why (`the tick file for <key>: its files are deleted (...)`); `tickdays.txt` keeps its record. At every
+    cut (3 minutes), and at once after an other root's day is set aside as refused. **NQ is never pruned**: its raw is the record
+    behind its master day, and a refused NQ day keeps its raw until Anthony rules, as before.
 - Each contract's **final pull** runs on its own, one after another through the same gate: one request a pass of the bars worker,
   oldest `<session contract>` key first (`2026-12-08 ES 12-26` before `2026-12-08 NQ 12-26`), each with its own check against its
   own live capture, its own 15 minute / 3 times retry (one contract waiting never holds another) and its own day file. The windows
@@ -1631,7 +1649,9 @@ what it says of NQ holds for every root captured.
   `rule` from 0.6.14),
   `recheck` (0.6.14: the days failed under the old rule still to be checked again), `packWait` (per session and contract: `lastPart`, `asked`), `rawOld`, `rawOldNote`, `dayState`, `lastDay`, `deskHasNoTicks`,
   `lastError`. 0.8.0 adds `roots` (the `tickFileRoots` list), `morning` (`tickFileMorning`, true when on), `quotes`
-  (`tickFileQuotes`, true when on) and `byRoot`, one entry
+  (`tickFileQuotes`, true when on), the other roots' lane (review D7: `queueOther`, `queueOtherMax`, `droppedQueueOther`,
+  `droppedDiskOther`, `otherMB`, `otherMaxMB`, `otherKeepDays`, `pruned` this run; `queue`, `droppedQueue` and `droppedDisk` count
+  both lanes) and `byRoot`, one entry
   per root of the list and per other root a file or a day of the folder is of: `written` (trades written this run), `files` (raw
   files there), `bytes` (their size), `chunks` and `sent` (cut and taken), `days` (days in `tickdays.txt`) and `packed` (of them
   packed), all counts.

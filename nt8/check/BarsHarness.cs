@@ -131,6 +131,7 @@ public static partial class BarsHarness
             TicksQuotes(dir);            // 0.8.0: the bid and ask of each captured trade in the raw line and the chunk; old raw lines still read
             TicksPullPerContract(dir);   // 0.8.0: each contract's final pull, one after another through the gate
             TicksMorningSwitch(dir);     // 0.8.0: tickFileMorning = off: no weekday morning catch-up; the evening window and the weekend stay
+            TicksOtherLane(dir);         // 0.8.0 review D7: the other roots' own queue, budget and drops; their refused or old files pruned; NQ never
         }
         catch (Exception ex) { Check(false, "bars harness threw: " + ex); }
         finally

@@ -80,18 +80,25 @@ first, then this ChartBridge.
   `u,p,v,s`, byte for byte, so a Desk or a caretaker that reads only those never refuses them (a refused day is set aside and
   stays there); the raw line keeps b and a on the PC either way. On, the six columns. The install card turns it on once The
   Desk and the caretaker 1.7.0 that read the six are installed. `/diag` `tickFile.quotes` says which.
+- **ES never costs NQ data** (review D7): the roots other than NQ are a lane of their own. They queue on their own count
+  (100,000; NQ keeps its 200,000), have their own budget inside `tickFileMaxMB` (`tickFileOtherMB`, default 512, at most half),
+  and over it drop only their own trades; NQ's budget is `tickFileMaxMB` less theirs while another root is listed or has files
+  (the whole of it otherwise, as before). Their lost trades never flag NQ's files. A root other than NQ keeps no day The Desk
+  refused and nothing of a session over 14 days old (twice rawOld's 7: every retry and a week of packed asks are past by then):
+  its files are deleted and the Output window says why. NQ is never pruned.
 - **`tickFileMorning = off`** (config.txt; default on): no weekday morning catch-up of the final pull, for a PC whose bots trade
   the overnight session (the server). The evening window and the weekend stay; `dayState` says so; the packed asks keep their
   windows (they never ask NinjaTrader anything).
-- **`/diag` `tickFile`:** `roots`, `morning`, `quotes`, and `byRoot` (per root: trades written this run, files, bytes, chunks, sent, days,
+- **`/diag` `tickFile`:** `roots`, `morning`, `quotes`, the other roots' lane (`queueOther`, `droppedQueueOther`,
+  `droppedDiskOther`, `otherMB`, `otherMaxMB`, `otherKeepDays`, `pruned`), and `byRoot` (per root: trades written this run, files, bytes, chunks, sent, days,
   packed). The Output window's lines say "the tick file" instead of "the NQ tick file".
 - **PROTOCOL.md** "The NQ tick file to The Desk" (its name kept) says all of it.
 - Tests: `nt8/check/TicksHarness.cs` (run inside `BarsHarness`, in `check/orders.sh`): the roots list and the capture gate,
   each contract its own files and chunk root, `/diag` per root, the tagger's quote, the raw line and the chunk with and
   without a bid and ask, an old raw line, the side counts, the day parts with history's bid and ask (and the check that never
-  reads them), `tickFileQuotes` off (chunks and day parts byte for byte the six less b and a, 0.7.x's form) and on, each
-  contract's final pull through the
-  gate (one waiting never holding the other), the morning switch (pure, through the pull, and turned off while a pull waits at
+  reads them), `tickFileQuotes` off (chunks and day parts byte for byte the six less b and a, 0.7.x's form) and on, the other
+  roots' lane (their own queue count and budget, NQ never dropped or flagged for them, their refused or old files pruned and
+  NQ's never; `TicksOtherLane`), each contract's final pull through the gate (one waiting never holding the other), the morning switch (pure, through the pull, and turned off while a pull waits at
   the gate). `BarsHarness` and `test/nt8-ticks.test.js` brought up to the new raw line, chunk and gate.
 
 ## ChartBridge 0.7.2 and chart 1.67.2 (2026-12-04): a page entry's fill says it is Anthony's; the hover says why a fill has no tag

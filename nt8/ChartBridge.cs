@@ -131,6 +131,8 @@ namespace NinjaTrader.NinjaScript.AddOns
         //                                 (the tick file to The Desk, on with bars = on; see ChartBridgeTicks.cs)
         //   tickFileRoots = NQ, ES        (0.8.0: the roots whose trades the tick file captures, each contract its own file; default NQ)
         //   tickFileMorning = off         (0.8.0: no weekday morning catch-up of the tick file's final pull; default on)
+        //   tickFileOtherMB = 512         (0.8.0: the budget of the roots other than NQ inside tickFileMaxMB, at most half of it;
+        //                                  NQ's files never give up their room to them; see ChartBridgeTicks.cs)
         //   tickFileQuotes = on           (0.8.0: the bid and ask in the tick file's chunks and day parts, cols u,p,v,s,b,a; OFF by
         //                                  default: 0.7.x's four columns. On only once The Desk and the caretaker read the six)
         //   bars1s, bars1sRoots           (0.6.9 to 0.6.14: the 1 second pull; retired in 0.6.15, the NQ tick file is the one source:
