@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (the reset build, in progress): ChartBridge 0.8.0, the feed to Legion (2026-12-05)
+## ChartBridge 0.8.0 and chart 1.68.0 (2026-12-09): the reset build: the feed to Legion, the order path, ES and the bid and ask, the heartbeat, Flow and Profile
 
 ChartBridge 0.8.0 is the ChartBridge side of the reset build (Bot-Lab's Legion, Anthony 2026-12-05: one build, nothing left
 out). `ChartBridgeOrders.cs` is the 0.7.2 file: Legion's controls reach the order path only through the page's own handlers
