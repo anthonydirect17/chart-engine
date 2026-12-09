@@ -34,7 +34,7 @@ test('0.5.0 agents: the new file ships, is compile-checked and harnessed', () =>
   for (const f of ['check.sh', 'orders.sh']) assert.match(read(path.join('check', f)), /ChartBridgeBot\.cs ChartBridgeAgents\.cs ChartBridgeStrategies\.cs/);
   assert.match(read(path.join('check', 'orders.sh')), /check\/AgentHarness\.cs/);
   assert.match(read(path.join('check', 'OrdersHarness.cs')), /Section\("agents \(0\.5\.0\)", AgentHarness\.Run\);/);
-  assert.match(main, /public const string Version = "0\.(5\.[0-8]|6\.([0-9]|1[0-9]|2[0-8])|7\.[0-2])";/);   // 0.7.1: the engine's bars for the four roots (agents unchanged); 0.6.28: the copy gate on WORK (agents unchanged); 0.6.27: ChartBridge copies itself (agents unchanged but ArmedForCopy, read only); 0.6.26: after a cold start (agents unchanged); 0.6.25: the combined release (agentStopAll, agentFlattenOff, the go-live guards); 0.6.24: release 1 (the personal bot, Cut half); 0.6.21: the pick, profitToday, the roster reader tightened; 0.6.20: the roster served; 0.6.19: the day's profit stop; 0.6.18: entry rules per trader (market entry, no target); 0.6.17: Kill all for the prop accounts; 0.6.16: prop accounts (Auto kept through the reset and one restore after a restart, prop only); 0.6.15: the 1 second pull retired; 0.6.14: the tick day check rule; 0.6.13: the tick day's morning catch-up, the raw deleted once packed; 0.6.12: the bar trail follow-ups; 0.6.10: the account lifecycle (remove-only for an account NinjaTrader no longer lists, Hide leaves the group); 0.6.9: the stats suite's Phase 2 (1 second bars, the order record, decision ids; recording only); 0.6.8: the minute book (the history path only); 0.6.7: the bench, no hedging always on, a group's own rules optional; 0.6.6: the firm's limits on entries, riskAlert, firmMinimum, copierFollowerRemove; 0.6.5: each member's own rules and the risk percent; 0.6.4: no false no-trade-record alarm, the alarm cleared, Merge on an off follower; 0.6.3: the audit fixes (a missed reset caught up, closes not seen, files that survive a power cut, the kill switch kept); 0.6.2: group stand-downs and league seats; 0.6.1: a group's type and default hero; 0.6.0: group trading (seats); 0.5.8: groups and accountState; 0.5.7: the plan id, the TradeLost hold, None and the daily reset; 0.5.1: the accounts follow NinjaTrader, on top of 0.5.0; 0.5.3: the agents' MNQ cap; 0.5.4: the window while exposed; 0.5.5: the accounts line and unknown keys; 0.5.6: the time check
+  assert.match(main, /public const string Version = "0\.(5\.[0-8]|6\.([0-9]|1[0-9]|2[0-8])|7\.[0-2]|8\.0)";/);   // 0.7.1: the engine's bars for the four roots (agents unchanged); 0.6.28: the copy gate on WORK (agents unchanged); 0.6.27: ChartBridge copies itself (agents unchanged but ArmedForCopy, read only); 0.6.26: after a cold start (agents unchanged); 0.6.25: the combined release (agentStopAll, agentFlattenOff, the go-live guards); 0.6.24: release 1 (the personal bot, Cut half); 0.6.21: the pick, profitToday, the roster reader tightened; 0.6.20: the roster served; 0.6.19: the day's profit stop; 0.6.18: entry rules per trader (market entry, no target); 0.6.17: Kill all for the prop accounts; 0.6.16: prop accounts (Auto kept through the reset and one restore after a restart, prop only); 0.6.15: the 1 second pull retired; 0.6.14: the tick day check rule; 0.6.13: the tick day's morning catch-up, the raw deleted once packed; 0.6.12: the bar trail follow-ups; 0.6.10: the account lifecycle (remove-only for an account NinjaTrader no longer lists, Hide leaves the group); 0.6.9: the stats suite's Phase 2 (1 second bars, the order record, decision ids; recording only); 0.6.8: the minute book (the history path only); 0.6.7: the bench, no hedging always on, a group's own rules optional; 0.6.6: the firm's limits on entries, riskAlert, firmMinimum, copierFollowerRemove; 0.6.5: each member's own rules and the risk percent; 0.6.4: no false no-trade-record alarm, the alarm cleared, Merge on an off follower; 0.6.3: the audit fixes (a missed reset caught up, closes not seen, files that survive a power cut, the kill switch kept); 0.6.2: group stand-downs and league seats; 0.6.1: a group's type and default hero; 0.6.0: group trading (seats); 0.5.8: groups and accountState; 0.5.7: the plan id, the TradeLost hold, None and the daily reset; 0.5.1: the accounts follow NinjaTrader, on top of 0.5.0; 0.5.3: the agents' MNQ cap; 0.5.4: the window while exposed; 0.5.5: the accounts line and unknown keys; 0.5.6: the time check
   assert.ok(!/(^|[\s(=,+:?])\$"/m.test(acode) && !/\?\.\w/.test(acode) && !/\bnameof\(/.test(acode), 'C# 5');
 });
 
@@ -111,7 +111,8 @@ test('0.5.0 agents: the owner lock is in the one choke point for page, bot and a
 
 test('0.5.0 agents: the hard ceiling is a constant; the secret is never logged; every start is shadow', () => {
   const ceil = bodies(acode, 'HardCeiling');
-  assert.match(ceil, /case "NQ": return 2;\s*case "ES": return 2;\s*case "MNQ": return 20;\s*case "MES": return 20;\s*default: return 0;/);
+  assert.match(ceil, /case "NQ": return 4;\s*case "ES": return 4;\s*case "MNQ": return 40;\s*case "MES": return 40;\s*default: return 0;/);   // 0.8.0 (Anthony 2026-12-05, "A")
+  assert.match(bodies(acode, 'BotCeiling'), /case "NQ": return 2;\s*case "ES": return 2;\s*case "MNQ": return 20;\s*case "MES": return 20;\s*default: return 0;/, 'the personal bot keeps 2 and 20');
   assert.match(bodies(acode, 'CapFor'), /Math\.Min\(HardCeiling\(root\), a\.MaxQtyFor\(root\)\)/);
   assert.ok(!/Log\([^;]*\+\s*(secret|given|givenSecret|s)\b(?!\.)/.test(bodies(acode, 'LoadSecret')), 'the secret is never logged');
   assert.match(bodies(acode, 'SecretMatches'), /diff \|= s\[i\] \^ given\[i\];/);
@@ -121,7 +122,7 @@ test('0.5.0 agents: the hard ceiling is a constant; the secret is never logged; 
 });
 
 test('0.5.3 agents: the shipped MNQ cap of 20 is the agents\' own: maxQty.MNQ caps the page, the bot and the copier only', () => {
-  assert.match(bodies(acode, 'ShippedConfigCap'), /return \(root \?\? ""\)\.ToUpperInvariant\(\) == "MNQ" \? 20 : 0;/, 'MNQ 20; nothing ships for any other root');
+  assert.match(bodies(acode, 'ShippedConfigCap'), /return \(root \?\? ""\)\.ToUpperInvariant\(\) == "MNQ" \? 40 : 0;/, 'MNQ 40 (0.8.0; 20 before); nothing ships for any other root');
   assert.match(bodies(acode, 'AgentCap'), /int s = ChartBridgeAgents\.ShippedConfigCap\(root\); return s > 0 \? s : CapFor\(root\);/, 'MNQ never reads maxQty.MNQ; other roots as the page');
   assert.match(bodies(ocode, 'CapFor'), /return MaxQty\.TryGetValue\(root \?\? "", out n\) \? n : DefaultMaxQty;/, 'the page\'s, the bot\'s and the copier\'s cap is unchanged');
   assert.match(ocode, /public const int MaxActionsPerSecond = 10, DefaultMaxQty = 1;/);
@@ -332,9 +333,7 @@ test('0.6.17 Kill all for the prop accounts: only agents whose every account is 
   // connection workspace.js builds for it; since 1.46.0 the gate on that connection is FleetCore.maySend (fleet.js), so
   // workspace.js names the message once, in its comment, and builds nothing; no other page file names it
   for (const f of fsx.readdirSync(path.join(__dirname, '..', 'live')).filter(f => f.endsWith('.js')))
-    assert.strictEqual(fsx.readFileSync(path.join(__dirname, '..', 'live', f), 'utf8').includes('agentKillAllProp'), f === 'fleet.js' || f === 'legion.js', f);   // plan step 3.2: Legion's header with an older ChartBridge (LegionCore.stopMaySend)
-  assert.strictEqual((fsx.readFileSync(path.join(__dirname, '..', 'live', 'legion-tabs.js'), 'utf8').match(/agentKillAllProp/g) || []).length, 0, 'plan step 3.2: Legion mounts the tab; legion-tabs.js builds no message');
-  assert.match(fsx.readFileSync(path.join(__dirname, '..', 'live', 'legion-tabs.js'), 'utf8'), /post: m => legionGate\(m\) === true && AF\.post\(m\) === true \}/, 'and the gate (captured once from the frozen FleetCore) is in front of every post');
+    assert.strictEqual(fsx.readFileSync(path.join(__dirname, '..', 'live', f), 'utf8').includes('agentKillAllProp'), f === 'fleet.js', f);
 });
 
 test('0.6.19 the day\'s profit stop: the plan\'s dayStopDollars, the smaller of it and the consistency mark off a funded account, the trader\'s own flatten, a stand-down until the roll', () => {
@@ -358,7 +357,7 @@ test('0.6.19 the day\'s profit stop: the plan\'s dayStopDollars, the smaller of 
   assert.match(check, /StartFlatten\("Agent " \+ Id \+ ": " \+ DayStopWords \+ [^\n]*, true, x\.Name, false, true\);/, 'its own flatten, on that account only, its own orders only');
   assert.ok(!/PlaceOrder|Submit\(|\.Cancel\(|Flatten\(new|GroupCancel/.test(check.replace(/StartFlatten\(/g, '')), 'the check itself places and cancels nothing: the flatten job does, as at the flat time');
   assert.match(acode, /CheckDayStop\(seats, roots\);[^\n]*\n\s*CheckDayLoss\(seats, roots\);[^\n]*\n\s*CheckTimeStops\(seats, now\);[^\n]*\n\s*if \(flatHours\) StartFlatten\(/, 'checked every pass, before the flat time\'s own flatten (0.7.0: the time stops beside them)');
-  assert.match(acode, /if \(lossWhy != null\) return lossWhy;[\s\S]{0,400}string dayWhy = DayStopRefusal\(p, grp \? \(IEnumerable<string>\)seats : new\[\] \{ acct \}\);\s*if \(dayWhy != null\) return dayWhy;/, 'plan check 9b: no new entry on an account already at its mark');
+  assert.match(acode, /if \(lossWhy != null\) return lossWhy;[\s\S]{0,400}string dayWhy = DayStopRefusal\(p, grp \? \(IEnumerable<string>\)seats : new\[\] \{ acct \}\);\s*if \(dayWhy != null\) return HeldBack\(p, "dayStop", whereHeld, root, p\.Qty, dayWhy\);/, 'plan check 9b: no new entry on an account already at its mark (0.8.0: the same refusal, noted on Legion\'s held list)');
   const refusal = bodies(acode, 'DayStopRefusal');
   assert.match(refusal, /if \(p != null && p\.DayStopText != null\) plan = p\.DayStop;/, 'the plan\'s own value counts for it');
   assert.match(refusal, /string was = ChartBridgeAgents\.DayReachedWords\(today, name\);\s*if \(was != null\) return was;/, 'F5: reached once this session, by any trader: refused whatever the plan names');
@@ -461,7 +460,7 @@ test('0.6.0 group trading: one plan, each seat through PlaceAgentEntry on its ow
   assert.ok(!/\.Submit\s*\(|\.CreateOrder\s*\(/.test(seats), 'no order call of its own');
   const checks = bodies(acode, 'Checks');
   assert.match(checks, /outs\[i\] = benchNow\.Contains\(seats\[i\]\) \|\| benchFresh\.Contains\(seats\[i\]\) \? "benched" : p\.Sizes\[i\] == 0 \? "its size is 0 \(no room for 1 contract\)" : AccountProblemFor\(seats\[i\], true\);/, 'Q1 b: size 0, not tradable or not connected: that seat sits out (0.6.7: a benched seat too)');
-  assert.match(checks, /outs\[i\] = ChartBridgeAgents\.EntryCheck\("agent:" \+ Id, a, root\) \?\? ChartBridgeGroups\.AdvisoryEntryCheck\("agent:" \+ Id, a, root, p\.Side == "buy", p\.Sizes\[i\], true, false\);/, 'Q1 b: the owner lock and the one-direction check per seat');
+  assert.match(checks, /outs\[i\] = ChartBridgeAgents\.EntryCheck\("agent:" \+ Id, a, root\);\s*if \(outs\[i\] == null\) \{ outs\[i\] = ChartBridgeGroups\.AdvisoryEntryCheck\("agent:" \+ Id, a, root, p\.Side == "buy", p\.Sizes\[i\], true, false, out firmWord\); outWords\[i\] = firmWord; \}/, 'Q1 b: the owner lock and the one-direction check per seat (0.8.0: the firm guard\'s word kept for the held list)');
   assert.match(checks, /if \(outs\.All\(x => x != null\)\)\s*return "no seat of "/, 'refused only when no seat can take it');
   assert.match(bodies(acode, 'GroupPlanProblem'), /if \(p\.SeatsRev != rev\) return "the group changed; size again";/, 'a stale seatsRev refuses the whole plan');
   assert.match(checks, /open = Seats\.Values\.Any\(x => x\.openTag != null \|\| x\.Sticky\.Count > 0\);/, 'one at a time across every seat');
@@ -538,29 +537,26 @@ test('0.6.2 (SPEC CE-2): group stand-downs gate entries only; league seats are S
   assert.match(bodies(acode, 'WriteStandDowns'), /"standDown\\t" \+ s\.Build \+ "\\t" \+ s\.Group \+ "\\t" \+ s\.At\.ToString\("0", CultureInfo\.InvariantCulture\) \+ "\\t" \+ s\.Kind \+ "\\t" \+ s\.Why/);
 });
 
-test('plan step 3.2 (the R12 review, B1): Stop all and Flatten and turn off wait for the same ChartBridge', () => {
+test('plan step 3.2 (the R12 review, B1): Flatten and turn off and Kill all wait for the same ChartBridge', () => {
   /* agentStopAll and agentFlattenOff ship in one ChartBridge release: the page asks for both from the same version, so a PC never
-     gets one without the other. The plan was for the release that ships this page to raise live/COMPAT.json minChartBridge to that
-     version; 1.58.0 keeps it at 0.6.2 so the page installs before ChartBridge 0.6.25 (Anthony's GO of 2026-11-19, the page first), and
-     below that version neither command is ever sent (CHANGELOG 1.58.0, Installing). */
+     gets one without the other. */
   const read = f => fs.readFileSync(path.join(__dirname, '..', 'live', f), 'utf8');
   const flat = /const FLATOFF_MIN = '(\d+\.\d+\.\d+)';/.exec(read('agent-core.js'));
-  const stop = /const STOPALL_MIN = '(\d+\.\d+\.\d+)';/.exec(read('legion.js'));
-  assert.ok(flat && stop, 'both minimums are plain versions');
-  assert.equal(flat[1], stop[1], 'FLATOFF_MIN (agent-core.js) and STOPALL_MIN (legion.js) name the same ChartBridge');
+  const kill = /const STOPALL_MIN = '(\d+\.\d+\.\d+)';/.exec(read('fleet.js'));   // the R12 delta, X1: the Kill all gate
+  assert.ok(flat && kill, 'both minimums are plain versions');
+  assert.equal(flat[1], kill[1], 'FLATOFF_MIN (agent-core.js) and STOPALL_MIN (fleet.js) name the same ChartBridge');
   assert.equal(require('../live/agent-core.js').FLATOFF_MIN, flat[1]);
-  const kill = /const STOPALL_MIN = '(\d+\.\d+\.\d+)';/.exec(read('fleet.js'));   // the R12 delta, X1: the Cohorts tab's Kill all too
-  assert.ok(kill && kill[1] === stop[1], 'STOPALL_MIN (fleet.js, Kill all) names the same ChartBridge');
-  /* round 4: GOLIVE_MIN (Go live, and Auto on a prop account) in agent-core.js, fleet.js and legion.js, the same ChartBridge */
-  const go = ['agent-core.js', 'fleet.js', 'legion.js'].map(f => (/const GOLIVE_MIN = '(\d+\.\d+\.\d+)';/.exec(read(f)) || [])[1]);
-  assert.deepEqual(go, [stop[1], stop[1], stop[1]], 'GOLIVE_MIN: ' + go.join(', '));
+  /* round 4: GOLIVE_MIN (Go live, and Auto on a prop account) in agent-core.js and fleet.js, the same ChartBridge */
+  const go = ['agent-core.js', 'fleet.js'].map(f => (/const GOLIVE_MIN = '(\d+\.\d+\.\d+)';/.exec(read(f)) || [])[1]);
+  assert.deepEqual(go, [flat[1], flat[1]], 'GOLIVE_MIN: ' + go.join(', '));
 });
 
 test('plan step 3.5 (0.6.25): one direction per firm, one PC per firm and the GO size, where each binds', () => {
   const gcode = strip(read('ChartBridgeGroups.cs'));
   // the order gate: every entry (every source) meets the firm guards after an exit of its own position has passed
   const ec = bodies(gcode, 'EntryCheck');
-  assert.match(ec, /if \(exit\) return null;\s*string firmWhy = FirmEntryWhy\(source, a, root, isBuy, opposite, !advisory\);\s*if \(firmWhy != null\) return firmWhy;\s*EnsureLoaded\(\);/);
+  assert.match(ec, /if \(exit\) return null;\s*string firmWhy = FirmEntryWhy\(source, a, root, isBuy, opposite, !advisory\);\s*if \(firmWhy != null\) return HeldFirm\(source, a\.Name, root, qty, advisory, firmWhy, out firmWord\);\s*EnsureLoaded\(\);/);
+  assert.match(bodies(gcode, 'HeldFirm'), /word = FirmWord\(why\);[\s\S]*return why;/, '0.8.0: HeldFirm returns the firm guard\'s own words unchanged (the held list is display only)');
   const fe = bodies(gcode, 'FirmEntryWhy');
   assert.doesNotMatch(fe, /Flatten\(|Cancel\(|Submit\(|Change\(/, 'the firm guard only refuses: it never closes, cancels or places');
   assert.match(fe, /FirmMarket\(h\.Root\) == market/);
@@ -579,7 +575,7 @@ test('plan step 3.5 (0.6.25): one direction per firm, one PC per firm and the GO
   assert.match(fe, /if \(!his && FirmScope\(m\.Name\)\) unknown\.AddRange\(/);
   assert.match(bodies(acode, 'GoSizeProblem'), /KeysProblem\(text, "", "live", "playbook", "bots"\)/);
   assert.match(bodies(gcode, 'FirmsFrom'), /if \(!ChartBridgeBot\.JsonValid\(body\)\)/);
-  assert.equal((acode.match(/ChartBridgeGroups\.AdvisoryEntryCheck\("agent:" \+ Id, a, root, p\.Side == "buy", [^)]*, true, false\)/g) || []).length, 2, 'both plan check 10b calls are advisory');
+  assert.equal((acode.match(/ChartBridgeGroups\.AdvisoryEntryCheck\("agent:" \+ Id, a, root, p\.Side == "buy", [^)]*, true, false, out firmWord\)/g) || []).length, 2, 'both plan check 10b calls are advisory (0.8.0: with the firm guard\'s word for the held list)');
   assert.doesNotMatch(acode, /ChartBridgeGroups\.EntryCheck\(/, 'the agents file asks the group and firm rules only as advisory');
 });
 

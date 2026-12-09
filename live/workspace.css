@@ -358,6 +358,7 @@ body.ws-busy[data-edge="nw"], body.ws-busy[data-edge="se"], body.ws-busy[data-ed
 .ws-ring button:hover, .ws-ring button:focus-visible, .ws-ring button[aria-pressed="true"] { background: var(--ws-tint); color: var(--ws-soft); border-color: var(--ws-accent); outline: none; }
 .ws-ring .ring-top { left: 42px; top: 2px; } .ws-ring .ring-bottom { left: 42px; bottom: 2px; }
 .ws-ring .ring-left { left: 2px; top: 42px; } .ws-ring .ring-right { right: 2px; top: 42px; }
+.ws-ring .ring-tl { left: 0; top: 0; }   /* the reset build, item 13c: Profile, clear of Trend line and Zone */
 .ws-ring .ring-dot { position: absolute; left: 55px; top: 55px; width: 6px; height: 6px; border-radius: 50%; background: var(--ws-accent); }
 /* 1.66.0: My levels in the ring's middle (the four tools keep their places) */
 .ws-ring .ring-mid { left: 45px; top: 45px; width: 26px; height: 26px; }
@@ -691,9 +692,6 @@ body.ws-tight .ws-body > .chart-live { padding: 2px 3px 2px; }
 .chart-live .mini-tk .mt-away { font-size: 11px; }
 .chart-live .mini-tk .mt-away:empty { display: none; }
 .chart-live .mini-tk .mt-away.warn { color: var(--warn); }
-/* plan step 3.2: the link to Legion's own page (legion.html) in the top tabs row, drawn as the row's buttons */
-.ws-btn.ws-legionlink { text-decoration: none; display: inline-flex; align-items: center; }
-.ws-btn.ws-legionlink[hidden] { display: none; }
 
 /* a short ticket panel (tk-short, from its size: the default 2 x 3 at 1366 x 768): the controls 24 px high and 4 px apart, so the
    second row of buttons release 1 added (1.6c) leaves the managed line and its bar trail warning inside the panel (1.42). The

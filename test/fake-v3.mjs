@@ -1156,11 +1156,13 @@ export const AGENT_KEYS = {
     'firstTicks', 'firstQty', 'secondTicks', 'secondQty', 'beTicks', 'timeStopSec', 'stopPrice', 'targetR', 'firstR', 'secondR', 'beR'],   // ChartBridge 0.7.0: the managed exits, the time stop and the stop at a price (each optional)
   skip: ['type', 'id', 'setup', 'reason'], withdraw: ['type', 'id', 'reason'], note: ['type', 'kind', 'text'], flatten: ['type'],
 };
-/* the size ceiling (a ChartBridge constant: raising it is a code change and a review): minis 2, micros 20 */
-export const AGENT_CEILING = { NQ: 2, ES: 2, MNQ: 20, MES: 20 };
+/* the size ceiling (a ChartBridge constant: raising it is a code change and a review): minis 4, micros 40 from 0.8.0 (2 and 20
+   before); an agent with no maxQty for a root has the default size, minis 2, micros 20 (ChartBridgeAgent.DefaultQty) */
+export const AGENT_CEILING = { NQ: 4, ES: 4, MNQ: 40, MES: 40 };
+export const AGENT_DEFAULT_QTY = { NQ: 2, ES: 2, MNQ: 20, MES: 20 };
 /* ChartBridge 0.5.3 (Anthony 2026-10-10, ChartBridgeAgents.ShippedConfigCap): gate 3's config cap for an agent's MNQ entry is
    20, whatever config.txt's maxQty.MNQ says (that line caps the page, the bot and the copier only); other roots: config.txt's */
-export const AGENT_SHIPPED_CAP = { MNQ: 20 };
+export const AGENT_SHIPPED_CAP = { MNQ: 40 };   // 0.8.0: the hard ceiling (20 before)
 export const AGENT_DEFAULT_RULES = { roots: ['NQ', 'MNQ'], maxQty: { NQ: 2, MNQ: 20 }, entryFrom: '09:45', entryUntil: '15:00', flatAt: '15:55', maxExpireSec: 1800, maxTrades: null, maxLosses: null };
 export const AGENT_NOTE_KINDS = ['look', 'thinking', 'lesson', 'notebook', 'status'];
 /* ChartBridge 0.7.0: the plan's managed exits and time stop, checked in ChartBridge's order and words (ChartBridgeAgent.ManagedProblem).
@@ -1236,7 +1238,7 @@ export const agentMarketClosed = ms => ENGINE.util.cmeClosed(nyWallSeconds(ms));
 /** ChartBridge 0.5.2's rules check for the window (ChartBridgeAgent.RulesProblem), in its order and words */
 export function agentWindowProblem(from, until, flat) {
   const f = sessionMinute(hhmm(from)), u = sessionMinute(hhmm(until)), fl = sessionMinute(hhmm(flat));
-  if (fl > sessionMinute(hhmm('15:59'))) return 'flatAt must be 15:59 at the latest (the session runs from 18:00 to 17:00 New York time)';
+  if (fl > sessionMinute(hhmm('16:00'))) return 'flatAt must be 16:00 at the latest (the session runs from 18:00 to 17:00 New York time)';
   if (f >= u) return 'entryFrom must be before entryUntil in the session, which runs from 18:00 to 17:00 New York time (' + from + ' to ' + until + ' goes the wrong way round)';
   if (fl <= u) return 'flatAt must be after entryUntil in the session, which runs from 18:00 to 17:00 New York time';
   return null;
@@ -1415,7 +1417,7 @@ Object.assign(OrderDeskV3.prototype, {
     const owner = this.ownerOf(m.account, m.root), p = this.pos(m.account, m.root).qty;
     if (!owner || !owner.startsWith('agent:') || m.kind !== 'market' || m.bracket !== undefined || m.strategy !== undefined || !p || (m.side === 'buy') !== (p < 0) || m.qty > Math.abs(p)) return page;
     const a = this.agents.get(owner.slice(6)), r = m.root, held = Math.abs(p);
-    const own = Math.min(a.rules.maxQty[r] === undefined ? AGENT_CEILING[r] || 0 : a.rules.maxQty[r], AGENT_CEILING[r] || 0), conf = this.agentCapFor(r);
+    const own = Math.min(a.rules.maxQty[r] === undefined ? AGENT_DEFAULT_QTY[r] || 0 : a.rules.maxQty[r], AGENT_CEILING[r] || 0), conf = this.agentCapFor(r);
     const ac = Math.min(own, conf), cap = Math.max(ac, held);
     if (cap <= page[0]) return [page[0], page[1], true];
     return [cap, 'an exit from agent ' + a.id + '\'s position: ' + (ac < held ? 'its ' + held + ' contracts' : conf < own ? 'maxQty.' + r + ' in config.txt' : this.agentCapWords(a, r, own)), true];
@@ -1437,7 +1439,7 @@ Object.assign(OrderDeskV3.prototype, {
    *  message keeps the agent's own rules. */
   agentEnforcedRules(a) {
     const r = this.agentRulesOut(a);
-    r.maxQty = Object.fromEntries(r.roots.map(x => [x, Math.min(a.rules.maxQty[x] === undefined ? AGENT_CEILING[x] : a.rules.maxQty[x], AGENT_CEILING[x] || 0, this.agentCapFor(x))]));
+    r.maxQty = Object.fromEntries(r.roots.map(x => [x, Math.min(a.rules.maxQty[x] === undefined ? AGENT_DEFAULT_QTY[x] : a.rules.maxQty[x], AGENT_CEILING[x] || 0, this.agentCapFor(x))]));
     r.maxBracketTicks = this.config.maxBracketTicks > 0 ? this.config.maxBracketTicks : null;
     r.maxTicksAway = this.config.maxTicksAway > 0 ? this.config.maxTicksAway : null;
     return r;

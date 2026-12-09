@@ -71,7 +71,7 @@ test('the store reads The Desk for the window, finds a fill by its id, and sends
 test('the chart page loads it beside the drawings and installs it', () => {
   const fs = require('node:fs'), path = require('node:path');
   const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
-  for (const f of ['live/index.html', 'live/agent.html', 'live/bot.html', 'live/legion.html', 'live/markup.html']) {
+  for (const f of ['live/index.html', 'live/agent.html', 'live/bot.html', 'live/markup.html']) {
     assert.match(read(f), /<script src="drawings\.js"><\/script>\n<script src="fill-tags\.js"><\/script>/, f);
   }
   assert.match(read('nt8/install-files.json'), /"from": "live\/fill-tags\.js", "to": "fill-tags\.js"/);

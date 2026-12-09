@@ -566,8 +566,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') (function 
 const C = window.AgentsStripCore;
 const esc = s => String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-/** What a click on the card opens: the League tab for a seat, the Bot view for the bot, the Agent tab for a live agent. */
-const openWhat = c => (c.kind === 'seat' ? 'Open the Colosseum (Legion)' : c.kind === 'bot' ? 'Open the Bot (its switches, kill switch and rails)' : 'Open Praetorian on ' + c.name + ' (Legion)');
+/** What a click on the card opens: the Bot view for the bot, the Agent tab for a live agent; empty for retired seats. */
+const openWhat = c => (c.kind === 'seat' ? '' : c.kind === 'bot' ? 'Open the Bot (its switches, kill switch and rails)' : 'Open the Agent tab on ' + c.name);
 
 /** One agent's card (the 1.36.0 strip card): name, mode, state, Now, Today, Spend (the bot's Rails) and Thoughts, newest first. */
 function cardHtml(c) {
@@ -587,10 +587,10 @@ function cardHtml(c) {
   const th = c.thoughts.length ? c.thoughts.map(x => '<li><button type="button" class="as-th k-' + esc(x.action) + '" data-th="' + esc(x.id) + '" aria-label="' + esc(x.time + ' ' + x.action + ': open the full reasoning') + '">' +
     '<span class="mono as-t">' + esc(x.time) + '</span><span class="as-act">' + esc(x.action) + '</span><span class="mono as-conf">' + esc(x.conf) + '</span><span class="as-tx">' + esc(x.line) + '</span></button></li>').join('')
     : '<li class="as-mut as-none">No thought yet today.</li>';
-  return '<article class="as-card k-' + c.kind + ' m-' + esc(c.mode.kind) + (c.alert ? ' as-alert' : '') + '" data-card="' + esc(c.key) + '"' + (c.color ? ' style="--seat:' + esc(c.color) + '"' : '') + ' title="' + esc(ow) + '">' +
+  return '<article class="as-card k-' + c.kind + ' m-' + esc(c.mode.kind) + (c.alert ? ' as-alert' : '') + '" data-card="' + esc(c.key) + '"' + (c.color ? ' style="--seat:' + esc(c.color) + '"' : '') + (ow ? ' title="' + esc(ow) + '"' : '') + '>' +
     '<header class="as-head">' + letter + '<span class="as-name">' + esc(c.name) + '</span><span class="as-fill"></span>' +
       '<span class="as-mode m-' + esc(c.mode.kind) + '" title="' + esc(c.mode.sub) + '">' + esc(c.mode.word) + '</span>' +
-      '<button type="button" class="as-open" data-open="1" aria-label="' + esc(ow) + '" title="' + esc(ow) + '">›</button></header>' +
+      (ow ? '<button type="button" class="as-open" data-open="1" aria-label="' + esc(ow) + '" title="' + esc(ow) + '">›</button>' : '') + '</header>' +
     '<div class="as-sub"><span class="as-mut">' + esc(c.mode.sub) + '</span>' + (c.state ? '<span class="as-state' + (c.alert ? ' red' : '') + '" title="' + esc(c.state.why) + '">' + esc(c.state.word) + '</span>' : '') + '</div>' +
     (c.status ? '<div class="as-v as-mut" title="' + esc(c.status) + '">' + esc(c.status) + '</div>' : '') +
     (c.state && c.state.word === 'look cap' ? '<div class="as-v as-warn">' + esc(c.state.why.replace(/ \(worked out.*$/, '')) + '</div>' : '') +

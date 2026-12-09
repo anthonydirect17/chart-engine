@@ -1,4 +1,4 @@
-// ChartBridge: the NQ tick file to The Desk (the Sunday 11-01 build), for NinjaTrader 8.
+// ChartBridge: the tick file to The Desk (the Sunday 11-01 build, NQ only until 0.8.0), for NinjaTrader 8.
 // Anthony's decisions of 2026-10-29: one NQ tick file per session is the only market data kept; everything is built from it (1
 // second bars, 1 minute bars, the evening profile tape, the master day); MNQ trades take their bars from NQ's ticks. That release
 // added; it retired nothing (the 1-minute request, the evening profile export and the 1 second pull stayed). 0.6.15 retires the 1
@@ -6,12 +6,24 @@
 //
 // ON with "bars = on"; "tickFile = off" in config.txt turns only it off. "tickFileMaxMB = 2048" bounds the
 // ticks folder.
+// 0.8.0 (Anthony 2026-12-08, Bot-Lab plan item 13d): "tickFileRoots = NQ, ES" names the roots whose trades are captured (default NQ
+// only: a PC that sets nothing captures exactly what it did before). Every file is keyed by session and contract, so each contract
+// has its own raw file, cuts, chunks and final pull; a chunk's and a day part's "root" is the contract's own (the first word of
+// NinjaTrader's name, "ES 12-26" is ES). The final pulls go one contract at a time through the same gate, oldest key first, one a
+// pass of the bars worker. Each captured trade also carries the bid and ask its side was judged by (LiveSideTagger: the quote as
+// of the trade, the same one the side rule used; none when that quote was missing or stale): the raw line "u,p,v,s,m,b,a" (b and
+// a empty when not known). A raw line of an earlier release ("u,p,v,s,m") still reads, with no bid or ask. With
+// "tickFileQuotes = on" (OFF by default, review D1: an older Desk or caretaker refuses six columns) the chunk's cols are
+// "u","p","v","s","b","a" (null when not known) and the final pull's day parts carry history's own bid and ask the same way (for
+// the master days); off, both are 0.7.x's four columns "u","p","v","s" byte for byte. The history check is unchanged either way:
+// it compares the trades only, b and a are carried, never checked. "tickFileMorning = off" turns off the weekday morning catch-up of the final pull (default on, as before): the evening
+// window and the weekend stay.
 //
 // 1. Live capture. Every NQ trade ChartBridge already receives (OnMarketData, after the pages, the tape and the other work, in its
-//    own try) is put on a bounded queue: one counter read and one enqueue, never a lock the order lane or the chart feed holds, never
+//    own try; 0.8.0: every trade of a root in tickFileRoots) is put on a bounded queue: one counter read and one enqueue, never a lock the order lane or the chart feed holds, never
 //    a file or a clock read there. A full queue DROPS the trade and counts it (droppedQueue); it never waits. A thread of its own
-//    (BelowNormal) writes the queue to ticks/<session>_<contract>.raw, one line a trade ("u,p,v,s,m": UTC ms, price, volume, side,
-//    side method), every 250 ms, whole lines only. Over tickFileMaxMB a batch is dropped and counted (droppedDisk).
+//    (BelowNormal) writes the queue to ticks/<session>_<contract>.raw, one line a trade ("u,p,v,s,m,b,a": UTC ms, price, volume, side,
+//    side method, bid, ask; 0.8.0 added b and a), every 250 ms, whole lines only. Over tickFileMaxMB a batch is dropped and counted (droppedDisk).
 // 2. Chunks. Another thread (BelowNormal) cuts each raw file every 3 minutes into chunks of at most 20,000 trades (byte ranges noted
 //    in <same>.state, so a resend is the same chunk) and posts them to The Desk's POST /api/ticks/chunk (10 s each). The Desk keys a
 //    chunk by contract, session, PC, run and seq and ignores one sent again. Chunks go at any hour: they go to The Desk, never to
@@ -55,12 +67,17 @@ using NinjaTrader.Data;
 namespace NinjaTrader.NinjaScript.AddOns
 {
     // One trade: U its time in UTC ms, P price, V volume, S side (1 buy, -1 sell, 0 none), M the side's method (ChartBridgeSides).
+    // 0.8.0: B and A, the bid and ask: live, the quote the side was judged by; history, NinjaTrader's stored quote at the trade
+    // (never read by the check); not known when NaN or not above 0
+    // (ChartBridgeTicks.QuoteKnown), so a TickRec made without them has none.
     public struct TickRec
     {
         public long U;
         public double P;
         public long V;
         public int S, M;
+        public double B, A;
+        public bool Other;   // 0.8.0 (review D7): a root other than NQ: its own queue count, budget and drops
         public string Contract;
         public double Tick;
     }
@@ -262,17 +279,54 @@ namespace NinjaTrader.NinjaScript.AddOns
     public static class ChartBridgeTicks
     {
         private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+        // The default root (0.8.0: the default of tickFileRoots; before 0.8.0 the only one).
         public const string Root = "NQ";
 
         // ---------------------------------------------------------- settings (config.txt)
-        private static bool off;
+        private static bool off, morningOff, quotesOn;
         public static long MaxBytes = 2048L * 1024 * 1024;
+        // 0.8.0 (review D7, ES must never cost NQ data): the roots other than NQ have their own budget inside tickFileMaxMB
+        // (tickFileOtherMB, default 512, at most half of tickFileMaxMB). While another root is listed or has files here, NQ's files
+        // may use tickFileMaxMB less that budget and the others that budget, each dropping only its own trades when over it; with
+        // NQ only and no other root's files, NQ has the whole of tickFileMaxMB, as before.
+        public static long OtherMaxBytes = 512L * 1024 * 1024;
+        public static long OtherBudget { get { return Math.Min(OtherMaxBytes, MaxBytes / 2); } }
+        // 0.8.0: the roots captured (tickFileRoots), upper case, each once; read on the hot path as one array (replaced whole, never changed).
+        private static volatile string[] roots = new string[] { Root };
+        public static string[] Roots { get { return (string[])roots.Clone(); } }
         public static bool On { get { return ChartBridgeBars.Enabled && !off; } }
-        public static void ResetConfig() { off = false; MaxBytes = 2048L * 1024 * 1024; }
+        // 0.8.0: the weekday morning catch-up of the final pull (tickFileMorning; on by default, as before).
+        public static bool Morning { get { return !morningOff; } }
+        // 0.8.0 (review D1): the bid and ask in what goes to The Desk (tickFileQuotes; OFF by default). Off, chunks and day parts are
+        // 0.7.x's four columns u,p,v,s byte for byte, so a Desk (and a caretaker) that takes only those never refuses them; the raw
+        // line keeps b and a on this PC either way. On, the six columns u,p,v,s,b,a. The install card turns it on once The Desk and
+        // the caretaker 1.7.0 that read the six are installed. It applies to what is sent from then on (a chunk or a day file written
+        // before keeps its form; a chunk is made again from the raw at each send, so it follows the switch).
+        public static bool Quotes { get { return quotesOn; } }
+        public static void ResetConfig() { off = false; morningOff = false; quotesOn = false; MaxBytes = 2048L * 1024 * 1024; OtherMaxBytes = 512L * 1024 * 1024; roots = new string[] { Root }; }
         public static bool ReadConfig(string key, string val)
         {
             string v = (val ?? "").Trim().ToLowerInvariant();
             if (key == "tickFile") { off = v == "off" || v == "false" || v == "0"; return true; }
+            if (key == "tickFileRoots") { roots = ParseRoots(val); return true; }
+            if (key == "tickFileOtherMB")
+            {
+                long mb;
+                if (long.TryParse(v, NumberStyles.Integer, Inv, out mb) && mb >= 16) OtherMaxBytes = mb * 1024 * 1024;
+                return true;
+            }
+            if (key == "tickFileQuotes")
+            {
+                if (v == "on" || v == "true" || v == "1") quotesOn = true;
+                else if (v == "off" || v == "false" || v == "0") quotesOn = false;
+                return true;   // any other value leaves it as it is (off unless an earlier line turned it on)
+            }
+            if (key == "tickFileMorning")
+            {
+                if (v == "off" || v == "false" || v == "0") morningOff = true;
+                else if (v == "on" || v == "true" || v == "1") morningOff = false;
+                return true;   // any other value leaves it as it is (on unless an earlier line turned it off)
+            }
             if (key == "tickFileMaxMB")
             {
                 long mb;
@@ -282,8 +336,42 @@ namespace NinjaTrader.NinjaScript.AddOns
             return false;
         }
 
+        // tickFileRoots: a comma list of roots, upper case, each once, in the order given; a word that is not letters and digits only
+        // is left out; a list left empty (no line, "tickFileRoots =", or nothing usable) is NQ only, the default (tickFile = off is
+        // the way to capture nothing).
+        public static string[] ParseRoots(string val)
+        {
+            List<string> list = new List<string>();
+            foreach (string part in (val ?? "").Split(','))
+            {
+                string r = part.Trim().ToUpperInvariant();
+                if (r.Length == 0 || r.Length > 8 || !r.All(ch => (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9'))) continue;
+                if (!list.Contains(r)) list.Add(r);
+            }
+            return list.Count > 0 ? list.ToArray() : new string[] { Root };
+        }
+
+        // The root of a contract, from NinjaTrader's name ("ES 12-26" is ES): its first word, upper case ("" when none).
+        public static string RootOfContract(string contract)
+        {
+            string c = (contract ?? "").Trim();
+            int sp = c.IndexOf(' ');
+            return (sp < 0 ? c : c.Substring(0, sp)).ToUpperInvariant();
+        }
+
+        // A bid or ask is known when it is a number above 0 (NaN, or 0 from a TickRec made without one, is not).
+        public static bool QuoteKnown(double x) { return !double.IsNaN(x) && x > 0; }
+
         // ---------------------------------------------------------- timing (fields so the harness can shorten them)
         public static int QueueMax = 200000;
+        // 0.8.0 (review D7): the roots other than NQ queue on their own count, up to OtherQueueMax; NQ's QueueMax is its own, so a
+        // burst of ES never fills the queue NQ's trades need.
+        public static int OtherQueueMax = 100000;
+        // 0.8.0 (review D7): a root other than NQ keeps no file older than this many days, nor a day The Desk refused (PruneOthers).
+        // 14: twice rawOld's 7 days. By then every final pull try (3, 15 minutes apart, in the next windows) and a week of daily
+        // packed asks are long past and /diag has listed the raw in rawOld for a week; a day still not packed then will not be
+        // without a hand fix, so it only takes room NQ may need. NQ is never pruned: its raw is the record behind its master day.
+        public static int OtherKeepDays = 14;
         public static int WriteEveryMs = 250;
         public static int SendEveryMs = 10000;        // the sender looks every 10 s
         public static int ChunkEveryMs = 180000;      // and cuts chunks every 3 minutes
@@ -301,14 +389,34 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         // ---------------------------------------------------------- 1. the live capture (hot path)
         private static readonly ConcurrentQueue<TickRec> Queue = new ConcurrentQueue<TickRec>();
-        private static int queued;
+        private static int queued, queuedOther;   // NQ's trades waiting, the other roots' (review D7)
         private static volatile bool capturing;
         private static long droppedQueue, droppedDisk, outside, written, feedDrops, lostTotal;
+        private static long droppedQueueOther, droppedDiskOther, lostTotalOther, pruned;   // review D7: the other roots' part of the drops
 
-        // From OnMarketData for every live trade: NQ only, never blocks (a full queue drops and counts).
+        // From OnMarketData for every live trade: the roots of tickFileRoots only (NQ by default), never blocks (a full queue drops
+        // and counts). bid, ask (0.8.0): the quote the side was judged by (NaN when none).
         public static void OnTrade(string root, string contract, double tick, double utcMs, double price, long volume, int side, int method)
         {
-            if (!capturing || root != Root) return;
+            OnTrade(root, contract, tick, utcMs, price, volume, side, method, double.NaN, double.NaN);
+        }
+        public static void OnTrade(string root, string contract, double tick, double utcMs, double price, long volume, int side, int method, double bid, double ask)
+        {
+            if (!capturing || root == null || Array.IndexOf(roots, root) < 0) return;
+            bool other = root != Root;
+            if (other)
+            {
+                // review D7: another root has its own count and limit; NQ's below is never reached by it
+                if (Interlocked.Increment(ref queuedOther) > OtherQueueMax)
+                {
+                    Interlocked.Decrement(ref queuedOther);
+                    Interlocked.Increment(ref droppedQueue); Interlocked.Increment(ref droppedQueueOther);
+                    NoteLostOther((long)Math.Floor(utcMs), (long)Math.Floor(utcMs), 1);
+                    return;
+                }
+                Queue.Enqueue(new TickRec { U = (long)Math.Floor(utcMs), P = price, V = volume, S = side, M = method, B = bid, A = ask, Contract = contract, Tick = tick, Other = true });
+                return;
+            }
             if (Interlocked.Increment(ref queued) > QueueMax)
             {
                 Interlocked.Decrement(ref queued);
@@ -316,7 +424,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 NoteLost((long)Math.Floor(utcMs), (long)Math.Floor(utcMs), 1);   // the drop path only: three more counters, no lock
                 return;
             }
-            Queue.Enqueue(new TickRec { U = (long)Math.Floor(utcMs), P = price, V = volume, S = side, M = method, Contract = contract, Tick = tick });
+            Queue.Enqueue(new TickRec { U = (long)Math.Floor(utcMs), P = price, V = volume, S = side, M = method, B = bid, A = ask, Contract = contract, Tick = tick });
         }
 
         // A feed drop while the market is open (ChartBridgeServer.FeedDropped): the next chunk of every file of the session it falls
@@ -337,6 +445,14 @@ namespace NinjaTrader.NinjaScript.AddOns
             Interlocked.Add(ref lostTotal, n);
         }
         private static long firstLostU, lastLostU;
+        // review D7: the other roots' lost trades go to their own sessions' drops, never to NQ's files (an ES drop is no NQ gap)
+        private static void NoteLostOther(long first, long last, long n)
+        {
+            Interlocked.CompareExchange(ref firstLostUOther, first, 0);
+            Interlocked.Exchange(ref lastLostUOther, last);
+            Interlocked.Add(ref lostTotalOther, n);
+        }
+        private static long firstLostUOther, lastLostUOther;
         private static readonly ConcurrentQueue<long> DropTimes = new ConcurrentQueue<long>();
 
         // ---------------------------------------------------------- the files of one session and contract
@@ -355,9 +471,11 @@ namespace NinjaTrader.NinjaScript.AddOns
         private static readonly object Sync = new object();
         private static readonly Dictionary<string, KeyFiles> Keys = new Dictionary<string, KeyFiles>();
         private static readonly Dictionary<string, string> LastSent = new Dictionary<string, string>();
-        private static long diskBytes;
+        private static long diskBytes, otherBytes;   // the folder's bytes, and of them the other roots' files (review D7)
 
         public static string KeyOf(string session, string contract) { return session + " " + contract; }
+        // The contract of a key ("2026-12-08 ES 12-26" is "ES 12-26"): what follows the session date and its space.
+        public static string ContractOfKey(string key) { return key != null && key.Length > 11 ? key.Substring(11) : ""; }
         public static string BaseOf(string key)
         {
             StringBuilder b = new StringBuilder();
@@ -415,18 +533,35 @@ namespace NinjaTrader.NinjaScript.AddOns
         // One pass: the queue to the raw files, whole lines. Public for the harness. One writer at a time (an old writer thread
         // still finishing after a restart and the new one never append to a raw file together).
         private static readonly object WriteSync = new object();
+        private static readonly Dictionary<string, long> WrittenByRoot = new Dictionary<string, long>();   // 0.8.0: /diag byRoot (this run)
         public static int WriteOnce() { lock (WriteSync) return WriteBatch(); }
         private static int WriteBatch()
         {
             List<TickRec> batch = new List<TickRec>();
             TickRec x;
-            while (batch.Count < 400000 && Queue.TryDequeue(out x)) { batch.Add(x); Interlocked.Decrement(ref queued); }
+            while (batch.Count < 400000 && Queue.TryDequeue(out x)) { batch.Add(x); if (x.Other) Interlocked.Decrement(ref queuedOther); else Interlocked.Decrement(ref queued); }
             if (batch.Count == 0) return 0;
-            if (diskBytes > MaxBytes)
+            // review D7: each lane against its own budget; a lane over it drops only its own trades
+            long total = Interlocked.Read(ref diskBytes), oth = Interlocked.Read(ref otherBytes), budget = OtherBudget;
+            bool nqFull = total - oth > MaxBytes - (OtherLane() ? budget : 0);
+            bool otherFull = oth > budget || total > MaxBytes;
+            if (nqFull || otherFull)
             {
-                Interlocked.Add(ref droppedDisk, batch.Count); NoteLost(batch[0].U, batch[batch.Count - 1].U, batch.Count);
-                error = "the ticks folder is over tickFileMaxMB (" + (MaxBytes / 1048576) + " MB): trades are not written";
-                return 0;
+                List<TickRec> keep = new List<TickRec>(), lostNq = new List<TickRec>(), lostOther = new List<TickRec>();
+                foreach (TickRec r in batch) (r.Other ? (otherFull ? lostOther : keep) : (nqFull ? lostNq : keep)).Add(r);
+                if (lostNq.Count > 0)
+                {
+                    Interlocked.Add(ref droppedDisk, lostNq.Count); NoteLost(lostNq[0].U, lostNq[lostNq.Count - 1].U, lostNq.Count);
+                    error = "the ticks folder is over tickFileMaxMB (" + (MaxBytes / 1048576) + " MB" + (OtherLane() ? ", less the other roots' " + (budget / 1048576) + " MB" : "") + "): NQ trades are not written";
+                }
+                if (lostOther.Count > 0)
+                {
+                    Interlocked.Add(ref droppedDisk, lostOther.Count); Interlocked.Add(ref droppedDiskOther, lostOther.Count);
+                    NoteLostOther(lostOther[0].U, lostOther[lostOther.Count - 1].U, lostOther.Count);
+                    if (lostNq.Count == 0) error = "the other roots' tick files are over their " + (budget / 1048576) + " MB (tickFileOtherMB, inside tickFileMaxMB): their trades are not written; NQ's are";
+                }
+                batch = keep;
+                if (batch.Count == 0) return 0;
             }
             Dictionary<string, StringBuilder> lines = new Dictionary<string, StringBuilder>();
             Dictionary<string, TickRec> firstOf = new Dictionary<string, TickRec>();
@@ -446,7 +581,11 @@ namespace NinjaTrader.NinjaScript.AddOns
                 StringBuilder b;
                 if (!lines.TryGetValue(key, out b)) { b = new StringBuilder(); lines[key] = b; firstOf[key] = r; }
                 b.Append(r.U.ToString(Inv)).Append(',').Append(r.P.ToString("R", Inv)).Append(',').Append(r.V.ToString(Inv)).Append(',')
-                 .Append(r.S.ToString(Inv)).Append(',').Append(r.M.ToString(Inv)).Append('\n');
+                 .Append(r.S.ToString(Inv)).Append(',').Append(r.M.ToString(Inv)).Append(',');
+                if (QuoteKnown(r.B)) b.Append(r.B.ToString("R", Inv));   // 0.8.0: the bid and ask, empty when not known
+                b.Append(',');
+                if (QuoteKnown(r.A)) b.Append(r.A.ToString("R", Inv));
+                b.Append('\n');
             }
             int n = 0;
             foreach (KeyValuePair<string, StringBuilder> kv in lines)
@@ -457,11 +596,22 @@ namespace NinjaTrader.NinjaScript.AddOns
                 using (FileStream fs = new FileStream(k.Raw, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
                     fs.Write(bytes, 0, bytes.Length);
                 Interlocked.Add(ref diskBytes, bytes.Length);
+                if (RootOfContract(f.Contract) != Root) Interlocked.Add(ref otherBytes, bytes.Length);
                 int c = 0; foreach (char ch in kv.Value.ToString()) if (ch == '\n') c++;
                 n += c;
+                string root = RootOfContract(f.Contract);
+                lock (Sync) { long w; WrittenByRoot.TryGetValue(root, out w); WrittenByRoot[root] = w + c; }
             }
             Interlocked.Add(ref written, n);
             return n;
+        }
+
+        // review D7: whether the other roots' budget is set aside (another root listed, or another root's files in the folder).
+        private static bool OtherLane()
+        {
+            if (Interlocked.Read(ref otherBytes) > 0) return true;
+            foreach (string r in roots) if (r != Root) return true;
+            return false;
         }
 
         // ---------------------------------------------------------- 2. chunks
@@ -481,35 +631,42 @@ namespace NinjaTrader.NinjaScript.AddOns
             return d == DateTime.MinValue ? null : d.ToString("yyyy-MM-dd", Inv);
         }
 
-        private static long[] DropsOf(string session)
+        // review D7: per session and lane (NQ, or the other roots), so an ES drop never flags NQ's files; a feed drop goes to both.
+        private static long[] DropsOf(string session, bool other)
         {
             long[] a;
-            if (!SessionDrops.TryGetValue(session, out a)) { a = new long[2]; SessionDrops[session] = a; }
+            string key = other ? session + " other" : session;
+            if (!SessionDrops.TryGetValue(key, out a)) { a = new long[2]; SessionDrops[key] = a; }
             return a;
         }
+        private static long[] DropsOf(KeyFiles k) { return DropsOf(k.Session, RootOfContract(k.Contract) != Root); }
 
         // The drops counted since the last cut, put on their sessions' totals (the sender thread, inside CutOnce).
         private static void TakeDrops()
         {
-            long total = Interlocked.Read(ref lostTotal), lost = total - lostTaken;
-            if (lost > 0)
-            {
-                long last = Interlocked.Read(ref lastLostU), first = Interlocked.Exchange(ref firstLostU, 0);
-                if (first == 0) first = last;
-                string a = SessionOfMs(first), b = SessionOfMs(last);
-                lock (Sync)
-                {
-                    if (a != null) DropsOf(a)[0] += lost;
-                    if (b != null && b != a) DropsOf(b)[0] += lost;
-                }
-                lostTaken = total;
-            }
+            TakeLost(ref lostTotal, ref lostTaken, ref firstLostU, ref lastLostU, false);
+            TakeLost(ref lostTotalOther, ref lostTakenOther, ref firstLostUOther, ref lastLostUOther, true);
             long at;
             while (DropTimes.TryDequeue(out at))
             {
                 string s = SessionOfMs(at);
-                if (s != null) lock (Sync) DropsOf(s)[1]++;
+                if (s != null) lock (Sync) { DropsOf(s, false)[1]++; DropsOf(s, true)[1]++; }   // a feed drop: every root's files
             }
+        }
+        private static long lostTakenOther;
+        private static void TakeLost(ref long lostTotalF, ref long lostTakenF, ref long firstF, ref long lastF, bool other)
+        {
+            long total = Interlocked.Read(ref lostTotalF), lost = total - lostTakenF;
+            if (lost <= 0) return;
+            long last = Interlocked.Read(ref lastF), first = Interlocked.Exchange(ref firstF, 0);
+            if (first == 0) first = last;
+            string a = SessionOfMs(first), b = SessionOfMs(last);
+            lock (Sync)
+            {
+                if (a != null) DropsOf(a, other)[0] += lost;
+                if (b != null && b != a) DropsOf(b, other)[0] += lost;
+            }
+            lostTakenF = total;
         }
 
         // A file this run did not make, or made after its session had opened, may miss trades from before this run's first cut: its
@@ -547,12 +704,19 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             t = new TickRec();
             string[] f = (line ?? "").Trim().Split(',');
-            if (f.Length != 5) return false;
+            if (f.Length != 5 && f.Length != 7) return false;   // 0.8.0: u,p,v,s,m,b,a; u,p,v,s,m from an earlier release (no bid or ask)
             long u, v; double p; int s, m;
             if (!long.TryParse(f[0], NumberStyles.Integer, Inv, out u) || !double.TryParse(f[1], NumberStyles.Float, Inv, out p) ||
                 !long.TryParse(f[2], NumberStyles.Integer, Inv, out v) || !int.TryParse(f[3], NumberStyles.Integer, Inv, out s) ||
                 !int.TryParse(f[4], NumberStyles.Integer, Inv, out m)) return false;
-            t = new TickRec { U = u, P = p, V = v, S = s, M = m, Contract = contract };
+            double b = double.NaN, a = double.NaN;
+            if (f.Length == 7)
+            {
+                // an empty (or unreadable) bid or ask is not known; the trade itself still counts
+                if (!double.TryParse(f[5], NumberStyles.Float, Inv, out b) || !QuoteKnown(b)) b = double.NaN;
+                if (!double.TryParse(f[6], NumberStyles.Float, Inv, out a) || !QuoteKnown(a)) a = double.NaN;
+            }
+            t = new TickRec { U = u, P = p, V = v, S = s, M = m, B = b, A = a, Contract = contract };
             return true;
         }
 
@@ -589,7 +753,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (!File.Exists(k.Raw)) continue;
                 long len = new FileInfo(k.Raw).Length;
                 if (len <= k.CutTo) continue;
-                long[] tot; lock (Sync) { long[] d = DropsOf(k.Session); tot = new long[] { d[0], d[1] }; }
+                long[] tot; lock (Sync) { long[] d = DropsOf(k); tot = new long[] { d[0], d[1] }; }
                 long lost = tot[0] - k.LostSeen, gaps = tot[1] - k.GapsSeen;
                 if (!k.CutThisRun && MayMissBefore(k)) gaps = Math.Max(gaps, 1);
                 // Every chunk of a cut that took drops is flagged (re-review 1): the drop's trades may sit in any of them (a cut of
@@ -606,12 +770,14 @@ namespace NinjaTrader.NinjaScript.AddOns
                 long baseAt = k.CutTo, pos = baseAt, start = baseAt;   // CutLine moves k.CutTo: the bytes' own start is kept here
                 int n = 0; long ba = 0, tr = 0, no = 0;
                 List<string> notes = new List<string>();
+                int lineAt = 0;
                 for (int i = 0; i < buf.Length; i++)
                 {
                     if (buf[i] != (byte)'\n') continue;
-                    // the line's method (its last field) for the sides' counts
-                    int j = i - 1; while (j >= 0 && buf[j] != (byte)',') j--;
-                    char m = j >= 0 && j + 1 < i ? (char)buf[j + 1] : '0';
+                    // the line's method (its fifth field: u,p,v,s,m and, from 0.8.0, b,a after it) for the sides' counts
+                    int j = lineAt, commas = 0; while (j < i && commas < 4) { if (buf[j] == (byte)',') commas++; j++; }
+                    char m = commas == 4 && j < i ? (char)buf[j] : '0';
+                    lineAt = i + 1;
                     if (m == '1' || m == '2') ba++; else if (m == '3') tr++; else no++;
                     n++;
                     pos = baseAt + i + 1;
@@ -646,7 +812,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             StringBuilder b = new StringBuilder(256 + t.Count * 32);
             b.Append("{\"v\":1,\"source\":\"chartbridge\",\"bridge\":").Append(CbJson.Str(ChartBridgeServer.Version))
              .Append(",\"pc\":").Append(CbJson.Str(ChartBridgeBars.PcName()))
-             .Append(",\"root\":\"NQ\",\"contract\":").Append(CbJson.Str(k.Contract))
+             .Append(",\"root\":").Append(CbJson.Str(RootOfContract(k.Contract))).Append(",\"contract\":").Append(CbJson.Str(k.Contract))
              .Append(",\"tick\":").Append(CbJson.Num(k.Tick))
              .Append(",\"session\":").Append(CbJson.Str(k.Session))
              .Append(",\"run\":").Append(CbJson.Str(k.Run))
@@ -656,18 +822,29 @@ namespace NinjaTrader.NinjaScript.AddOns
              .Append(",\"last\":").Append(t.Count > 0 ? t[t.Count - 1].U.ToString(Inv) : "null")
              .Append(",\"lost\":").Append(c.Lost.ToString(Inv)).Append(",\"gaps\":").Append(c.Gaps.ToString(Inv))
              .Append(",\"sides\":{\"bidAsk\":").Append(c.BidAsk.ToString(Inv)).Append(",\"tickRule\":").Append(c.TickRule.ToString(Inv)).Append(",\"none\":").Append(c.None.ToString(Inv)).Append('}')
-             .Append(",\"cols\":[\"u\",\"p\",\"v\",\"s\"],\"ticks\":[");
-            AppendTicks(b, t, 0, t.Count);
+             .Append(Quotes ? ColsQuotes : ColsPlain);
+            AppendTicks(b, t, 0, t.Count, Quotes);
             b.Append("]}");
             return b.ToString();
         }
 
-        private static void AppendTicks(StringBuilder b, IList<TickRec> t, int i0, int i1)
+        // The columns: 0.7.x's four, byte for byte (tickFileQuotes off, the default), or with the bid and ask (tickFileQuotes = on).
+        private const string ColsPlain = ",\"cols\":[\"u\",\"p\",\"v\",\"s\"],\"ticks\":[";
+        private const string ColsQuotes = ",\"cols\":[\"u\",\"p\",\"v\",\"s\",\"b\",\"a\"],\"ticks\":[";
+        // [u,p,v,s], and with quotes (0.8.0, tickFileQuotes = on: the chunks and the day parts) [u,p,v,s,b,a] with null for a bid or
+        // ask not known.
+        private static void AppendTicks(StringBuilder b, IList<TickRec> t, int i0, int i1, bool quotes)
         {
             for (int i = i0; i < i1; i++)
             {
                 if (i > i0) b.Append(',');
-                b.Append('[').Append(t[i].U.ToString(Inv)).Append(',').Append(CbJson.Num(t[i].P)).Append(',').Append(t[i].V.ToString(Inv)).Append(',').Append(t[i].S.ToString(Inv)).Append(']');
+                b.Append('[').Append(t[i].U.ToString(Inv)).Append(',').Append(CbJson.Num(t[i].P)).Append(',').Append(t[i].V.ToString(Inv)).Append(',').Append(t[i].S.ToString(Inv));
+                if (quotes)
+                {
+                    b.Append(',').Append(QuoteKnown(t[i].B) ? CbJson.Num(t[i].B) : "null");
+                    b.Append(',').Append(QuoteKnown(t[i].A) ? CbJson.Num(t[i].A) : "null");
+                }
+                b.Append(']');
             }
         }
 
@@ -702,7 +879,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     if (r == Sent2.Stopped) return sent;
                     if (r == Sent2.Taken)
                     {
-                        if (deskHasNone) ChartBridgeServer.Log("The Desk is taking the NQ tick file's chunks again.");
+                        if (deskHasNone) ChartBridgeServer.Log("The Desk is taking the tick file's chunks again.");
                         deskHasNone = false; error = "";
                         lock (Sync) { k.Sent.Add(c.Seq); LastSent[k.Contract] = k.Session + " #" + c.Seq; }
                         File.AppendAllLines(k.State, new string[] { "sent " + c.Seq });
@@ -734,7 +911,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             bool first; lock (Sync) first = RawGoneSaid.Add(k.Key);
             if (!first) return;
-            ChartBridgeServer.Log("the NQ tick file for " + k.Key + ": the raw file is gone (" + (why ?? "not in the ticks folder") + "); its chunks not sent are passed over");
+            ChartBridgeServer.Log("the tick file for " + k.Key + ": the raw file is gone (" + (why ?? "not in the ticks folder") + "); its chunks not sent are passed over");
         }
 
         private static async Task<WebResponse> PostAsync(HttpWebRequest req, byte[] bytes)
@@ -892,7 +1069,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                 int side = ChartBridgeSides.Classify(price, bid, ask, hasPrev, prevPrice, prevSide, out method);
                 if (method == ChartBridgeSides.BidAsk) d.BidAsk++; else if (method == ChartBridgeSides.TickRule) d.TickRule++; else d.None++;
                 hasPrev = true; prevPrice = price; prevSide = side;
-                d.Ticks.Add(new TickRec { U = ms, P = price, V = bars.GetVolume(i), S = side, M = method, Contract = contract });
+                // 0.8.0: history's own bid and ask at the trade, carried into the day parts (each NaN when not a usable price); the check
+                // never reads them
+                d.Ticks.Add(new TickRec { U = ms, P = price, V = bars.GetVolume(i), S = side, M = method, B = QuoteKnown(bid) ? bid : double.NaN, A = QuoteKnown(ask) ? ask : double.NaN, Contract = contract });
             }
             return d;
         }
@@ -926,7 +1105,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             int n;
             lock (Sync) { TriesDay.TryGetValue(key, out n); TriesDay[key] = ++n; RetryAtDay[key] = ChartBridgeBars.UtcNow().AddMinutes(RetryMinutes); }
             error = key + ": " + why;
-            ChartBridgeServer.Log("the NQ tick file for " + key + ": " + why + (n >= MaxTries ? "; tried " + MaxTries + " times, not asked again until ChartBridge restarts" : "; trying again in " + RetryMinutes + " minutes"));
+            ChartBridgeServer.Log("the tick file for " + key + ": " + why + (n >= MaxTries ? "; tried " + MaxTries + " times, not asked again until ChartBridge restarts" : "; trying again in " + RetryMinutes + " minutes"));
         }
 
         // Anthony 2026-11-03: he sometimes closes NinjaTrader before 16:15 (e.g. 16:05), so a session's final pull never ran that day.
@@ -943,12 +1122,14 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (et.DayOfWeek == DayOfWeek.Saturday || et.DayOfWeek == DayOfWeek.Sunday) return false;
             return et.TimeOfDay >= MorningStart && et.TimeOfDay < MorningEnd;
         }
-        // When a final pull may start: the evening start window (In1sStartWindow), or a weekday morning in the morning window.
-        public static bool InDayStartWindow(DateTime et) { return ChartBridgeBars.In1sStartWindow(et) || InMorningWindow(et); }
+        // When a final pull may start: the evening start window (In1sStartWindow), or a weekday morning in the morning window unless
+        // tickFileMorning = off (0.8.0: a PC whose bots trade the overnight session asks NinjaTrader nothing then).
+        public static bool InDayStartWindow(DateTime et) { return ChartBridgeBars.In1sStartWindow(et) || (Morning && InMorningWindow(et)); }
         public static string DayWaitText
         {
             get
             {
+                if (!Morning) return "waiting: the final pull goes 16:15 to 17:50 ET on weekdays and on the weekend (tickFileMorning = off: no weekday morning catch-up)";
                 string morning = MorningStart == TimeSpan.Zero ? "before " + Hm(MorningEnd) : Hm(MorningStart) + " to " + Hm(MorningEnd);
                 return "waiting: the final pull goes 16:15 to 17:50 ET on weekdays, " + morning + " ET on weekday mornings, and on the weekend";
             }
@@ -979,7 +1160,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             DateTime fromNt = TimeZoneInfo.ConvertTimeFromUtc(openUtc, ntZone), toNt = TimeZoneInfo.ConvertTimeFromUtc(closeUtc, ntZone);
             long fromMs = (long)Math.Round(ChartBridgeTime.UtcMs(openUtc)), toMs = (long)Math.Round(ChartBridgeTime.UtcMs(closeUtc));
             BarsTicket t = new BarsTicket();
-            if (morning) t.MayStart = () => InMorningWindow(NowEt());   // checked by the gate as it sends: none starts at 09:15 or later
+            if (morning) t.MayStart = () => InMorningWindow(NowEt()) && Morning;   // checked by the gate as it sends: none starts at 09:15 or later, or once tickFileMorning = off
             string contract = k.Contract;
             string busy = ChartBridgeServer.GateBars("ticks " + key, inst, fromNt, toNt, ChartBridgeBars.Request1sTimeoutMs, stopping, t, bars => BuildTickDay(bars, fromMs, toMs, contract));
             if (busy != null) { dayState = "waiting for the gate: " + busy; return false; }
@@ -1017,7 +1198,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             lock (Sync)
             {
                 foreach (Cut c in k.Cuts) if (!c.Carried) { liveLost += c.Lost; liveGaps += c.Gaps; }   // a carried flag is not a second drop
-                long[] d = DropsOf(k.Session); liveLost += Math.Max(0, d[0] - k.LostSeen); liveGaps += Math.Max(0, d[1] - k.GapsSeen);   // not on a chunk yet
+                long[] d = DropsOf(k); liveLost += Math.Max(0, d[0] - k.LostSeen); liveGaps += Math.Max(0, d[1] - k.GapsSeen);   // not on a chunk yet
             }
             List<string> parts = DayParts(k, hist, chk, liveLost, liveGaps);
             string file = Path.Combine(Folder, BaseOf(k.Key) + ".day.jsonl");
@@ -1041,7 +1222,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             lastDay = k.Key + ": " + chk.Status + ", live " + chk.LiveTicks + " trades, history " + chk.HistTicks + " (live missed " + chk.TicksLiveMissed + " in " + chk.SecondsLiveMissed +
                       " seconds, history short " + chk.TicksHistShort + " in " + chk.SecondsHistShort + " seconds), history share " + ShareText(chk) + ", " + chk.Holes.Count + " hole(s), " + parts.Count + " parts" +
                       (again ? ", checked again under the 0.6.14 rule" : "");
-            ChartBridgeServer.Log("the NQ tick file for " + lastDay + (chk.Passed ? "; queued for The Desk" : "; the check FAILED (no history, or history under " + TickCheck.ThinSharePercent + " percent of the live trades): sent marked failed, the raw file is kept until Anthony rules"));
+            ChartBridgeServer.Log("the tick file for " + lastDay + (chk.Passed ? "; queued for The Desk" : "; the check FAILED (no history, or history under " + TickCheck.ThinSharePercent + " percent of the live trades): sent marked failed, the raw file is kept until Anthony rules"));
             dayState = "idle";
             return chk;
         }
@@ -1071,7 +1252,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             lock (Sync)
             {
                 cuts = k.Cuts.OrderBy(c => c.Seq).ToList();
-                long[] d = DropsOf(k.Session); pending = Math.Max(0, d[0] - k.LostSeen) + Math.Max(0, d[1] - k.GapsSeen);
+                long[] d = DropsOf(k); pending = Math.Max(0, d[0] - k.LostSeen) + Math.Max(0, d[1] - k.GapsSeen);
             }
             List<long[]> gaps = new List<long[]>();
             for (int i = 0; i < cuts.Count; i++)
@@ -1100,6 +1281,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         private static List<string> DayParts(KeyFiles k, TickDayBuild hist, TickCheckResult chk, long liveLost, long liveGaps, string set = null)
         {
             set = set ?? NewId();
+            bool quotes = Quotes;   // read once: every part of a set has the same columns
             List<TickRec> t = hist.Ticks;
             long vol = 0; foreach (TickRec r in t) vol += r.V;
             string method = hist.BidAsk > 0 && hist.TickRule == 0 ? "bidAsk" : hist.BidAsk == 0 && hist.TickRule > 0 ? "tickRule" : hist.BidAsk > 0 ? "mixed" : "none";
@@ -1135,7 +1317,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 StringBuilder b = new StringBuilder(1024 + per * 32);
                 b.Append("{\"v\":1,\"source\":\"chartbridge\",\"bridge\":").Append(CbJson.Str(ChartBridgeServer.Version))
                  .Append(",\"pc\":").Append(CbJson.Str(ChartBridgeBars.PcName()))
-                 .Append(",\"root\":\"NQ\",\"contract\":").Append(CbJson.Str(k.Contract))
+                 .Append(",\"root\":").Append(CbJson.Str(RootOfContract(k.Contract))).Append(",\"contract\":").Append(CbJson.Str(k.Contract))
                  .Append(",\"tick\":").Append(CbJson.Num(k.Tick))
                  .Append(",\"session\":").Append(CbJson.Str(k.Session))
                  .Append(",\"set\":").Append(CbJson.Str(set))
@@ -1146,8 +1328,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                  .Append(",\"check\":").Append(c.ToString())
                  .Append(",\"sides\":{\"method\":").Append(CbJson.Str(method)).Append(",\"bidAsk\":").Append(hist.BidAsk.ToString(Inv))
                  .Append(",\"tickRule\":").Append(hist.TickRule.ToString(Inv)).Append(",\"none\":").Append(hist.None.ToString(Inv)).Append('}')
-                 .Append(",\"cols\":[\"u\",\"p\",\"v\",\"s\"],\"ticks\":[");
-                AppendTicks(b, t, p * per, Math.Min(t.Count, (p + 1) * per));
+                 .Append(quotes ? ColsQuotes : ColsPlain);
+                AppendTicks(b, t, p * per, Math.Min(t.Count, (p + 1) * per), quotes);   // 0.8.0: with tickFileQuotes = on, history's bid and ask carried (null when not known), never checked
                 b.Append("],\"complete\":true}");
                 parts.Add(b.ToString());
             }
@@ -1170,6 +1352,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 DateTime notBefore;
                 lock (Sync) if (DayAgainAt.TryGetValue(file, out notBefore) && nowUtc < notBefore) continue;   // not stored last time: later
                 lock (Sync) if (AsideFailed.Contains(file)) continue;   // could not be set aside: never sent again this run (no loop)
+                if (!File.Exists(file)) continue;   // review D7: pruned (an other root's) since the folder was read
                 string progress = file.Substring(0, file.Length - ".jsonl".Length) + ".sent";
                 List<string> lines = File.ReadAllLines(file).Where(x => x.Trim().Length > 0).ToList();
                 int next = File.Exists(progress) ? File.ReadAllLines(progress).Count(x => x.Trim().Length > 0) : 0;
@@ -1190,8 +1373,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                     }
                     if (r == Sent2.Refused)
                     {
-                        ChartBridgeServer.Log("The Desk refused part " + (next + 1) + " of the NQ tick file for " + key + " (" + code + (answer.Length > 0 ? ": " + answer : "") + "); the day is set aside (" + Path.GetFileName(file) + ".refused), the raw file is kept");
+                        ChartBridgeServer.Log("The Desk refused part " + (next + 1) + " of the tick file for " + key + " (" + code + (answer.Length > 0 ? ": " + answer : "") + "); the day is set aside (" + Path.GetFileName(file) + ".refused), the raw file is kept");
                         SetAside(key, file, ".refused", progress);
+                        if (RootOfFile(Path.GetFileName(file)) != Root) PruneOthers();   // review D7: an other root's refused day goes at once
                         break;
                     }
                     if (r == Sent2.NoDesk) { deskHasNone = true; retryAt = nowUtc.AddMilliseconds(NoDeskRetryMs); error = "The Desk has no tick file route (404)"; }
@@ -1214,7 +1398,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             {
                 lock (Sync) AsideFailed.Add(file);
                 error = key + ": the day file could not be set aside as " + Path.GetFileName(to) + " (" + ex.Message + "); not sent again until ChartBridge restarts";
-                ChartBridgeServer.Log("the NQ tick file for " + error);
+                ChartBridgeServer.Log("the tick file for " + error);
             }
             if (progress != null) try { File.Delete(progress); } catch (Exception) { }
         }
@@ -1248,9 +1432,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                     SetAside(key, file, ".unstored", null);
                     lock (Sync) { DayAgainAt.Remove(file); DayAgainTries.Remove(file); }
                     error = key + ": The Desk took every part but did not store the day, " + tries + " times; set aside (" + Path.GetFileName(file) + ".unstored), the raw file is kept";
-                    ChartBridgeServer.Log("the NQ tick file for " + error);
+                    ChartBridgeServer.Log("the tick file for " + error);
                 }
-                else ChartBridgeServer.Log("The Desk took the NQ tick file for " + key + " but did not store it; the day file is kept and sent again in " + RetryMinutes + " minutes (try " + tries + " of " + MaxTries + "), the raw file is kept");
+                else ChartBridgeServer.Log("The Desk took the tick file for " + key + " but did not store it; the day file is kept and sent again in " + RetryMinutes + " minutes (try " + tries + " of " + MaxTries + "), the raw file is kept");
                 return;
             }
             lock (Sync) { DayAgainAt.Remove(file); DayAgainTries.Remove(file); }
@@ -1270,12 +1454,12 @@ namespace NinjaTrader.NinjaScript.AddOns
                         File.WriteAllText(AskedFile(key), EtToday());   // The Desk just answered: the first ask is the next New York day
                     }
                 }
-                catch (Exception ex) { error = key + ": the day's last part could not be kept: " + ex.Message; ChartBridgeServer.Log("the NQ tick file for " + error); }
+                catch (Exception ex) { error = key + ": the day's last part could not be kept: " + ex.Message; ChartBridgeServer.Log("the tick file for " + error); }
             }
             try { File.Delete(file); File.Delete(progress); } catch (Exception) { }
             RecountDisk();
             if (stored && packed && passed) DeleteRaw(key);
-            else ChartBridgeServer.Log("The Desk " + (stored ? "stored" : "took") + " the NQ tick file for " + key + "; the raw file is kept (" + (!passed ? "the check failed: until Anthony rules" : !packed ? "not packed yet" : "not stored") + ")");
+            else ChartBridgeServer.Log("The Desk " + (stored ? "stored" : "took") + " the tick file for " + key + "; the raw file is kept (" + (!passed ? "the check failed: until Anthony rules" : !packed ? "not packed yet" : "not stored") + ")");
         }
 
         // ---------------------------------------------------------- the raw deleted once packed (2026-11-03)
@@ -1310,7 +1494,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             string why = DeleteFiles(key, true);
             RecountDisk();
             if (why != null) ChartBridgeServer.Log("could not delete the raw ticks of " + key + ": " + why);
-            else ChartBridgeServer.Log("The Desk stored and packed the NQ tick file for " + key + "; the raw file is deleted");
+            else ChartBridgeServer.Log("The Desk stored and packed the tick file for " + key + "; the raw file is deleted");
         }
         // Deletes the raw, the last part, the asked file and the state (last), then forgets the key. Returns null, or why not.
         private static string DeleteFiles(string key, bool hook)
@@ -1364,7 +1548,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (r == Sent2.Refused)
                 {
                     NoteAsked(d.Key, today);
-                    ChartBridgeServer.Log("The Desk refused the NQ tick file's last part for " + d.Key + " sent again (" + code + (answer.Length > 0 ? ": " + answer : "") + "); the raw file is kept, asked again tomorrow");
+                    ChartBridgeServer.Log("The Desk refused the tick file's last part for " + d.Key + " sent again (" + code + (answer.Length > 0 ? ": " + answer : "") + "); the raw file is kept, asked again tomorrow");
                     continue;
                 }
                 deskHasNone = false;
@@ -1378,7 +1562,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 }
                 NoteAsked(d.Key, today);
                 RecountDisk();
-                if (!stored) ChartBridgeServer.Log("The Desk answered the NQ tick file's last part for " + d.Key + " without stored; the raw file is kept, asked again tomorrow");
+                if (!stored) ChartBridgeServer.Log("The Desk answered the tick file's last part for " + d.Key + " without stored; the raw file is kept, asked again tomorrow");
             }
             return asked;
         }
@@ -1414,11 +1598,11 @@ namespace NinjaTrader.NinjaScript.AddOns
                 {
                     string why = DeleteFiles(key, false);
                     RecountDisk();
-                    if (why == null) ChartBridgeServer.Log("the NQ tick file for " + key + " is packed: its files left from a delete cut short are deleted");
+                    if (why == null) ChartBridgeServer.Log("the tick file for " + key + " is packed: its files left from a delete cut short are deleted");
                     else
                     {
                         bool first; lock (Sync) first = ScanDeleteSaid.Add(key);
-                        if (first) ChartBridgeServer.Log("could not delete the files left of the packed NQ tick file for " + key + ": " + why + " (tried again at each look at the folder, said once)");
+                        if (first) ChartBridgeServer.Log("could not delete the files left of the packed tick file for " + key + ": " + why + " (tried again at each look at the folder, said once)");
                     }
                     continue;
                 }
@@ -1427,15 +1611,96 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
         }
 
+        // ---------------------------------------------------------- review D7: the other roots' files pruned
+        // A root other than NQ never keeps (a) a day The Desk refused (<base>.day.jsonl.refused: an older Desk that does not take the
+        // root, or a part it cannot read; it is never sent again without a hand fix, so its raw would stay for good) or (b) any file of
+        // a session more than OtherKeepDays (14) New York days old (a day failed, never packed, from before The Desk took the root).
+        // Every file of that session and contract goes (the raw, the state, the day files, the last part), the key is forgotten, and
+        // the Output window says so, once a key. tickdays.txt keeps its record. NQ is never pruned. On the sender thread at every cut,
+        // and at once after an other root's day is set aside as refused. Returns how many keys were pruned. Public for the harness.
+        public static int PruneOthers()
+        {
+            if (!Directory.Exists(Folder)) return 0;
+            DateTime today;
+            if (!DateTime.TryParseExact(EtToday(), "yyyy-MM-dd", Inv, DateTimeStyles.None, out today)) return 0;
+            Dictionary<string, string> why = new Dictionary<string, string>(StringComparer.Ordinal);   // base -> why
+            string[] files;
+            try { files = Directory.GetFiles(Folder); } catch (Exception) { return 0; }
+            foreach (string f in files)
+            {
+                string name = Path.GetFileName(f);
+                Match m = FileRx.Match(name);
+                if (!m.Success || m.Groups[2].Value.ToUpperInvariant() == Root) continue;
+                string b = name.Substring(0, name.IndexOf('.') < 0 ? name.Length : name.IndexOf('.'));
+                if (why.ContainsKey(b)) continue;
+                DateTime s;
+                if (!DateTime.TryParseExact(m.Groups[1].Value, "yyyy-MM-dd", Inv, DateTimeStyles.None, out s)) continue;
+                int age = (int)(today - s.Date).TotalDays;
+                if (File.Exists(Path.Combine(Folder, b + ".day.jsonl.refused"))) why[b] = "The Desk refused its day";
+                else if (age > OtherKeepDays) why[b] = "its session is " + age + " days old (an other root keeps " + OtherKeepDays + ")";
+            }
+            int n = 0;
+            foreach (KeyValuePair<string, string> kv in why.OrderBy(x => x.Key, StringComparer.Ordinal))
+            {
+                string b = kv.Key, err = null, key = b;
+                lock (Sync)
+                {
+                    KeyFiles k = Keys.Values.FirstOrDefault(x => BaseOf(x.Key) == b);
+                    if (k != null) key = k.Key;
+                    foreach (string f in files)
+                    {
+                        string name = Path.GetFileName(f);
+                        if (!name.StartsWith(b + ".", StringComparison.Ordinal)) continue;
+                        try { if (File.Exists(f)) File.Delete(f); } catch (Exception ex) { err = ex.Message; }
+                    }
+                    if (k != null) { Keys.Remove(k.Key); AskedDay.Remove(k.Key); }
+                    if (err == null) PrunedSaid.Remove(b);
+                }
+                if (err == null)
+                {
+                    n++; Interlocked.Increment(ref pruned);
+                    ChartBridgeServer.Log("the tick file for " + key + ": its files are deleted (" + kv.Value + "): a root other than NQ keeps no day The Desk refused and nothing older than " + OtherKeepDays + " days, so it never takes NQ's room");
+                }
+                else
+                {
+                    bool first; lock (Sync) first = PrunedSaid.Add(b);
+                    if (first) ChartBridgeServer.Log("the tick file for " + key + ": its files could not all be deleted (" + kv.Value + "): " + err + " (tried again at every cut, said once)");
+                }
+            }
+            if (why.Count > 0) RecountDisk();
+            return n;
+        }
+        private static readonly HashSet<string> PrunedSaid = new HashSet<string>();
+
         // diskBytes counts every file of the folder (the raw files, the states and the .day.jsonl files waiting): counted again at
         // every cut, after a day file is written and after files are deleted; the writer adds what it appends in between.
-        private static void RecountDisk() { Interlocked.Exchange(ref diskBytes, FolderBytes()); }
+        private static void RecountDisk() { long o; Interlocked.Exchange(ref diskBytes, FolderBytes(out o)); Interlocked.Exchange(ref otherBytes, o); }
 
-        private static long FolderBytes()
+        private static long FolderBytes() { long o; return FolderBytes(out o); }
+        // The folder's bytes, and of them (other) the files of a root other than NQ (review D7: by the file's name, <session>_<root>_...).
+        private static long FolderBytes(out long other)
         {
-            long n = 0;
-            try { if (Directory.Exists(Folder)) foreach (string f in Directory.GetFiles(Folder)) n += new FileInfo(f).Length; } catch (Exception) { }
+            long n = 0; other = 0;
+            try
+            {
+                if (Directory.Exists(Folder))
+                    foreach (string f in Directory.GetFiles(Folder))
+                    {
+                        long len = new FileInfo(f).Length;
+                        n += len;
+                        string r = RootOfFile(Path.GetFileName(f));
+                        if (r != null && r != Root) other += len;
+                    }
+            }
+            catch (Exception) { }
             return n;
+        }
+        // The root of a file of a session and contract ("2026-12-08_ES_12-26.raw" is ES), or null for a file of the folder itself.
+        private static readonly Regex FileRx = new Regex("^(\\d{4}-\\d\\d-\\d\\d)_([A-Za-z0-9]+)_([^.]*)");
+        public static string RootOfFile(string name)
+        {
+            Match m = FileRx.Match(name ?? "");
+            return m.Success ? m.Groups[2].Value.ToUpperInvariant() : null;
         }
 
         // ---------------------------------------------------------- the threads
@@ -1453,10 +1718,12 @@ namespace NinjaTrader.NinjaScript.AddOns
                 Interlocked.Exchange(ref droppedQueue, 0); Interlocked.Exchange(ref droppedDisk, 0); Interlocked.Exchange(ref outside, 0);
                 Interlocked.Exchange(ref written, 0); Interlocked.Exchange(ref feedDrops, 0); Interlocked.Exchange(ref lostTotal, 0);
                 lostTaken = 0; Interlocked.Exchange(ref firstLostU, 0); Interlocked.Exchange(ref lastLostU, 0);
+                Interlocked.Exchange(ref droppedQueueOther, 0); Interlocked.Exchange(ref droppedDiskOther, 0); Interlocked.Exchange(ref lostTotalOther, 0); Interlocked.Exchange(ref pruned, 0);
+                lostTakenOther = 0; Interlocked.Exchange(ref firstLostUOther, 0); Interlocked.Exchange(ref lastLostUOther, 0);
                 long ignored; while (DropTimes.TryDequeue(out ignored)) { }
                 runStartUtc = ChartBridgeBars.UtcNow();
                 error = ""; lastDay = ""; deskHasNone = false; retryAt = DateTime.MinValue;
-                lock (Sync) { Keys.Clear(); Recheck.Clear(); AsideFailed.Clear(); LastSent.Clear(); RetryAtDay.Clear(); TriesDay.Clear(); SessionDrops.Clear(); DayAgainAt.Clear(); DayAgainTries.Clear(); AskedDay.Clear(); RawGoneSaid.Clear(); ScanDeleteSaid.Clear(); packAgainAt = DateTime.MinValue; }
+                lock (Sync) { PrunedSaid.Clear(); WrittenByRoot.Clear(); Keys.Clear(); Recheck.Clear(); AsideFailed.Clear(); LastSent.Clear(); RetryAtDay.Clear(); TriesDay.Clear(); SessionDrops.Clear(); DayAgainAt.Clear(); DayAgainTries.Clear(); AskedDay.Clear(); RawGoneSaid.Clear(); ScanDeleteSaid.Clear(); packAgainAt = DateTime.MinValue; }
                 if (!On) { dayState = "off"; return; }
                 dayState = "starting";
                 ManualResetEvent stop = new ManualResetEvent(false);
@@ -1489,7 +1756,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         private static void WriterLoop(int gen, ManualResetEvent stop)
         {
-            try { Directory.CreateDirectory(Folder); Interlocked.Exchange(ref diskBytes, FolderBytes()); } catch (Exception ex) { error = "the ticks folder: " + ex.Message; }
+            try { Directory.CreateDirectory(Folder); RecountDisk(); } catch (Exception ex) { error = "the ticks folder: " + ex.Message; }
             while (true)
             {
                 bool last = stop.WaitOne(WriteEveryMs) || gen != Volatile.Read(ref generation);
@@ -1509,7 +1776,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (stopping()) return;
                 try
                 {
-                    if (since.ElapsedMilliseconds - lastCut >= ChunkEveryMs) { lastCut = since.ElapsedMilliseconds; ScanFolder(); CutOnce(gen); }
+                    if (since.ElapsedMilliseconds - lastCut >= ChunkEveryMs) { lastCut = since.ElapsedMilliseconds; ScanFolder(); PruneOthers(); CutOnce(gen); }
                     SendChunks(stopping);
                     SendDays(stopping);
                     AskPacked(stopping);
@@ -1525,13 +1792,41 @@ namespace NinjaTrader.NinjaScript.AddOns
             DateTime now = ChartBridgeBars.UtcNow().Date;
             b.Append("{\"on\":").Append(On ? "true" : "false")
              .Append(",\"capturing\":").Append(capturing ? "true" : "false")
-             .Append(",\"queue\":").Append(Volatile.Read(ref queued)).Append(",\"queueMax\":").Append(QueueMax)
+             .Append(",\"queue\":").Append(Volatile.Read(ref queued) + Volatile.Read(ref queuedOther)).Append(",\"queueMax\":").Append(QueueMax)
              .Append(",\"droppedQueue\":").Append(Interlocked.Read(ref droppedQueue)).Append(",\"droppedDisk\":").Append(Interlocked.Read(ref droppedDisk))
              .Append(",\"outside\":").Append(Interlocked.Read(ref outside)).Append(",\"written\":").Append(Interlocked.Read(ref written))
              .Append(",\"feedDrops\":").Append(Interlocked.Read(ref feedDrops))
              .Append(",\"diskMB\":").Append(CbJson.Num(Math.Round(Interlocked.Read(ref diskBytes) / 1048576.0, 1))).Append(",\"maxMB\":").Append(MaxBytes / 1048576)
-             .Append(",\"files\":{");
+             .Append(",\"roots\":[").Append(string.Join(",", roots.Select(r => CbJson.Str(r)).ToArray())).Append(']')
+             .Append(",\"morning\":").Append(Morning ? "true" : "false")
+             .Append(",\"quotes\":").Append(Quotes ? "true" : "false")
+             // review D7: the other roots' own queue, budget and drops (also in queue, droppedQueue and droppedDisk), files pruned this run
+             .Append(",\"queueOther\":").Append(Volatile.Read(ref queuedOther)).Append(",\"queueOtherMax\":").Append(OtherQueueMax)
+             .Append(",\"droppedQueueOther\":").Append(Interlocked.Read(ref droppedQueueOther)).Append(",\"droppedDiskOther\":").Append(Interlocked.Read(ref droppedDiskOther))
+             .Append(",\"otherMB\":").Append(CbJson.Num(Math.Round(Interlocked.Read(ref otherBytes) / 1048576.0, 1))).Append(",\"otherMaxMB\":").Append(OtherBudget / 1048576)
+             .Append(",\"otherKeepDays\":").Append(OtherKeepDays).Append(",\"pruned\":").Append(Interlocked.Read(ref pruned));
             List<KeyFiles> keys; lock (Sync) keys = Keys.Values.OrderBy(k => k.Key, StringComparer.Ordinal).ToList();
+            // 0.8.0: the counts per root: every root of tickFileRoots, and any other root a file or a day of this folder is of (one
+            // left from before the list changed). written: trades written this run; files: raw files known; bytes: their size;
+            // chunks, sent: cut and taken by The Desk; days: final days recorded in tickdays.txt, packed: of them packed.
+            SortedDictionary<string, long[]> per = new SortedDictionary<string, long[]>(StringComparer.Ordinal);
+            Func<string, long[]> row = r => { long[] a; if (!per.TryGetValue(r, out a)) { a = new long[7]; per[r] = a; } return a; };
+            foreach (string r in roots) row(r);
+            foreach (KeyFiles k in keys)
+            {
+                long[] a = row(RootOfContract(k.Contract));
+                long size = 0; try { if (File.Exists(k.Raw)) { size = new FileInfo(k.Raw).Length; a[1]++; } } catch (Exception) { }
+                a[2] += size;
+                lock (Sync) { a[3] += k.Cuts.Count; a[4] += k.Sent.Count; }
+            }
+            lock (Sync)
+            {
+                foreach (KeyValuePair<string, long> kv in WrittenByRoot) row(kv.Key)[0] += kv.Value;
+                foreach (DayRec d in Days.Values) { long[] a = row(RootOfContract(ContractOfKey(d.Key))); a[5]++; if (d.Packed) a[6]++; }
+            }
+            b.Append(",\"byRoot\":{").Append(string.Join(",", per.Select(kv => CbJson.Str(kv.Key) + ":{\"written\":" + kv.Value[0] + ",\"files\":" + kv.Value[1] +
+                ",\"bytes\":" + kv.Value[2] + ",\"chunks\":" + kv.Value[3] + ",\"sent\":" + kv.Value[4] + ",\"days\":" + kv.Value[5] + ",\"packed\":" + kv.Value[6] + "}").ToArray())).Append('}');
+            b.Append(",\"files\":{");
             List<string> old = new List<string>();
             bool first = true;
             foreach (KeyFiles k in keys)

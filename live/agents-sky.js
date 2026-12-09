@@ -51,7 +51,7 @@ const sR = v => (isNum(v) ? (v >= 0 ? '+' : '-') + Math.abs(v).toFixed(2) + 'R' 
 /**
  * The sky in a panel's body. o: { day(), reach(), league (false: no league read on this page, no seats and no warning), agents(), bot(), nowMs(), last(root), pv(root), bars() ({ root, name, bars:
  * [{ t, o, h, l, c }] } or null: the NQ minute bars the page holds), mine() (Anthony's entries today, AgentsStripCore.entriesOf),
- * zoneSec(ms) (epoch ms to the league's clock, seconds), openLeague(), openAgent(id), openBot() }. Returns { render, destroy, state }.
+ * zoneSec(ms) (epoch ms to the league's clock, seconds), openAgent(id), openBot() }. Returns { render, destroy, state }.
  */
 function mount(body, o) {
   body.innerHTML = '<div class="ak-wrap">' +
@@ -190,16 +190,22 @@ function mount(body, o) {
     /* the drones with no room: a list from the chip (a click), each with its card on hover and its tab on a click */
     idleEl.classList.toggle('ak-click', more > 0); idleEl.setAttribute('aria-expanded', String(more > 0 && !moreEl.hidden));
     if (!more) moreEl.hidden = true;
-    const mh = m.drones.slice(shown).map(d => '<button type="button" class="ak-mi" role="listitem" data-key="' + esc(d.key) + '" aria-label="' + esc(d.letter + ' ' + d.name + ', ' + d.mode + (d.state ? ', ' + d.state : '') + ': ' + CARD.openWhat(d.card)) + '">' +
-      '<b style="color:' + esc(d.color) + '">' + esc(d.letter) + '</b><span>' + esc(d.name) + '</span>' + (d.state ? '<i>' + esc(d.state) + '</i>' : '') + '</button>').join('');
+    const mh = m.drones.slice(shown).map(d => {
+      const ow = CARD.openWhat(d.card);
+      return '<button type="button" class="ak-mi" role="listitem" data-key="' + esc(d.key) + '" aria-label="' + esc(d.letter + ' ' + d.name + ', ' + d.mode + (d.state ? ', ' + d.state : '') + (ow ? ': ' + ow : '')) + '">' +
+        '<b style="color:' + esc(d.color) + '">' + esc(d.letter) + '</b><span>' + esc(d.name) + '</span>' + (d.state ? '<i>' + esc(d.state) + '</i>' : '') + '</button>';
+    }).join('');
     if (moreEl.dataset.html !== mh) { moreEl.dataset.html = mh; moreEl.innerHTML = mh; }
     const prob = reach.problem || (o.league === false ? '' : !o.day() ? 'Reading the league from The Desk...' : o.day().problem || '');   // league false: a page that reads no league (the chart page from plan step 3.2)
     warnEl.hidden = !prob; if (warnEl.textContent !== prob) { warnEl.textContent = prob; warnEl.title = prob; }
     const key = S.slots.map(s => s.d.key + ':' + Math.round(s.x) + ':' + Math.round(s.w) + ':' + Math.round(s.h) + ':' + s.d.name + s.d.mode + s.d.state + (s.d.trade ? s.d.trade.side : 'flat')).join('|');
     if (key !== S.hitsKey) {
       S.hitsKey = key;
-      hitsEl.innerHTML = S.slots.map(s => '<button type="button" class="ak-hit" role="listitem" data-key="' + esc(s.d.key) + '" style="left:' + s.x.toFixed(1) + 'px;width:' + s.w.toFixed(1) + 'px;height:' + s.h.toFixed(1) + 'px" aria-label="' +
-        esc(s.d.letter + ' ' + s.d.name + ', ' + s.d.mode + (s.d.state ? ', ' + s.d.state : '') + ', ' + (s.d.trade ? 'in a ' + s.d.trade.side + ' trade' : 'flat') + ': ' + CARD.openWhat(s.d.card)) + '"></button>').join('');
+      hitsEl.innerHTML = S.slots.map(s => {
+        const ow = CARD.openWhat(s.d.card);
+        return '<button type="button" class="ak-hit" role="listitem" data-key="' + esc(s.d.key) + '" style="left:' + s.x.toFixed(1) + 'px;width:' + s.w.toFixed(1) + 'px;height:' + s.h.toFixed(1) + 'px" aria-label="' +
+          esc(s.d.letter + ' ' + s.d.name + ', ' + s.d.mode + (s.d.state ? ', ' + s.d.state : '') + ', ' + (s.d.trade ? 'in a ' + s.d.trade.side + ' trade' : 'flat') + (ow ? ': ' + ow : '')) + '"></button>';
+      }).join('');
     }
     if (S.pop) renderPop();
   }
@@ -223,7 +229,7 @@ function mount(body, o) {
   function openPop(key) { if (S.pop && S.pop.key === key) { S.popT = 0; return; } S.pop = { key, th: null }; S.popT = 0; renderPop(); }
   function closePop() { S.pop = null; S.popT = 0; popEl.hidden = true; popEl.dataset.html = ''; popEl.innerHTML = ''; }
   function leaveSoon() { S.popT = performance.now() + 250; if (!S.running) setTimeout(() => { if (S.popT && performance.now() >= S.popT) closePop(); }, 300); }
-  function openFor(d) { if (!d) return; if (d.kind === 'seat') o.openLeague(); else if (d.kind === 'bot') o.openBot(); else o.openAgent(d.id); }
+  function openFor(d) { if (!d || d.kind === 'seat') return; if (d.kind === 'bot') o.openBot(); else o.openAgent(d.id); }
   const droneOf = key => S.model.drones.find(x => x.key === key);
   idleEl.addEventListener('click', () => { if (!idleEl.classList.contains('ak-click')) return; moreEl.hidden = !moreEl.hidden; idleEl.setAttribute('aria-expanded', String(!moreEl.hidden)); if (moreEl.hidden) closePop(); });
   moreEl.addEventListener('pointerover', e => { const b = e.target.closest('.ak-mi'); if (b) openPop(b.dataset.key); });

@@ -31,7 +31,7 @@
  * 1.14.0: a load keeps each trade's Time and Sales category (q, ChartBridge 0.3.8) with it, so a tape that joins later or
  * a replay colours its trades as one there from the start; a "settlement" (0.3.7) is kept in the line's hello.
  * Seams for the next build (E2b): order messages (trading, orders, order, position, reject) are passed to every panel
- * of the line as ChartBridge sends them, and a stand-in drops anything a panel sends but subscribe, ping and (1.15.0) htf.
+ * of the line as ChartBridge sends them, and a stand-in drops anything a panel sends but subscribe, ping, (1.15.0) htf and (the Flow panel) weekProfile.
  *
  * No DOM; it also loads in Node for test/feed.test.js (pass `WebSocket` and, if wanted, `now` in the options).
  */
@@ -51,13 +51,22 @@ const SLICE = 5000;                // live trades replayed per task
 const BACKFILL_MAX = 8000000;      // backfill trades a load keeps for a panel that joins later (the chart's own hard cap)
 const LOAD_TYPES = ['history', 'ticks', 'ready', 'profile', 'deltaTable'];   // deltaTable: ChartBridge 0.6.25
 const NO_TICKS = { tickHours: 0, window: false, tickFrom: null };   // what a panel that asked for no ticks is told (and the load's days, 1.15.0)
-const SENDS = ['subscribe', 'ping', 'htf'];         // 1.15.0: htf (ChartBridge 0.3.7) asks for 4h, 1D or 1W bars: read only
+const SENDS = ['subscribe', 'ping', 'htf', 'weekProfile'];   // 1.15.0: htf (ChartBridge 0.3.7) asks for 4h, 1D or 1W bars;
+                                                              // the Flow panel: weekProfile (0.3.7), the last 5 sessions' tables: read only
 
 /** An htf request (1.15.0) rebuilt as exactly { type, root, tf, id } (id left out when there is none), or null when it is
     not one ChartBridge would take (it refuses any other key or shape). */
 function htfOf(m) {
   if (!m || typeof m.root !== 'string' || !['4h', '1D', '1W'].includes(m.tf)) return null;
   const out = { type: 'htf', root: m.root, tf: m.tf };
+  if (Number.isInteger(m.id) && m.id >= 0 && m.id < 1e15) out.id = m.id;
+  return out;
+}
+/** The Flow panel (the reset build): a weekProfile request (ChartBridge 0.3.7, nt8/PROTOCOL.md "Weekly volume profile, on
+    request") with its own keys only, or null. ChartBridge answers from its session tables and never asks NinjaTrader. */
+function weekProfileOf(m) {
+  if (!m || typeof m.root !== 'string' || !m.root) return null;
+  const out = { type: 'weekProfile', root: m.root };
   if (Number.isInteger(m.id) && m.id >= 0 && m.id < 1e15) out.id = m.id;
   return out;
 }
@@ -379,8 +388,9 @@ function create(options) {
         if (typeof data === 'string') { try { m = JSON.parse(data); } catch (e) { return; } }
         if (!m || !SENDS.includes(m.type)) return;                              // read only: nothing else leaves a panel
         if (m.type === 'htf') m = htfOf(m);                                        // only its own keys (ChartBridge refuses any other)
+        else if (m.type === 'weekProfile') m = weekProfileOf(m);
         if (!m) return;
-        if (m.type === 'ping' || m.type === 'htf') { const L = V.line; if (L && L.ws && L.state === 'open') { try { L.ws.send(JSON.stringify(m)); } catch (e) { /* closing */ } } return; }
+        if (m.type === 'ping' || m.type === 'htf' || m.type === 'weekProfile') { const L = V.line; if (L && L.ws && L.state === 'open') { try { L.ws.send(JSON.stringify(m)); } catch (e) { /* closing */ } } return; }
         subscribe(V, m);
       },
       close() {
@@ -456,5 +466,5 @@ function create(options) {
   };
 }
 
-return { create, needOf, merge, covers, htfOf, LiveLog, LIVE_MAX, LIVE_TRIM, SLICE };
+return { create, needOf, merge, covers, htfOf, weekProfileOf, LiveLog, LIVE_MAX, LIVE_TRIM, SLICE };
 });

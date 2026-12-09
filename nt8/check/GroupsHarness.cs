@@ -969,9 +969,9 @@ public static class GroupsHarness
         Clear(); G("groupSave", save.Replace("}", ",\"accountType\":\"eval\"}"));
         Check(Rejection() == "" && FileText().Contains("\teval\tsample-build-1\n"), "TH: the type alone changes, the hero stays");
         string[][] bad = {
-            new[] { ",\"accountType\":\"evals\"", "accountType must be eval, funded or - (not set)" },
-            new[] { ",\"accountType\":1", "accountType must be eval, funded or - (not set)" },
-            new[] { ",\"accountType\":null", "accountType must be eval, funded or - (not set)" },
+            new[] { ",\"accountType\":\"evals\"", "accountType must be eval, funded, live or - (not set)" },
+            new[] { ",\"accountType\":1", "accountType must be eval, funded, live or - (not set)" },
+            new[] { ",\"accountType\":null", "accountType must be eval, funded, live or - (not set)" },
             new[] { ",\"hero\":\"\"", "hero must be a build name" },
             new[] { ",\"hero\":\"two words\"", "hero must be a build name" },
             new[] { ",\"hero\":\"-lead\"", "hero must be a build name" },
@@ -999,7 +999,7 @@ public static class GroupsHarness
         Clear(); G("groupSave", save);
         Check(Rejection() == "" && FileText().Contains("\tfunded\tsample-build-1\t-\tlater\tmore\n"), "TH: fields after the risk percent (a later ChartBridge's) are kept: " + FileText().Replace("\t", "<TAB>"));
         // a type or hero ChartBridge cannot read makes the file unreadable (never rewritten), as every other field
-        foreach (string broken in new[] { "\tfunded\tsample-build-1", "\tlive\t-", "\teval\ttwo words" })
+        foreach (string broken in new[] { "\tfunded\tsample-build-1", "\tpersonal\t-", "\teval\ttwo words" })   // 0.8.0: live is a Type now; personal is not
         {
             string text = ChartBridgeGroups.Header + "\n#\ngroup\tg1\tLucid\ton\t1000\t2000\teod\t3000\t50000\t-\t-" + (broken == "\tfunded\tsample-build-1" ? "\tfunded\tsample build" : broken) + "\n";
             Corrupt(p, text);
@@ -1487,8 +1487,8 @@ public static class GroupsHarness
         Flat(); Clear(); O(Order("SIM-A", "NQ", "\"side\":\"buy\",\"kind\":\"market\",\"qty\":1,\"bracket\":{\"stop\":20,\"target\":40}"));
         Order single = simA.Orders.Last();
         string singleFill = Fill("SIM-A", single, "nt-single-1");
-        Check(Rejection() == "" && ChartBridgeDecisions.Of(single) == null && !singleFill.Contains("decision") && singleFill.EndsWith(",\"order_id\":\"nt-single-1\"}"),
-              "DECISION: a single-account entry has none: its fill exactly as before (no decision_id key): " + singleFill);
+        Check(Rejection() == "" && ChartBridgeDecisions.Of(single) == null && !singleFill.Contains("decision") && singleFill.EndsWith(",\"order_id\":\"nt-single-1\",\"by\":\"page\"}"),
+              "DECISION: a single-account entry has none: its fill has no decision_id key (and, since 0.7.2, by page: the page placed it): " + singleFill);
         // only the member being placed on this thread: another account's order meanwhile (the copier's follower, say) is not noted
         ChartBridgeDecisions.Begin("d000000000001", "SIM-A");
         Order follower = new Order { Account = simC, Instrument = nq, Name = "CB#0f0f0f0f copy s20 t40" };
@@ -2071,7 +2071,10 @@ public static class GroupsHarness
         G("memberRules", MR("SIM-B", R("50000", "0", "2000", "eod", "50100", "3000", ",\"maxMinis\":4,\"maxMicros\":40")));
         // the daily loss reached: one alert, then no machine entry for the rest of that trading day; his own orders still go
         Money(simC, 24400, 0, 0);
-        Clear(); Tick(); Tick();
+        Clear(); ChartBridgeLegion.Clear(); Tick(); Tick();
+        // 0.8.0 (item 12, widened): the daily loss hit is on Legion's held list once, its own word (dailyLossHit), no root or size
+        Check(Regex.IsMatch(ChartBridgeLegion.HeldJson(ChartBridgeLegion.NowMs()), "^\\[\\{\"at\":[0-9]+,\"last\":[0-9]+,\"n\":1,\"who\":\"the account\",\"account\":\"SIM-C\",\"root\":\"\",\"qty\":0,\"limit\":\"dailyLossHit\",\"why\":\"SIM-C reached its daily loss limit of \\$500.00 \\(daily room -\\$100.00\\)"),
+              "LIM held (0.8.0): the daily loss hit on Legion's held list once (two ticks): " + ChartBridgeLegion.HeldJson(ChartBridgeLegion.NowMs()));
         Check(RiskAlertCount() == 1 && RiskAlerts().Contains("{\"type\":\"riskAlert\",\"kind\":\"dailyLoss\",\"account\":\"SIM-C\",\"text\":\"SIM-C reached its daily loss limit of $500.00 (daily room -$100.00): the bot, the agents and the copier send no new entry on it until the next trading day (18:00 ET). Your own orders are not held, and nothing was flattened.\"}"),
               "LIM daily: the room at -100: one riskAlert (two ticks): " + RiskAlerts());
         Check(simC.Calls.All(c => !c.StartsWith("flatten")) && simC.Orders.Count(o => o.OrderState == OrderState.Working) == 0, "LIM daily: nothing flattens or places anything on its own");
@@ -2080,6 +2083,7 @@ public static class GroupsHarness
         Check(Rejection() == "" && Submits(simC) == c0 + 1 && RiskAlertCount() == 0, "LIM daily: Anthony's own entry still goes (no daily room check on his orders): " + Rejection());
         Flat();
         Clear();
+        ChartBridgeLegion.Clear();   // 0.8.0 (item 12): the held list from here
         string held = ChartBridgeOrders.MachineHold("the bot", "held", simC, "NQ", 1, 0, 100);
         Check(held == "SIM-C reached its daily loss today: no new entry from the bot, an agent or the copier until the next trading day (18:00 ET)" &&
               RiskAlerts().Contains("\"kind\":\"held\",\"account\":\"SIM-C\",\"text\":\"Held: the bot's entry on SIM-C: SIM-C reached its daily loss today"), "LIM machine: held after the daily loss, one alert: " + held + " " + RiskAlerts());
@@ -2111,6 +2115,14 @@ public static class GroupsHarness
         held = ChartBridgeOrders.MachineHold("the bot", "held", simB, "NQ", 5, 0, null);
         Check(held != null && held.StartsWith("over SIM-B's max of 4 minis"), "LIM machine: the firm's max holds the machines too: " + held);
         Check(ChartBridgeOrders.MachineHold("the bot", "held", simD, "NQ", 9, 0, 100) == null, "LIM machine: no max and room enough: it goes");
+        // 0.8.0 (Bot-Lab reset build item 12): every hold above is on Legion's held list with the limit that held it; an entry that goes is not
+        string hl = ChartBridgeLegion.HeldJson(ChartBridgeLegion.NowMs());
+        Check(hl.Contains("\"who\":\"the bot\",\"account\":\"SIM-C\",\"root\":\"NQ\",\"qty\":1,\"limit\":\"dailyLoss\",\"why\":\"SIM-C reached its daily loss today") &&
+              hl.Contains("\"who\":\"agent manrae\",\"account\":\"SIM-C\",\"root\":\"NQ\",\"qty\":1,\"limit\":\"dailyLoss\"") &&
+              hl.Contains("\"limit\":\"floor\",\"why\":\"its stop risk $2,000 is more than SIM-B's room to the floor $1,500\"") &&
+              hl.Contains("\"who\":\"the copier\",\"account\":\"SIM-C\",\"root\":\"NQ\",\"qty\":1,\"limit\":\"daily\",\"why\":\"its stop risk $400 is more than SIM-C's daily room $200\"") &&
+              hl.Contains("\"qty\":5,\"limit\":\"max\",\"why\":\"over SIM-B's max of 4 minis"), "LIM held (0.8.0): each hold on Legion's held list with its limit (dailyLoss, floor, daily, max): " + hl);
+        Check(Regex.Matches(hl, "\"who\"").Count == 7, "LIM held (0.8.0): the seven holds, an entry that went is not there: " + Regex.Matches(hl, "\"who\"").Count);
         // through the order path: the bot's entry (PlaceBotEntry) with a 400 tick stop ($2,000) past SIM-B's room is refused, nothing sent
         b0 = Submits(simB);
         Order bo;
@@ -2120,6 +2132,9 @@ public static class GroupsHarness
         botSize.SetValue(null, 1);   // release 1 (1.6b): the bot's size is the Bot tab's (no default: fail closed); 1 here, as Anthony would set it
         string bw = ChartBridgeOrders.PlaceBotEntry("{\"type\":\"order\",\"account\":\"SIM-B\",\"root\":\"NQ\",\"side\":\"buy\",\"kind\":\"market\",\"qty\":1,\"bracket\":{\"stop\":400,\"target\":0}}", out bo);
         Check(bw == "its stop risk $2,000 is more than SIM-B's room to the floor $1,500" && bo == null && Submits(simB) == b0 && RiskAlerts().Contains("Held: the bot's entry on SIM-B"), "LIM bot: the order path holds it, nothing sent, one alert: " + bw);
+        Check(ChartBridgeLegion.HeldJson(ChartBridgeLegion.NowMs()).Contains("\"who\":\"the bot\",\"account\":\"SIM-B\",\"root\":\"NQ\",\"qty\":1,\"limit\":\"floor\",\"why\":\"its stop risk $2,000 is more than SIM-B's room to the floor $1,500\"") &&
+              Regex.IsMatch(ChartBridgeLegion.HeldJson(ChartBridgeLegion.NowMs()), "\"n\":2,\"who\":\"the bot\",\"account\":\"SIM-B\",\"root\":\"NQ\",\"qty\":1,\"limit\":\"floor\""), "LIM held (0.8.0): through the order path the same hold folds into its row (n 2)");
+        ChartBridgeLegion.Clear();
         bw = ChartBridgeOrders.PlaceBotEntry("{\"type\":\"order\",\"account\":\"SIM-B\",\"root\":\"NQ\",\"side\":\"buy\",\"kind\":\"market\",\"qty\":1,\"bracket\":{\"stop\":20,\"target\":40}}", out bo);
         Check(bw == null && bo != null && Submits(simB) == b0 + 1, "LIM bot: within the room it goes: " + bw);
         botSize.SetValue(null, botSizeWas);

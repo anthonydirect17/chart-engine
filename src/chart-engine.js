@@ -1,5 +1,5 @@
 /*!
- * chart-engine 1.67.2
+ * chart-engine 1.68.0
  * Anthony's trading chart: a Canvas 2D candlestick engine with eased zoom, a smooth price axis,
  * live-growing candles, levels, VWAP and trade marks. No dependencies.
  *
@@ -13,7 +13,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
 'use strict';
 
-const VERSION = '1.67.2';
+const VERSION = '1.68.0';
 const DAY = 86400;
 
 /* ---------------------------------------------------------------- time */
@@ -972,6 +972,82 @@ function profileRects(c, v, emit) {
   return count;
 }
 
+/* ---------------------------------------------------------------- the move profile (the reset build, item 13c) */
+/* Anthony 2026-12-08 (Bot-Lab plan item 13c, the mockup "yes looks good"): the Profile drawing tool measures a move. A drag
+   across it picks a span of time; every price traded inside the span counts. The chart draws the volume at each price as a
+   histogram from the span's left edge (the POC row MOVE_WIDTH of the span's width), the POC and the value area's edges as
+   lines, and a tag box with the span, the move in points, the POC and value area, the contracts and EXACT or ESTIMATED. */
+const MOVE_WIDTH = 0.45;
+const MOVE_SHARE = 0.7;
+const MOVE_COLORS = { poc: '#E2C687', value: '#C9A55C', row: '#6B665C', box: '#111114', boxLine: '#3C321E', text: '#ECE9E2', dim: '#A6A196', est: '#E8B85C' };
+/**
+ * The ESTIMATED rows of a move (pure): bars { t, h, l, v } (1 minute bars from the page, or the chart's own), each bar
+ * whose time [t, t + barSeconds) overlaps [from, to) (no from or to: every bar), its volume spread evenly over every tick
+ * from its low to its high, both ends included (a bar from 100.00 to 101.00 on a 0.25 tick: 5 prices, v / 5 each). A bar
+ * with no volume, or a low above its high, adds nothing. opts: { tick (0.25), from, to, barSeconds (60) }. Returns
+ * [[price, volume], ...], lowest price first, only prices with volume.
+ */
+function moveRows(bars, opts) {
+  const o = Object.assign({ tick: 0.25, barSeconds: 60 }, opts || {});
+  const list = Array.isArray(bars) ? bars : [], tick = o.tick > 0 ? o.tick : 0.25, bs = o.barSeconds > 0 ? o.barSeconds : 0;
+  const from = isFinite(o.from) ? +o.from : -Infinity, to = isFinite(o.to) ? +o.to : Infinity;
+  let k = 0;                                           // the first bar that can reach the span (bars are oldest first)
+  if (from > -Infinity) { let lo = 0, hi = list.length; while (lo < hi) { const m = (lo + hi) >> 1; if (list[m] && list[m].t + bs > from) hi = m; else lo = m + 1; } k = lo; }
+  const vol = new Map();
+  for (; k < list.length; k++) {
+    const b = list[k];
+    if (!b || !isFinite(b.t)) continue;
+    if (b.t >= to) break;
+    if (!(b.t + bs > from)) continue;
+    const v = +b.v, lo = Math.round(+b.l / tick), hi = Math.round(+b.h / tick);
+    if (!(v > 0) || !isFinite(lo) || !isFinite(hi) || hi < lo) continue;
+    const each = v / (hi - lo + 1);
+    for (let p = lo; p <= hi; p++) vol.set(p, (vol.get(p) || 0) + each);
+  }
+  return [...vol.keys()].sort((a, b) => a - b).map(p => [roundTo(p * tick, tick), vol.get(p)]);
+}
+/**
+ * The move profile (pure): rows [[price, volume], ...] in any order (a price is put on its nearest tick; the same price
+ * twice adds; a row with no volume or a bad number is left out) to { tick, low, high, step, volumes (one per tick from
+ * low to high, 0 where nothing traded), max, total, poc, vaLow, vaHigh (row indexes into volumes), pocPrice, val, vah,
+ * vaVolume, share }, or null with no volume. The shape profileRects reads.
+ *   POC: the row with the most volume; a tie, the one nearest the middle of the range, then the lower (as the Flow panel
+ *        and VolumeProfile).
+ *   Value area: from the POC, add the larger of the two neighbouring rows (the row just above the area and the row just
+ *        below it) one row a step, a tie up, a side with no row left never taken, until the area holds `share` (0.7) of
+ *        the volume. val is its lowest row's price, vah its highest's.
+ * opts: { tick (0.25), share (0.7) }.
+ */
+function moveProfile(rows, opts) {
+  const o = Object.assign({ tick: 0.25, share: MOVE_SHARE }, opts || {});
+  const tick = o.tick > 0 ? o.tick : 0.25, share = o.share > 0 && o.share <= 1 ? o.share : MOVE_SHARE;
+  const vol = new Map();
+  let total = 0, lo = Infinity, hi = -Infinity;
+  for (const r of Array.isArray(rows) ? rows : []) {
+    if (!r) continue;
+    const p = Math.round(+r[0] / tick), v = +r[1];
+    if (!isFinite(p) || !(v > 0) || !isFinite(v)) continue;
+    vol.set(p, (vol.get(p) || 0) + v); total += v;
+    if (p < lo) lo = p;
+    if (p > hi) hi = p;
+  }
+  if (!(total > 0)) return null;
+  const n = hi - lo + 1, volumes = new Float64Array(n);
+  for (const [p, v] of vol) volumes[p - lo] = v;
+  const mid = (n - 1) / 2;
+  let poc = 0, max = -1;
+  for (let i = 0; i < n; i++) if (volumes[i] > max || (volumes[i] === max && Math.abs(i - mid) < Math.abs(poc - mid))) { max = volumes[i]; poc = i; }
+  const need = share * total * (1 - 1e-12);           // 70% of 100 is 70.00000000000001 in floats: 70 must do
+  let a = poc, b = poc, acc = max;
+  while (acc < need && (a > 0 || b < n - 1)) {
+    const up = b < n - 1 ? volumes[b + 1] : -1, dn = a > 0 ? volumes[a - 1] : -1;
+    if (up >= dn) { b++; acc += up; } else { a--; acc += dn; }
+  }
+  const px = i => roundTo((lo + i) * tick, tick);
+  return { tick, step: tick, low: px(0), high: px(n - 1), volumes, max, total, poc, vaLow: a, vaHigh: b,
+    pocPrice: px(poc), val: px(a), vah: px(b), vaVolume: acc, share };
+}
+
 /* ---------------------------------------------------------------- delta pane geometry (1.7.0) */
 /* The delta pane below the plot: its share of the chart's height at first (Anthony: about 20%), the least and most a
    drag or a saved height can give it, and the least height in CSS px of the pane and of the price plot above it, so
@@ -1420,6 +1496,12 @@ function create(container, options) {
   }
   const levelOn = L => !!o.layers[L.layer || 'levels'];
   let drawings = [], tool = null, selectedId = null, dd = null, draft = null;
+  /* The move profile (the reset build, item 13c): one at a time on this chart, never a drawing (never in getDrawings, never
+     saved, never on another chart, gone on reload). mp: { t0, t1 (the first and last bar's start), from, to (the span in
+     bar time), res (moveProfile), exact, high, low } or null; mpDraft: the one being dragged (drawn live); mpSrc: the
+     page's sources (setMoveSource); mpX: the tag box's x as last drawn, for the click. */
+  let mp = null, mpDraft = null, mpX = null, mpBox = null;
+  const mpSrc = { minutes: null, exact: null };
   /* 1.15.0: the corner readout (the page's text, drawn at the plot's bottom right, cornerPlace) and the order label under
      the mouse (a host's compact labels show the full one on hover) */
   let cornerText = '', cornerShort = '', cornerAt = null, labelHover = null;
@@ -1438,7 +1520,7 @@ function create(container, options) {
   let labelFirst = null, prevOd = null;                    // prevOd: the pressed order's { id, off } as the last frame drew it (1.39.1)
   const lineTop = y => clamp(y - ORDER_LH / 2, 0, Math.max(0, plotH - ORDER_LH));   // the top of a label drawn at its line
   const pendingMoves = new Map();          // order id -> price asked for, until the next setOrders
-  const listeners = { bubble: [], legend: [], live: [], drawings: [], drawingSelect: [], tool: [], orderMove: [], orderCancel: [], orderPlace: [], orderPlanAdd: [], orderPressOff: [], error: [], paneResize: [], scaleLock: [], fitOrders: [], drawn: [], room: [] };
+  const listeners = { bubble: [], legend: [], live: [], drawings: [], drawingSelect: [], tool: [], moveProfile: [], orderMove: [], orderCancel: [], orderPlace: [], orderPlanAdd: [], orderPressOff: [], error: [], paneResize: [], scaleLock: [], fitOrders: [], drawn: [], room: [] };
   const emit = (ev, arg) => { for (const fn of listeners[ev]) { try { fn(arg); } catch (e) { setTimeout(() => { throw e; }); } } };
 
   const AXIS_W = o.axisWidth, TIME_H = o.timeAxisHeight;
@@ -1584,9 +1666,162 @@ function create(container, options) {
     const sameT = Math.abs(d.a.t - d.b.t) < 1e-6, sameP = Math.abs(d.a.p - d.b.p) < 1e-9;
     // a zone (1.15.0) needs two prices and two times; a trend line two different points
     const same = d.type === 'zone' ? sameT || sameP : sameT && sameP;
+    if (d.type === 'profile') { if (!sameT) { const sp = moveSpan(d.a.t, d.b.t); if (sp) setMove(sp); } setToolInternal(null); return; }
     if (!same) { drawings.push({ id: d.id, type: d.type === 'zone' ? 'zone' : 'trend', a: d.a, b: d.b }); selectedId = d.id; drawingsChanged(); }
     setToolInternal(null);
   }
+
+  /* ---- the move profile (the reset build, item 13c) */
+  /* The span between two times on the chart, in whole bars: { i0, i1, t0, t1 (the bars' starts), from, to } in bar time,
+     to the end of the last bar (the next bar's start; on time bars never past the bar's own length, so a weekend is not
+     counted as part of Friday's last bar; the forming bar up to now). null with no bars. */
+  function moveSpan(ta, tb) {
+    const n = last(); if (n < 0) return null;
+    const a = idxOfTime(ta), b = idxOfTime(tb);
+    const i0 = clamp(Math.round(Math.min(a, b)), 0, n), i1 = clamp(Math.round(Math.max(a, b)), 0, n);
+    const bs = o.barSeconds > 0 ? o.barSeconds : 60, t0 = bars[i0].t, t1 = bars[i1].t, aligned = t1 % bs === 0;
+    let to = t1 + bs;
+    if (i1 < n) { const nx = bars[i1 + 1].t; to = aligned ? Math.min(nx, t1 + bs) : nx; }
+    else { const now = o.clock(); if (now > t1 && now < to) to = now; }
+    return { i0, i1, t0, t1, from: t0, to };
+  }
+  /* The ESTIMATED profile of a span: from the page's 1 minute bars when they reach back to the span's start (setMoveSource's
+     minutes), else from the chart's own bars in the span. */
+  function moveEstimate(sp) {
+    let rows = null;
+    if (typeof mpSrc.minutes === 'function') {
+      let m = null; try { m = mpSrc.minutes(sp.from, sp.to); } catch (e) { m = null; }
+      if (Array.isArray(m) && m.length && m[0] && m[0].t <= sp.from) rows = moveRows(m, { tick: o.tick, from: sp.from, to: sp.to, barSeconds: 60 });
+    }
+    if (!rows || !rows.length) rows = moveRows(bars.slice(sp.i0, sp.i1 + 1), { tick: o.tick });
+    return moveProfile(rows, { tick: o.tick });
+  }
+  const moveOut = m => m && m.res ? { from: m.from, to: m.to, exact: m.exact, poc: m.res.pocPrice, vah: m.res.vah, val: m.res.val,
+    high: m.res.high, low: m.res.low, points: roundTo(m.res.high - m.res.low, o.tick), total: m.res.total, vaVolume: m.res.vaVolume,
+    rows: Array.from(m.res.volumes, (v, i) => [roundTo(m.res.low + i * m.res.tick, m.res.tick), v]).filter(r => r[1] > 0) } : null;
+  /* EXACT: the page's answer for the whole span ({ whole: true, rows: [[price, volume], ...] }), sync or a Promise; anything
+     else (null, whole not true, no rows, an error, an answer after this profile was cleared or replaced) keeps ESTIMATED. */
+  function askExact(m) {
+    if (typeof mpSrc.exact !== 'function') return;
+    const take = a => {
+      if (mp !== m || !a || a.whole !== true || !Array.isArray(a.rows)) return;
+      const res = moveProfile(a.rows, { tick: o.tick });
+      if (!res) return;
+      m.res = res; m.exact = true; dirty = true; emit('moveProfile', moveOut(m));
+    };
+    let ans; try { ans = mpSrc.exact({ from: m.from, to: m.to, tick: o.tick }); } catch (e) { return; }
+    if (ans && typeof ans.then === 'function') ans.then(take, () => {}); else take(ans);
+  }
+  function setMove(sp) {
+    const res = moveEstimate(sp);
+    mp = res ? { t0: sp.t0, t1: sp.t1, from: sp.from, to: sp.to, res, exact: false } : null;
+    mpX = null; dirty = true;
+    emit('moveProfile', moveOut(mp));
+    if (mp) askExact(mp);
+  }
+  function clearMove() {
+    if (!mp) return false;
+    mp = null; mpX = null; mpBox = null; dirty = true; emit('moveProfile', null); return true;
+  }
+  /* The profile the frame draws: the one being dragged (estimated, cached by its bars) or the one made. */
+  function moveShown() {
+    if (draft && draft.type === 'profile') {
+      const sp = moveSpan(draft.a.t, draft.b.t);
+      if (!sp) return null;
+      const key = sp.i0 + '|' + sp.i1 + '|' + bars.length;
+      if (!mpDraft || mpDraft.key !== key) { const res = moveEstimate(sp); mpDraft = { key, t0: sp.t0, t1: sp.t1, from: sp.from, to: sp.to, res, exact: false, draft: true }; }
+      return mpDraft.res ? mpDraft : null;
+    }
+    mpDraft = null;
+    return mp;
+  }
+  /* The span on screen: its left and right edges (the first bar's left side, the last bar's right side). */
+  function moveEdges(m) {
+    const i0 = Math.round(idxOfTime(m.t0)), i1 = Math.round(idxOfTime(m.t1));
+    return { x0: xOf(i0) - V.spacing / 2, x1: xOf(i1) + V.spacing / 2 };
+  }
+  /* "Tue 8 Dec 09:30 to 11:45 ET" (bar time is New York wall clock); a span over two days names both. */
+  function moveWhen(m) {
+    const d0 = Math.floor(m.from / DAY), d1 = Math.floor((m.to - 1e-6) / DAY);
+    const day = t => { const d = new Date(t * 1000); return DOW[d.getUTCDay()] + ' ' + d.getUTCDate() + ' ' + MON[d.getUTCMonth()]; };
+    return day(m.from) + ' ' + fmtExact(m.from) + ' to ' + (d1 !== d0 ? day(m.to) + ' ' : '') + fmtExact(m.to) + ' ET';
+  }
+  /* The histogram, from the span's left edge, behind the candles: the POC row bright gold, the value area gold, the rest
+     grey (profileRects, laid out for the span's width and turned to start at its left edge). */
+  function drawMoveRows(m) {
+    const e = moveEdges(m), spanW = e.x1 - e.x0;
+    if (!(spanW > 0) || e.x1 < 0 || e.x0 > plotW) return;
+    const c = m.res, left = Math.round(e.x0 * dpr);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const cols = [MOVE_COLORS.row, MOVE_COLORS.value, MOVE_COLORS.poc], alpha = [0.5, 0.55, 0.85];
+    profileRects(c, { lo: V.lo, hi: V.hi, plotW: spanW, plotH, dpr, width: MOVE_WIDTH }, (kind, x, y, w, h) => {
+      ctx.globalAlpha = alpha[kind]; ctx.fillStyle = cols[kind]; ctx.fillRect(left, y, w, h);
+    });
+    ctx.globalAlpha = 1;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  /* The lines, their tags and the tag box, over the candles. */
+  function drawMoveTop(m) {
+    const e = moveEdges(m), c = m.res, x0 = Math.max(e.x0, 0), x1 = Math.min(e.x1, plotW);
+    if (!(x1 > x0)) { if (!m.draft) { mpX = null; mpBox = null; } return; }
+    const fmt = p => fmtPrice(p, o.precision);
+    const lines = [{ k: 'POC', p: c.pocPrice, dash: [], w: 1.5 }, { k: 'VAH', p: c.vah, dash: [5, 4], w: 1 }, { k: 'VAL', p: c.val, dash: [5, 4], w: 1 }];
+    if (c.vah === c.pocPrice) lines.splice(1, 1);                // one line where two meet (a value area of one row)
+    if (c.val === c.pocPrice) lines.pop();
+    for (const L of lines) {
+      const y = crisp(yOf(L.p), 1);
+      ctx.strokeStyle = L.k === 'POC' ? MOVE_COLORS.poc : MOVE_COLORS.value; ctx.globalAlpha = L.k === 'POC' ? 1 : 0.9;
+      ctx.lineWidth = L.w; ctx.setLineDash(L.dash);
+      ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke();
+    }
+    ctx.setLineDash([]); ctx.globalAlpha = 1;
+    // the tags at the span's right edge, on a dark pill, pushed apart where they would meet
+    ctx.font = '500 10px ' + T.fontMono; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+    const TH = 15, tags = lines.map(L => ({ L, text: L.k + ' ' + fmt(L.p), y: yOf(L.p) })).sort((a, b) => a.y - b.y);
+    for (let k = 1; k < tags.length; k++) if (tags[k].y - tags[k - 1].y < TH + 1) tags[k].y = tags[k - 1].y + TH + 1;
+    for (const g of tags) {
+      const w = Math.ceil(ctx.measureText(g.text).width) + 10, x = Math.min(e.x1 + 4, plotW - w - 2), y = g.y - TH / 2;
+      if (y + TH < 0 || y > plotH) continue;
+      ctx.fillStyle = MOVE_COLORS.box; ctx.globalAlpha = 0.92; roundRect(x, y, w, TH, TH / 2); ctx.fill(); ctx.globalAlpha = 1;
+      ctx.strokeStyle = g.L.k === 'POC' ? MOVE_COLORS.poc : MOVE_COLORS.boxLine; ctx.lineWidth = 1; roundRect(x + 0.5, y + 0.5, w - 1, TH - 1, (TH - 1) / 2); ctx.stroke();
+      ctx.fillStyle = g.L.k === 'POC' ? MOVE_COLORS.poc : MOVE_COLORS.text; ctx.fillText(g.text, x + 5, y + TH / 2 + 0.5);
+    }
+    // the tag box above the span
+    const rows = [
+      moveWhen(m),
+      'Move ' + fmt(roundTo(c.high - c.low, o.tick)) + ' pts, high ' + fmt(c.high) + ', low ' + fmt(c.low),
+      'POC ' + fmt(c.pocPrice) + '   VA ' + fmt(c.val) + ' to ' + fmt(c.vah),
+      fmtPrice(Math.round(c.total), 0) + ' contracts',
+    ];
+    const stamp = m.exact ? 'EXACT' : 'ESTIMATED', PAD = 8, LH = 15, XS = 14;
+    ctx.font = '500 10.5px ' + T.fontMono;
+    let w = 0; for (const r of rows) w = Math.max(w, ctx.measureText(r).width);
+    ctx.font = '600 10px ' + T.fontMono; const sw = ctx.measureText(stamp).width;
+    ctx.font = '600 11px ' + T.fontCond; const hw = ctx.measureText('MOVE PROFILE').width;
+    w = Math.ceil(Math.max(w, hw + XS + 12) + PAD * 2);
+    const h = PAD * 2 + LH * (rows.length + 1) + 2;
+    /* above the span; where the plot has no room above its high, under its low; else at the plot's top */
+    const above = yOf(c.high) - h - 10, below = yOf(c.low) + 10;
+    const bx = clamp(e.x0, 2, Math.max(2, plotW - w - 2)), by = clamp(above >= 2 ? above : below + h <= plotH - 2 ? below : 2, 2, Math.max(2, plotH - h - 2));
+    ctx.fillStyle = MOVE_COLORS.box; ctx.globalAlpha = 0.95; roundRect(bx, by, w, h, 6); ctx.fill(); ctx.globalAlpha = 1;
+    ctx.strokeStyle = MOVE_COLORS.boxLine; ctx.lineWidth = 1; roundRect(bx + 0.5, by + 0.5, w - 1, h - 1, 6); ctx.stroke();
+    ctx.fillStyle = MOVE_COLORS.value; ctx.fillRect(bx + 6, by + 0.5, w - 12, 1);   // a gold hairline along the top (V2 cards)
+    ctx.textBaseline = 'middle';
+    ctx.font = '600 11px ' + T.fontCond; ctx.fillStyle = MOVE_COLORS.poc; ctx.fillText('MOVE PROFILE', bx + PAD, by + PAD + LH / 2);
+    ctx.font = '500 10.5px ' + T.fontMono;
+    rows.forEach((r, k) => { ctx.fillStyle = k === 0 ? MOVE_COLORS.dim : MOVE_COLORS.text; ctx.fillText(r, bx + PAD, by + PAD + LH * (k + 1) + LH / 2); });
+    // EXACT or ESTIMATED, at the right of the contracts line
+    ctx.font = '600 10px ' + T.fontMono; ctx.fillStyle = m.exact ? MOVE_COLORS.poc : MOVE_COLORS.est;
+    ctx.fillText(stamp, bx + w - PAD - sw, by + PAD + LH * rows.length + LH / 2);
+    // the x that clears it (not on the one still being dragged)
+    if (m.draft) return;
+    const xx = bx + w - PAD - XS + 3, xy = by + PAD + 1, hot = hover && hover.x >= xx - 3 && hover.x <= xx + XS + 1 && hover.y >= xy - 3 && hover.y <= xy + XS + 1;
+    ctx.strokeStyle = hot ? MOVE_COLORS.poc : MOVE_COLORS.dim; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(xx + 3, xy + 3); ctx.lineTo(xx + XS - 3, xy + XS - 3); ctx.moveTo(xx + XS - 3, xy + 3); ctx.lineTo(xx + 3, xy + XS - 3); ctx.stroke();
+    mpX = { x: xx - 3, y: xy - 3, w: XS + 4, h: XS + 4 };
+    mpBox = { x: bx, y: by, w, h };
+  }
+  const inMoveX = p => !!(mp && mpX && p && p.x >= mpX.x && p.x <= mpX.x + mpX.w && p.y >= mpX.y && p.y <= mpX.y + mpX.h);
 
   function clampRight() {
     const vis = plotW / V.spacing;
@@ -2549,6 +2784,10 @@ function create(container, options) {
       }
     }
 
+    // the move profile's histogram (the reset build, item 13c): behind the candles, as the zones
+    const mpShown = moveShown();
+    if (mpShown) drawMoveRows(mpShown);
+
     // volume + candles in device pixels, one path per color
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     const sp = V.spacing * dpr, wickW = Math.max(1, Math.round(dpr));
@@ -2703,6 +2942,9 @@ function create(container, options) {
         }
       }
     }
+
+    // the move profile's lines, tags and tag box, over the candles and under the orders
+    if (mpShown) drawMoveTop(mpShown); else { mpX = null; mpBox = null; }
 
     // working orders, the position and the Shift+click preview: a line across the plot, a label at its
     // right end (with a close handle while editing) and a tag on the price axis (added to the tag stack below)
@@ -3131,6 +3373,7 @@ function create(container, options) {
     if (dd && dd.mode !== 'draft') { cv.style.cursor = 'grabbing'; return; }
     if (!drag && !tool && !draft && p && orderEditing) { const h = hitOrder(p); if (h) { cv.style.cursor = h.part === 'x' || h.part === 'add' ? 'pointer' : 'ns-resize'; return; } }
     if (tool || draft) { cv.style.cursor = 'crosshair'; return; }
+    if (!drag && inMoveX(p)) { cv.style.cursor = 'pointer'; return; }   // 13c: the move profile's x
     if (!drag && p && z === 'plot' && drawings.length) { const h = hitDrawing(p); if (h) { cv.style.cursor = h.part === 'body' ? 'move' : 'pointer'; return; } }
     if (drag && drag.zone === 'room') { cv.style.cursor = 'col-resize'; return; }   // 1.37.0
     if (!drag && p && !shiftHeld && inGap(p)) { cv.style.cursor = 'col-resize'; return; }
@@ -3170,6 +3413,8 @@ function create(container, options) {
     const toolOn = !!(tool || draft) && !(o.toolOrders && (e.shiftKey || e.ctrlKey));
     // Order lines come first (over drawings): the close handle, or the label / axis tag to drag. Not while a
     // drawing tool is active, so drawing never grabs an order by accident.
+    /* the move profile's x (13c): clears it, before anything else under it */
+    if (primary && !toolOn && inMoveX(p)) { clearMove(); setCursor('plot', p); return; }
     if (primary && orderEditing && !toolOn) {
       const oh = hitOrder(p);
       if (oh && oh.part === 'x') { xDown = oh.id; return; }
@@ -3198,6 +3443,11 @@ function create(container, options) {
       if (tool === 'trend') {
         const pt = { t: timeOfIdx(indexAt(p.x)), p: priceAt(p.y) };
         draft = { id: genId(), type: 'trend', a: pt, b: { t: pt.t, p: pt.p }, x0: p.x, y0: p.y };
+        dd = { mode: 'draft' }; dirty = true; return;
+      }
+      if (tool === 'profile') {                                  // 13c: a span of time, click-click or drag; only the times count
+        const pt = { t: timeOfIdx(indexAt(p.x)), p: priceAt(p.y) };
+        draft = { id: genId(), type: 'profile', a: pt, b: { t: pt.t, p: pt.p }, x0: p.x, y0: p.y };
         dd = { mode: 'draft' }; dirty = true; return;
       }
       if (tool === 'zone') {                                     // 1.15.0: two corners, click-click or drag; prices on the tick
@@ -3374,7 +3624,7 @@ function create(container, options) {
     else if (e.key === 'End') { V.kin = null; V.follow = true; V.auto = true; }
     else if (e.key === 'a' || e.key === 'A') V.auto = true;
     else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) { drawings = drawings.filter(d => d.id !== selectedId); selectedId = null; drawingsChanged(); }
-    else if (e.key === 'Escape' && (tool || draft || selectedId)) { selectedId = null; setToolInternal(null); }
+    else if (e.key === 'Escape' && (tool || draft || selectedId || mp)) { selectedId = null; setToolInternal(null); clearMove(); }   // 13c: Escape clears the move profile too
     else return;
     e.preventDefault(); dirty = true;
   }
@@ -3660,8 +3910,36 @@ function create(container, options) {
     setMarkers(list) { markers = (list || []).filter(m => isFinite(m.price) && isFinite(m.t)); dirty = true; },
     /** The fill markers as set (1.6.0, for reading). */
     getMarkers() { return markers.map(m => Object.assign({}, m)); },
-    /** Drawing tool: 'hline', 'trend' or null. */
-    setTool(t) { setToolInternal(t === 'hline' || t === 'trend' || t === 'zone' ? t : null); },
+    /** Drawing tool: 'hline', 'trend', 'zone' (1.15.0), 'profile' (the reset build, item 13c: the move profile) or null. */
+    setTool(t) { setToolInternal(t === 'hline' || t === 'trend' || t === 'zone' || t === 'profile' ? t : null); },
+    /**
+     * The move profile (the reset build, item 13c; the Profile tool): one at a time on this chart, never a drawing (not in
+     * getDrawings, not on 'drawings', never saved, gone on reload). moveProfile() is the one shown, or null: { from, to (bar
+     * time, New York wall clock), exact, poc, vah, val, high, low, points, total, vaVolume, rows: [[price, volume], ...] };
+     * on('moveProfile', fn) tells each change (null when cleared). clearMoveProfile() clears it (Escape, its x and a new one
+     * do too); true when there was one.
+     */
+    moveProfile() { return moveOut(mp); },
+    clearMoveProfile() { return clearMove(); },
+    /**
+     * Where the move profile's volume comes from (the reset build, item 13c). Both are optional; only those given change
+     * (null takes one away).
+     *   minutes(from, to): the page's 1 minute bars, [{ t, h, l, v }] oldest first (the whole list will do; the engine
+     *     takes the bars that overlap the span). The ESTIMATE spreads each minute's volume evenly over its high to low, in
+     *     ticks. Used when its first bar is at or before the span's start; else the chart's own bars in the span are used.
+     *   exact({ from, to, tick }): the volume at each price for the span [from, to) (bar time, seconds), the hook for
+     *     ChartBridge's per minute session table: return { whole: true, rows: [[price, volume], ...] } (prices in points)
+     *     when the answer covers the whole span, or a Promise of it. Asked once, when a profile is made. Only an answer
+     *     with whole: true and rows, for the profile still shown, is used, and the tag then says EXACT; anything else (null,
+     *     undefined, whole not true, a throw, a rejected Promise) leaves the ESTIMATE, and the tag says ESTIMATED.
+     */
+    setMoveSource(src) {
+      if (!src || typeof src !== 'object') return;
+      if (src.minutes !== undefined) mpSrc.minutes = typeof src.minutes === 'function' ? src.minutes : null;
+      if (src.exact !== undefined) mpSrc.exact = typeof src.exact === 'function' ? src.exact : null;
+    },
+    /** The move profile's tag box and its x as last drawn ({ box, x }, CSS px; for tests), or null. */
+    moveProfileBox() { return mp && mpBox ? { box: Object.assign({}, mpBox), x: mpX ? Object.assign({}, mpX) : null } : null; },
     getTool() { return tool; },
     setDrawings(list, opts) {
       const next = (list || []).filter(d => d && (d.type === 'hline' || d.type === 'trend' || d.type === 'zone')).map(cloneDrawing);
@@ -3750,6 +4028,9 @@ function create(container, options) {
     priceToY(price) { return yOf(price); },
     /** The x of bar i's centre, CSS px from the left of the chart (as last drawn; G1c, for tests and hosts). */
     barToX(i) { return xOf(i); },
+    /** The plot's size as last drawn ({ w, h }, CSS px from the chart's top left; the price axis, the time axis and the delta
+        pane are outside it): for a host that draws over the candles (the Flow panel, the reset build). Read only. */
+    plotBox() { return { w: plotW, h: plotH }; },
     yToPrice(y) { return priceAt(y); },
     goLive() { V.kin = null; V.follow = true; V.auto = true; dirty = true; },
     /** The price scale lock (1.14.0): locked, a zoom set by hand is kept (no auto-fit near the edge or on scrolling back to
@@ -4677,7 +4958,7 @@ return {
     V1_GROUND, groundOf, HOUSE_CHROME,
     obarDims, fadedContrast, OBAR_DIM: { alpha: DIM, house: HOUSE_DIMS },
     aggregate, foldLast, addSessionVwap, sessionLevels, levelLines, initialBalance, ibLines, overnightRange, onLines, rthDay, closedDay, cmeClosed, cmeSessionDay, cmeClosures, cmeShortSessions, nyseHolidays, nyseEarlyCloses, rthClose,
-    orderLabel, orderLabelShort, positionShort, partsRisk, htfStart, htfEnd, HTF_SECONDS, cornerPlace, openPnl, fmtMoney, fmtSigned, groupFills, stackFillLabels, profileRects,
+    moveRows, moveProfile, MOVE_WIDTH, MOVE_SHARE, MOVE_COLORS, orderLabel, orderLabelShort, positionShort, partsRisk, htfStart, htfEnd, HTF_SECONDS, cornerPlace, openPnl, fmtMoney, fmtSigned, groupFills, stackFillLabels, profileRects,
     roomBars, ROOM_MIN, ROOM_MAX, LINE_SOFT, LABEL_SOFT, fitRange, fmtRemain, barRemain, atr, smaAt, emaAt, bandsAt, rsiAt, smaSeries, emaSeries, bollinger, rsiSeries, pctFrom, bubbleRadius, BUBBLE_R_MIN, BUBBLE_R_MAX, rthVwap, rthVwapUpdate, vwapAt, PD_POC_DASH,
   },
   VolumeProfile, CumulativeDelta,

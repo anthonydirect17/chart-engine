@@ -127,6 +127,17 @@ namespace NinjaTrader.NinjaScript.AddOns
         //                                  they can never trade. Requests still have to come from this PC.
         //                                  One line: the last allowOrigins line wins. Non-ASCII hosts in punycode.)
         //   bars = on, barsRoots, pc      (0.3.6: daily 1-minute bars to The Desk; off by default; see ChartBridgeBars.cs)
+        //   tickFile = off, tickFileMaxMB = 2048
+        //                                 (the tick file to The Desk, on with bars = on; see ChartBridgeTicks.cs)
+        //   tickFileRoots = NQ, ES        (0.8.0: the roots whose trades the tick file captures, each contract its own file; default NQ)
+        //   tickFileMorning = off         (0.8.0: no weekday morning catch-up of the tick file's final pull; default on)
+        //   tickFileOtherMB = 512         (0.8.0: the budget of the roots other than NQ inside tickFileMaxMB, at most half of it;
+        //                                  NQ's files never give up their room to them; see ChartBridgeTicks.cs)
+        //   tickFileQuotes = on           (0.8.0: the bid and ask in the tick file's chunks and day parts, cols u,p,v,s,b,a; OFF by
+        //                                  default: 0.7.x's four columns. On only once The Desk and the caretaker read the six)
+        //   heartbeatFile = off           (0.8.0: the heartbeat file a watcher on this PC reads, written every 60 s while ChartBridge
+        //                                  runs; default ChartBridge\heartbeat.json in this folder; a full path moves it; see
+        //                                  ChartBridgeHeartbeat below)
         //   bars1s, bars1sRoots           (0.6.9 to 0.6.14: the 1 second pull; retired in 0.6.15, the NQ tick file is the one source:
         //                                  such a line does nothing, one Output line per such config line; see ChartBridgeBars.cs)
         //   bot = off, botRoot, botLibrary (0.4.0: the bot channel, on by default, on the account chosen on the Bot tab; see ChartBridgeBot.cs)
@@ -146,6 +157,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             ChartBridgeTicks.ResetConfig();   // the NQ tick file: on with bars = on unless config.txt has tickFile = off
             ChartBridgeStops.ResetConfig();   // 0.6.6: the stop record follows postFills unless config.txt has postStops
             ChartBridgeOrderRecord.ResetConfig();   // 0.6.9: the order record follows postFills unless config.txt has postOrders
+            ChartBridgeLegion.ResetConfig();   // 0.8.0: the feed to Legion, off unless config.txt names legion
+            ChartBridgeHeartbeat.ResetConfig();   // 0.8.0: the heartbeat file, on at its default path unless config.txt says otherwise
             ChartBridgeSwitches.Reset();   // 0.4.0 accounts: the v3 switches, all ON unless config.txt turns one off (Anthony 2026-10-07)
             ChartBridgeCopier.ResetConfig();   // 0.4.0 copier:
             ChartBridgeBot.ResetConfig();   // 0.4.0 bot: on by default
@@ -173,6 +186,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                 else if (key.StartsWith("contract.")) ContractOverride[key.Substring(9).Trim().ToUpperInvariant()] = val;
                 else if (ChartBridgeStops.ReadConfig(key, val)) { }   // 0.6.6: postStops = true|false (ChartBridgeStops.cs)
                 else if (ChartBridgeOrderRecord.ReadConfig(key, val)) { }   // 0.6.9: postOrders = true|false (ChartBridgeOrderRecord.cs)
+                else if (ChartBridgeHeartbeat.ReadConfig(key, val)) { }   // 0.8.0: heartbeatFile = <full path> | off
+                else if (ChartBridgeLegion.ReadConfig(key, val)) { }   // 0.8.0: legion = http://<server>:8861, legionTokenFile (ChartBridgeLegion.cs)
                 else if (ChartBridgeVoice.ReadConfig(key, val)) { }   // 0.6.22: voice = on|off (off by default), voiceFolder
                 else if (key == "postFills") PostFills = val.Equals("true", StringComparison.OrdinalIgnoreCase) || val == "1";
                 else if (key == "deskUrl") DeskUrl = val.TrimEnd('/');
@@ -182,7 +197,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 else if (ChartBridgeBot.ReadConfig(key, val)) { }    // 0.4.0 bot: bot, botRoot, botLibrary (ChartBridgeBot.cs)
                 else if (ChartBridgeAgents.ReadConfig(key, val)) { }   // 0.5.0 agents: agents = manrae (ChartBridgeAgents.cs)
                 else if (ChartBridgeClock.ReadConfig(key, val)) { }   // 0.5.6: timeServer = time.windows.com, or off (ChartBridgeClock)
-                else if (ChartBridgeTicks.ReadConfig(key, val)) { }   // tickFile = off, tickFileMaxMB (ChartBridgeTicks.cs)
+                else if (ChartBridgeTicks.ReadConfig(key, val)) { }   // tickFile = off, tickFileMaxMB, tickFileRoots, tickFileMorning (ChartBridgeTicks.cs)
                 else if (ChartBridgeBars.ReadConfig(key, val)) { }   // bars, barsRoots, pc (ChartBridgeBars.cs)
                 else if (ChartBridgeOrders.ReadConfig(key, val)) { }   // trading, tradeAccounts, maxQty.<ROOT>, maxTicksAway, maxBracketTicks, merge, orderTypes, strategies
                 else if (Array.IndexOf(ChartBridgeSwitches.Names, key) >= 0) { }   // accountChecks, cancelFromList: read by ChartBridgeSwitches.Note above
@@ -523,6 +538,33 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             d = d.Date;
             return d.DayOfWeek != DayOfWeek.Saturday && d.DayOfWeek != DayOfWeek.Sunday && !CmeClosures(d.Year).Contains(d);
+        }
+        // 0.8.0 (Bot-Lab reset build item 10, the early close flat): the shared CME calendar's early sessions, word for word. Every
+        // row of shared/cme_calendar.json (market-data's original, copied whole into this repo) whose kind is "early" or "halt",
+        // as "<session date> <close_ny>", New York time. NinjaTrader compiles only the add-on's .cs files, so the rows are carried
+        // here and test/nt8-early-close.test.js holds them to the copy, row for row, with its covered range: a new shared calendar
+        // fails that test until this table and CalendarFrom and CalendarTo are copied again. Outside the range nothing is cut
+        // (EarlyClose is null), as Bot-Lab's engine and its runner do (no early close is guessed); /diag says the range.
+        public static readonly DateTime CalendarFrom = new DateTime(2024, 1, 1), CalendarTo = new DateTime(2027, 12, 31);
+        private static readonly string[] SharedEarlyRows = {
+            "2024-01-15 13:00", "2024-02-19 13:00", "2024-05-27 13:00", "2024-06-19 13:00", "2024-07-03 13:15", "2024-07-04 13:00", "2024-09-02 13:00",
+            "2024-11-28 13:00", "2024-11-29 13:15", "2024-12-24 13:15", "2025-01-09 09:30", "2025-01-20 13:00", "2025-02-17 13:00", "2025-05-26 13:00",
+            "2025-06-19 13:00", "2025-07-03 13:15", "2025-07-04 13:00", "2025-09-01 13:00", "2025-11-27 13:00", "2025-11-28 13:15", "2025-12-24 13:15",
+            "2026-01-19 13:00", "2026-02-16 13:00", "2026-04-03 09:15", "2026-05-25 13:00", "2026-06-19 13:00", "2026-07-03 13:00", "2026-09-07 13:00",
+            "2026-11-26 13:00", "2026-11-27 13:15", "2026-12-24 13:15", "2027-01-18 13:00", "2027-02-15 13:00", "2027-05-31 13:00", "2027-06-18 13:00",
+            "2027-07-05 13:00", "2027-09-06 13:00", "2027-11-25 13:00", "2027-11-26 13:15",
+        };
+        private static readonly Dictionary<DateTime, TimeSpan> SharedEarly = SharedEarlyRows.ToDictionary(
+            s => DateTime.ParseExact(s.Substring(0, 10), "yyyy-MM-dd", CultureInfo.InvariantCulture),
+            s => new TimeSpan(int.Parse(s.Substring(11, 2), CultureInfo.InvariantCulture), int.Parse(s.Substring(14, 2), CultureInfo.InvariantCulture), 0));
+        // Whether the shared calendar speaks for session date d.
+        public static bool CalendarCovers(DateTime d) { return d.Date >= CalendarFrom && d.Date <= CalendarTo; }
+        // The New York time the session dated d halts early (a CME early close or a holiday halt), from the shared calendar; null for
+        // a full session, a day with no session, or a date the calendar does not cover. Bot-Lab's manrae.cme_calendar.early_close.
+        public static TimeSpan? EarlyClose(DateTime d)
+        {
+            TimeSpan c;
+            return CalendarCovers(d) && SharedEarly.TryGetValue(d.Date, out c) ? c : (TimeSpan?)null;
         }
         // Whether trading day d has a Globex session that CME settled (SessionDay, not Unsettled): the days settlements are dated to.
         public static bool SettledDay(DateTime d) { return SessionDay(d) && !Unsettled.Contains(d.Date); }
@@ -2047,6 +2089,14 @@ namespace NinjaTrader.NinjaScript.AddOns
         // the side used; ChartBridgeSides.NoQ without one.
         public int Tag(double price, DateTime time, double eventBid, double eventAsk, out int method, out int cat)
         {
+            double bid, ask;
+            return Tag(price, time, eventBid, eventAsk, out method, out cat, out bid, out ask);
+        }
+
+        // bid, ask (0.8.0, the tick file): the quote the side was judged by (as of the trade, the same tie rule), NaN for both when
+        // it had none (no quote yet, or one older than QuoteMaxAge): what the tick file writes beside each trade.
+        public int Tag(double price, DateTime time, double eventBid, double eventAsk, out int method, out int cat, out double bid, out double ask)
+        {
             lock (sync)
             {
                 if (session.NewSession(time)) { hasLast = false; lastSide = 0; }   // 18:00 ET: the tick rule starts over
@@ -2059,6 +2109,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 }
                 int s = ChartBridgeSides.Classify(price, q ? b : double.NaN, q ? a : double.NaN, hasLast, lastPrice, lastSide, out method);
                 cat = q ? ChartBridgeSides.Category(price, b, a) : ChartBridgeSides.NoQ;
+                bid = q ? b : double.NaN; ask = q ? a : double.NaN;
                 if (cat == ChartBridgeSides.NoQ) catNone++; else catCounts[cat + 2]++;
                 bool q2 = Quote(time, true, out b2, out a2);
                 int m2;
@@ -2610,7 +2661,7 @@ namespace NinjaTrader.NinjaScript.AddOns
     // ------------------------------------------------------------------ the server
     public static class ChartBridgeServer
     {
-        public const string Version = "0.7.2";   // 0.7.2: a fill of the chart page's own entry (its ticket, one account or a group's member) goes to The Desk with "by":"page", read from the order's name, so The Desk counts Anthony's hand trades on a prop account as his (Anthony 2026-12-04); the ticket's plain market exit is named the same and says it too (The Desk leaves an automated trade its placer's); no leg, stop, target or ChartBridge exit says it; nothing else changes. 0.7.1: the engine's own bars and their rebuild from NinjaTrader's history for NQ, MNQ, ES and MES only (a trading PC, 2026-12-04: ZB asked, warned and would have raised the alarm); the rebuild's check pairs each live trade with a history trade of its price and volume within 1 s in any order (ES and MNQ refused in the jobs report's fast market), over the overlap's first 120 s on integer keys, each price and volume in order within 0.3 s of the live time plus the feeds' skew, the tape every history trade before its price and volume's start, at most 1 percent of the history trades there with no live twin; a history not caught up (short of the live trades, or a hole where they traded) waits and is asked again without using up the 15 checks (12 such answers, then the alarm), a hole over 10 minutes old a failed check; the asks 2, 4, 8 then 15 minutes apart, after a wait from a minute before the gap only, after a failed check the whole session again; a failed check or a wait is a quiet NOTE in the Output window, the alarm the one banner. 0.7.0: plan fields for the spec runner (Bot-Lab law 9.2, the live pieces 3): a stop entry plan (kind "stop", stopEntry on the trader's rules), managed exits on a plan placed and run by ChartBridge as an agent Order Strategy entry (firstTicks and firstQty, secondTicks and secondQty: the split and thirds, the others' stops to their fills when the first target fills; beTicks: break-even alone), a time stop (timeStopSec: the plan's position closed that long after its fill), the stop at a price (stopPrice: Anthony 2026-12-03, "At the backtest's prices"; targetR, firstR, secondR, beR in R from each fill), and each fill to the agent with its planId and commission; no change to sizing or Kill all. 0.6.28: the copy gate on the first real PC (WORK 2026-12-03, 112 accounts listed, 100 old ones not connected): an account NinjaTrader lists but has not Connected holds the copy only when ChartBridge knows it as trading (ticked, a group seat, the personal pick, or seen Connected this run), as one it does not list (Anthony 2026-12-03, "Ignore unticked accounts"); /diag?copyGate=1 reads and says the NinjaScript Editor whatever the accounts answer, an error too; read only, no order path change. 0.6.27: ChartBridge copies itself (plan step 5, Anthony 2026-11-29: "Usually chartbridge downloads itself and I just f5"): /diag gains copyGate, what the PC updater asks before it copies a new ChartBridge into AddOns by itself, counts only and never a name (the accounts NinjaTrader lists, those not Connected or seen Connected this run and no longer listed, those with a position, those with an order that may still fill, the personal bot not in shadow, the agents not in shadow or about to get a saved Auto back); read only, no order path change. 0.6.26: after a cold start (HOME 2026-11-27): a 4h, 1D or 1W page left with no bars is asked again by ChartBridge once when the gate frees or 60 s after the failure; a tick chart left with no history is told to load again when the late answer frees the gate, in trading hours too; the prior settlement falls back to the latest one kept before the session when the prior session has none (Thanksgiving), said with "missing". 0.6.25: the combined release with chart 1.58.0 (one hand install while flat, after the page): the go-live guards (plan step 3.5, law 9.2 and 9.3): the firms read once a minute from The Desk's GET /api/legion/cohorts, one direction per firm (every prop account of a firm on this PC one way, NQ, MNQ, ES and MES one market, a new entry against it refused from every source, nothing closed or cancelled, an exit always goes, the personal account never bound), one PC per firm (the pick, Auto, its restore and every new entry of a trader or the bot on a prop account), a firm not known holds a trader's or the bot's new prop entry, the GO size is the roster file's, the groups message's firmGuard; Legion's commands (plan step 3.2): agentStopAll (every bot and agent on a prop account by its own rule and the account ledger, a mixed trader's prop seats latched until 18:00 ET) and agentFlattenOff (Shadow and the trader's own flatten in one command), their status lines carry the press's cid; the delta table (buy, sell and unknown volume and the largest single trade per second from 18:00 ET, served before ready with the held-trade seam when a subscribe asks with deltaTable, saved per session and read back at a start, the served window's live trades with their sides; hello features deltaTable); the floor fix (every prop account's end-of-day high kept at every close, in a group or not, through a leave, a deleted group, Hide and a restart; a join with no highest close starts from the kept high, the size or the balance, the larger; the lane join carries The Desk's highClose, never below the balance; the accounts entry's highEod). 0.6.24: release 1 (Anthony 2026-11-16 and 2026-11-17, one hand install): the personal bot brought up to current standards (step 1.6b): the personal account only, every rail set on the Bot tab and all required (fail closed), the size capped only by the hard ceiling (2 minis or 20 micros), the day's loss and profit stops (realized plus open) close the bot's own contracts at once and latch the day until 18:00 ET, an open bot trade followed again after a restart only by its own stop or target; bot only (decision 3a): the day stop and the bot's flatten cancel only the bot's own orders and close only its own share, never Anthony's contracts or orders on the personal account; the owner guard (decision 3b): no bot entry while Anthony holds his own position or working orders on the bot's account and root, a bot entry resting then is cancelled (ruling A) and the Bot tab says it waits (ruling B); a close that cannot go is an error and a voice call (BotNotClosed); executions from before the run are never counted again by the bot; the voice-4 files ship with the page into www\voice, the default voiceFolder now; Cut half (step 1.6c, cutHalf): half the position closed at market, the smaller part on an odd size, the stops and targets there shrunk to the size left in the same step, an exit like Flatten. 0.6.23: a hand move is the move (Anthony 2026-11-13): a removal from a lane by hand (the page's Remove or Hide) is kept in lane-hand.txt and the lane rule leaves it out; putting it in a group by hand clears it; any outcome on The Desk leaves; the groups message's laneRule says the rule's state and the accounts kept out. 0.6.22: the lanes run themselves (Anthony 2026-11-13): once a minute The Desk's GET /api/lane-accounts; a typed eval or funded prop account in no group joins the one group of its Type on the bench, a blown, passed or archived member or one of the other kind leaves once flat; each move a line in the groups message's laneLog; laneRule = off stops it; a lane trader kept through the 17:00 reset; the plan's dayLossDollars, the day's loss stop (answers 31); the voice calls, listen and play only, off unless voice = on (answers 30); the order path gains three listen-only lines. 0.6.21: for the lanes and the runner (build answers 7 part D2 and the review backlog): the pick, the roster file a trader's runner runs, set on the page (agentPick), saved in agent-<id>-pick.txt and sent in welcome and agent, refused in Auto and while exposed; accountState's profitToday and profitWhy, the day's number as the profit stop reads it (the larger realized figure after a late start); the roster reader tightened: the format is the top-level key (D1), rosterFolder a drive-letter full path only (D3), one 2 MB cap for an answer (D4); no order path change. 0.6.20: the Lab's roster files served read only at GET /roster from the folder config.txt's rosterFolder names (build answers 7, part C2; ChartBridgeRoster in ChartBridgeAgents.cs): only by the localhost name, plain *.json files of a plain name directly in that folder, no link, at most 200 files of at most 256 KB, each valid JSON of format specrunner.roster/1 or specrunner.lineup/1, served as it is, a file that is not listed with why; never the folder's path; nothing decided from them. 0.6.19: the day's profit stop (Anthony 2026-11-10, decision 8, and 2026-11-11): a dollar mark per account, realized plus open, for the 18:00 session: the smaller of the day stop a runner sends with its plan (dayStopDollars) and, on an account that is not funded, its consistency percent of its profit target; reached while the trader holds something there, its own flatten starts and it stands down until the roll; once reached the account is refused new entries for the rest of the session by every trader, whatever a later plan names; after a late start the larger realized figure counts, and a day not known is said once (ChartBridgeAgents.cs, and one field in ChartBridgeGroups.cs). The 0.6.18 fix round: an order resting by hand no longer holds back the agent's own close; Kill all puts the kill switch on first and stops a saved Auto that waits with no seats; Auto ends with its trading day on every pass and plan check, for every kind of account. 0.6.18: entry rules per trader (Anthony 2026-11-11: many bots to come, most with a stop and a target): an agent's rules gain marketEntry and noTarget, both off by default and set on the Agent tab; with marketEntry a plan may be kind market (its price within 20 ticks of ChartBridge's own last trade), with noTarget its targetTicks may be 0; a stop is always required; the order path asks the agent's rules for both; a trader with neither behaves as in 0.6.17; 0.6.17: Kill all for the prop accounts (Anthony 2026-11-11): the page message agentKillAllProp flattens what each agent on prop accounts owns (its own flatten), puts its kill switch on and its mode to Shadow, and removes its saved Auto; an agent on the personal account, a Sim account or a group with a member that is not prop, the bot, the copier and manual orders are never touched; refused with no personal account picked; 0.6.16: prop accounts (Anthony 2026-11-10 and 2026-11-11): the personal account is picked once on the chart page (accountPersonal, saved in personal-account.txt), every other account that is not Sim, Backtest or Playback is prop; an agent in Auto on prop accounts kept its account and Auto through the 17:00 ET reset until 0.6.18 ended Auto with the trading day for every agent (agent-<id>-auto.txt) and gets Auto back once after a restart, only when its account is the same, prop, known, flat and idle and the kill switch is off; the accounts message's personalNamed and each row's personal and prop; with no personal account picked nothing is prop and every path is the 0.6.15 one; no order path file changes; 0.6.15: the 1 second pull retired (Anthony 2026-11-03: everything is built from the ticks; The Desk builds its 1 second bars from the master tick day): no 1 second request, no bars1s/ queue and no POST /api/bars-1s; a bars1s or bars1sRoots line does nothing (one Output line per such config line); the files it left are never read, sent or deleted (one Output line a start); /diag bars has no oneSecond; the NQ tick file is unchanged (its window, its time limit and the gate as before), and its final pull no longer waits for a pass where the 1 second pull asked nothing; 0.6.14: the NQ tick file's day check (Anthony 2026-11-03): failed only when history has no trades or under 90 percent of the live trades in the span the live capture covered; a new passing status short (history has fewer in some seconds); holes listed in the check, never failing the day: 60,000 ms or more between two history trades (or from the session's open, or to its close) with a live trade inside more than 1,000 ms from both ends (wider than the measured 4 ms early / 106 ms late skew on purpose), or over a known capture gap (inGap, never at the close), not second-aligned; the whole first to last span when the gaps leave under 600 seconds or 1,000 live trades; a day failed under the old rule with its raw kept checked again (every start lists each failed rule 1 day, tickdays.txt's rule column); a day set aside never resent in a loop; 0.6.13: the NQ tick file's final pull catches up on weekday mornings before 09:15 New York (Anthony 2026-11-03: a request starts before 09:15:00 or not at all, BarsTicket.MayStart asked at the gate, the session still open never pulled), the raw deleted once packed (a stored day not packed yet keeps only its last part, .day.last, sent again at most once a New York day in the final pull's windows until The Desk says packed, then the raw, its state and the part are deleted; /diag tickFile.packWait); 0.6.12: the bar trail follow-ups (an Order Strategy fill's session from its own execution time, NinjaTrader's Execution.Time, an execution of the session before a trade already seen ending the bar trail at once; managed.txt's session: and barEnded only for a bar trail entry); 0.6.11: the bar trail exit option of an Order Strategy (Anthony 2026-11-01: minute or NinjaTrader range bars ChartBridge builds from its live trades, phantom range bars ignored, range bars proven or "not proven yet", the trail ends at the session close, at most 16 bar kinds a market and a 17th refused at placement), the 1 second bars' narrower tick request (12:00 AM of the session's own date, from the open itself when that answer misses the open); 0.6.10: the account lifecycle (Anthony 2026-10-30): remove-only changes for an account NinjaTrader no longer lists (leave its group, a copier follower off then removed, Hide with no stale hold), Hide takes a member out of its group in the same step, a member not in NinjaTrader no longer blocks an agent's group, a group preview sizes only the members gate 2 lets trade, the accounts message's notListed, kept what The Desk rejects inside a 200; also an entry being placed is not a restart (the Placing mark), the NQ tick file to The Desk (ChartBridgeTicks.cs), the 1 second request from the session's open, a tick chart with no history at the open asks again once (historyLate), /diag's pc and every 1 second contract; 0.6.9: the stats suite's Phase 2 (recording only): 1 second bars to The Desk, the order record (every order type, POST /api/order-events), a decision id on a group entry's orders and fills; 0.6.8: the minute book (minute and tick charts' history up to now from every live trade ChartBridge saw), a hole recorded in /diag and history.log (never shown), 20 s limits on a load's minute history and last trades; 0.6.7: the bench (memberBench), no hedging always on, a group's own rules optional and never sizing a member
+        public const string Version = "0.8.0";   // 0.8.0 (the reset build, Anthony 2026-12-05): the feed to Legion (ChartBridgeLegion.cs): once a second from the account timer, only on a change or a 5 s heartbeat, this PC's accounts, groups, agents and bot messages to <legion>/api/pc/feed with the PC's token from legionTokenFile; off unless config.txt names legion; read only, no order path change; and (Anthony 2026-12-05, Bot-Lab law 2.43) an agent's hard ceiling 4 minis or 40 micros (each account's firm limit deciding below it; the personal bot and an agent's default size keep 2 and 20), flatAt at the latest 16:00, agentRules a Legion command (the build's own rules, Arm). 0.7.2: a fill of the chart page's own entry (its ticket, one account or a group's member) goes to The Desk with "by":"page", read from the order's name, so The Desk counts Anthony's hand trades on a prop account as his (Anthony 2026-12-04); the ticket's plain market exit is named the same and says it too (The Desk leaves an automated trade its placer's); no leg, stop, target or ChartBridge exit says it; nothing else changes. 0.7.1: the engine's own bars and their rebuild from NinjaTrader's history for NQ, MNQ, ES and MES only (a trading PC, 2026-12-04: ZB asked, warned and would have raised the alarm); the rebuild's check pairs each live trade with a history trade of its price and volume within 1 s in any order (ES and MNQ refused in the jobs report's fast market), over the overlap's first 120 s on integer keys, each price and volume in order within 0.3 s of the live time plus the feeds' skew, the tape every history trade before its price and volume's start, at most 1 percent of the history trades there with no live twin; a history not caught up (short of the live trades, or a hole where they traded) waits and is asked again without using up the 15 checks (12 such answers, then the alarm), a hole over 10 minutes old a failed check; the asks 2, 4, 8 then 15 minutes apart, after a wait from a minute before the gap only, after a failed check the whole session again; a failed check or a wait is a quiet NOTE in the Output window, the alarm the one banner. 0.7.0: plan fields for the spec runner (Bot-Lab law 9.2, the live pieces 3): a stop entry plan (kind "stop", stopEntry on the trader's rules), managed exits on a plan placed and run by ChartBridge as an agent Order Strategy entry (firstTicks and firstQty, secondTicks and secondQty: the split and thirds, the others' stops to their fills when the first target fills; beTicks: break-even alone), a time stop (timeStopSec: the plan's position closed that long after its fill), the stop at a price (stopPrice: Anthony 2026-12-03, "At the backtest's prices"; targetR, firstR, secondR, beR in R from each fill), and each fill to the agent with its planId and commission; no change to sizing or Kill all. 0.6.28: the copy gate on the first real PC (WORK 2026-12-03, 112 accounts listed, 100 old ones not connected): an account NinjaTrader lists but has not Connected holds the copy only when ChartBridge knows it as trading (ticked, a group seat, the personal pick, or seen Connected this run), as one it does not list (Anthony 2026-12-03, "Ignore unticked accounts"); /diag?copyGate=1 reads and says the NinjaScript Editor whatever the accounts answer, an error too; read only, no order path change. 0.6.27: ChartBridge copies itself (plan step 5, Anthony 2026-11-29: "Usually chartbridge downloads itself and I just f5"): /diag gains copyGate, what the PC updater asks before it copies a new ChartBridge into AddOns by itself, counts only and never a name (the accounts NinjaTrader lists, those not Connected or seen Connected this run and no longer listed, those with a position, those with an order that may still fill, the personal bot not in shadow, the agents not in shadow or about to get a saved Auto back); read only, no order path change. 0.6.26: after a cold start (HOME 2026-11-27): a 4h, 1D or 1W page left with no bars is asked again by ChartBridge once when the gate frees or 60 s after the failure; a tick chart left with no history is told to load again when the late answer frees the gate, in trading hours too; the prior settlement falls back to the latest one kept before the session when the prior session has none (Thanksgiving), said with "missing". 0.6.25: the combined release with chart 1.58.0 (one hand install while flat, after the page): the go-live guards (plan step 3.5, law 9.2 and 9.3): the firms read once a minute from The Desk's GET /api/legion/cohorts, one direction per firm (every prop account of a firm on this PC one way, NQ, MNQ, ES and MES one market, a new entry against it refused from every source, nothing closed or cancelled, an exit always goes, the personal account never bound), one PC per firm (the pick, Auto, its restore and every new entry of a trader or the bot on a prop account), a firm not known holds a trader's or the bot's new prop entry, the GO size is the roster file's, the groups message's firmGuard; Legion's commands (plan step 3.2): agentStopAll (every bot and agent on a prop account by its own rule and the account ledger, a mixed trader's prop seats latched until 18:00 ET) and agentFlattenOff (Shadow and the trader's own flatten in one command), their status lines carry the press's cid; the delta table (buy, sell and unknown volume and the largest single trade per second from 18:00 ET, served before ready with the held-trade seam when a subscribe asks with deltaTable, saved per session and read back at a start, the served window's live trades with their sides; hello features deltaTable); the floor fix (every prop account's end-of-day high kept at every close, in a group or not, through a leave, a deleted group, Hide and a restart; a join with no highest close starts from the kept high, the size or the balance, the larger; the lane join carries The Desk's highClose, never below the balance; the accounts entry's highEod). 0.6.24: release 1 (Anthony 2026-11-16 and 2026-11-17, one hand install): the personal bot brought up to current standards (step 1.6b): the personal account only, every rail set on the Bot tab and all required (fail closed), the size capped only by the hard ceiling (2 minis or 20 micros), the day's loss and profit stops (realized plus open) close the bot's own contracts at once and latch the day until 18:00 ET, an open bot trade followed again after a restart only by its own stop or target; bot only (decision 3a): the day stop and the bot's flatten cancel only the bot's own orders and close only its own share, never Anthony's contracts or orders on the personal account; the owner guard (decision 3b): no bot entry while Anthony holds his own position or working orders on the bot's account and root, a bot entry resting then is cancelled (ruling A) and the Bot tab says it waits (ruling B); a close that cannot go is an error and a voice call (BotNotClosed); executions from before the run are never counted again by the bot; the voice-4 files ship with the page into www\voice, the default voiceFolder now; Cut half (step 1.6c, cutHalf): half the position closed at market, the smaller part on an odd size, the stops and targets there shrunk to the size left in the same step, an exit like Flatten. 0.6.23: a hand move is the move (Anthony 2026-11-13): a removal from a lane by hand (the page's Remove or Hide) is kept in lane-hand.txt and the lane rule leaves it out; putting it in a group by hand clears it; any outcome on The Desk leaves; the groups message's laneRule says the rule's state and the accounts kept out. 0.6.22: the lanes run themselves (Anthony 2026-11-13): once a minute The Desk's GET /api/lane-accounts; a typed eval or funded prop account in no group joins the one group of its Type on the bench, a blown, passed or archived member or one of the other kind leaves once flat; each move a line in the groups message's laneLog; laneRule = off stops it; a lane trader kept through the 17:00 reset; the plan's dayLossDollars, the day's loss stop (answers 31); the voice calls, listen and play only, off unless voice = on (answers 30); the order path gains three listen-only lines. 0.6.21: for the lanes and the runner (build answers 7 part D2 and the review backlog): the pick, the roster file a trader's runner runs, set on the page (agentPick), saved in agent-<id>-pick.txt and sent in welcome and agent, refused in Auto and while exposed; accountState's profitToday and profitWhy, the day's number as the profit stop reads it (the larger realized figure after a late start); the roster reader tightened: the format is the top-level key (D1), rosterFolder a drive-letter full path only (D3), one 2 MB cap for an answer (D4); no order path change. 0.6.20: the Lab's roster files served read only at GET /roster from the folder config.txt's rosterFolder names (build answers 7, part C2; ChartBridgeRoster in ChartBridgeAgents.cs): only by the localhost name, plain *.json files of a plain name directly in that folder, no link, at most 200 files of at most 256 KB, each valid JSON of format specrunner.roster/1 or specrunner.lineup/1, served as it is, a file that is not listed with why; never the folder's path; nothing decided from them. 0.6.19: the day's profit stop (Anthony 2026-11-10, decision 8, and 2026-11-11): a dollar mark per account, realized plus open, for the 18:00 session: the smaller of the day stop a runner sends with its plan (dayStopDollars) and, on an account that is not funded, its consistency percent of its profit target; reached while the trader holds something there, its own flatten starts and it stands down until the roll; once reached the account is refused new entries for the rest of the session by every trader, whatever a later plan names; after a late start the larger realized figure counts, and a day not known is said once (ChartBridgeAgents.cs, and one field in ChartBridgeGroups.cs). The 0.6.18 fix round: an order resting by hand no longer holds back the agent's own close; Kill all puts the kill switch on first and stops a saved Auto that waits with no seats; Auto ends with its trading day on every pass and plan check, for every kind of account. 0.6.18: entry rules per trader (Anthony 2026-11-11: many bots to come, most with a stop and a target): an agent's rules gain marketEntry and noTarget, both off by default and set on the Agent tab; with marketEntry a plan may be kind market (its price within 20 ticks of ChartBridge's own last trade), with noTarget its targetTicks may be 0; a stop is always required; the order path asks the agent's rules for both; a trader with neither behaves as in 0.6.17; 0.6.17: Kill all for the prop accounts (Anthony 2026-11-11): the page message agentKillAllProp flattens what each agent on prop accounts owns (its own flatten), puts its kill switch on and its mode to Shadow, and removes its saved Auto; an agent on the personal account, a Sim account or a group with a member that is not prop, the bot, the copier and manual orders are never touched; refused with no personal account picked; 0.6.16: prop accounts (Anthony 2026-11-10 and 2026-11-11): the personal account is picked once on the chart page (accountPersonal, saved in personal-account.txt), every other account that is not Sim, Backtest or Playback is prop; an agent in Auto on prop accounts kept its account and Auto through the 17:00 ET reset until 0.6.18 ended Auto with the trading day for every agent (agent-<id>-auto.txt) and gets Auto back once after a restart, only when its account is the same, prop, known, flat and idle and the kill switch is off; the accounts message's personalNamed and each row's personal and prop; with no personal account picked nothing is prop and every path is the 0.6.15 one; no order path file changes; 0.6.15: the 1 second pull retired (Anthony 2026-11-03: everything is built from the ticks; The Desk builds its 1 second bars from the master tick day): no 1 second request, no bars1s/ queue and no POST /api/bars-1s; a bars1s or bars1sRoots line does nothing (one Output line per such config line); the files it left are never read, sent or deleted (one Output line a start); /diag bars has no oneSecond; the NQ tick file is unchanged (its window, its time limit and the gate as before), and its final pull no longer waits for a pass where the 1 second pull asked nothing; 0.6.14: the NQ tick file's day check (Anthony 2026-11-03): failed only when history has no trades or under 90 percent of the live trades in the span the live capture covered; a new passing status short (history has fewer in some seconds); holes listed in the check, never failing the day: 60,000 ms or more between two history trades (or from the session's open, or to its close) with a live trade inside more than 1,000 ms from both ends (wider than the measured 4 ms early / 106 ms late skew on purpose), or over a known capture gap (inGap, never at the close), not second-aligned; the whole first to last span when the gaps leave under 600 seconds or 1,000 live trades; a day failed under the old rule with its raw kept checked again (every start lists each failed rule 1 day, tickdays.txt's rule column); a day set aside never resent in a loop; 0.6.13: the NQ tick file's final pull catches up on weekday mornings before 09:15 New York (Anthony 2026-11-03: a request starts before 09:15:00 or not at all, BarsTicket.MayStart asked at the gate, the session still open never pulled), the raw deleted once packed (a stored day not packed yet keeps only its last part, .day.last, sent again at most once a New York day in the final pull's windows until The Desk says packed, then the raw, its state and the part are deleted; /diag tickFile.packWait); 0.6.12: the bar trail follow-ups (an Order Strategy fill's session from its own execution time, NinjaTrader's Execution.Time, an execution of the session before a trade already seen ending the bar trail at once; managed.txt's session: and barEnded only for a bar trail entry); 0.6.11: the bar trail exit option of an Order Strategy (Anthony 2026-11-01: minute or NinjaTrader range bars ChartBridge builds from its live trades, phantom range bars ignored, range bars proven or "not proven yet", the trail ends at the session close, at most 16 bar kinds a market and a 17th refused at placement), the 1 second bars' narrower tick request (12:00 AM of the session's own date, from the open itself when that answer misses the open); 0.6.10: the account lifecycle (Anthony 2026-10-30): remove-only changes for an account NinjaTrader no longer lists (leave its group, a copier follower off then removed, Hide with no stale hold), Hide takes a member out of its group in the same step, a member not in NinjaTrader no longer blocks an agent's group, a group preview sizes only the members gate 2 lets trade, the accounts message's notListed, kept what The Desk rejects inside a 200; also an entry being placed is not a restart (the Placing mark), the NQ tick file to The Desk (ChartBridgeTicks.cs), the 1 second request from the session's open, a tick chart with no history at the open asks again once (historyLate), /diag's pc and every 1 second contract; 0.6.9: the stats suite's Phase 2 (recording only): 1 second bars to The Desk, the order record (every order type, POST /api/order-events), a decision id on a group entry's orders and fills; 0.6.8: the minute book (minute and tick charts' history up to now from every live trade ChartBridge saw), a hole recorded in /diag and history.log (never shown), 20 s limits on a load's minute history and last trades; 0.6.7: the bench (memberBench), no hedging always on, a group's own rules optional and never sizing a member
         private static readonly object Gate = new object();
         private static HttpListener listener;
         private static CancellationTokenSource cts;
@@ -2683,7 +2734,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                     StartListening(cts.Token, 0);
                     ChartBridgeBars.Start();   // daily bars to The Desk, when bars = on (its own low-priority thread)
                     ChartBridgeTicks.Start();  // the NQ tick file, when bars = on and not tickFile = off (two low-priority threads of its own)
-                    ChartBridgeCopier.Start();   // 0.4.0 copier: when copier = on (its own thread and 1 s timer); starts stood down
+                    ChartBridgeHeartbeat.Start();   // 0.8.0: the heartbeat file, now and every 60 s on a pool thread (heartbeatFile = off: nothing)
+                    if (!ChartBridgeLegion.BotsOnly) ChartBridgeCopier.Start();   // 0.4.0 copier: when copier = on (its own thread and 1 s timer); starts stood down. 0.8.0: never on a botsOnly PC (the review: its off message is refused there, so it never starts)
                     try { ChartBridgeBranches.Poll(); } catch (Exception ex) { Log("daily reset error: " + ex.Message); }   // 0.6.3 (audit C1): a 17:00 ET reset missed while off runs now, once every branch is loaded
                     ChartBridgeClock.Start();    // 0.5.6: this PC's clock against a time server, every 5 minutes on its own thread (measures only)
                     return true;
@@ -2695,6 +2747,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     try { if (pollTimer != null) pollTimer.Dispose(); } catch (Exception) { }
                     try { if (htfTimer != null) htfTimer.Dispose(); } catch (Exception) { }
                     accountTimer = null; pollTimer = null; htfTimer = null;
+                    ChartBridgeHeartbeat.Stop();   // 0.8.0
                     ChartBridgeAccounts.Stop();   // 0.4.0 accounts
                     ChartBridgeCopier.Stop();   // 0.4.0 copier:
                     Unwatch();
@@ -2715,6 +2768,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 ChartBridgeTicks.Stop();    // the NQ tick file: capture off, its threads end, a post in flight aborted
                 ChartBridgeCopier.Stop();   // 0.4.0 copier:
                 ChartBridgeClock.Stop();    // 0.5.6: the time check
+                ChartBridgeHeartbeat.Stop();   // 0.8.0: no more writes; the file goes stale, as it should
                 try { if (accountTimer != null) accountTimer.Dispose(); } catch (Exception) { }
                 accountTimer = null;
                 try { if (pollTimer != null) pollTimer.Dispose(); } catch (Exception) { }
@@ -2993,16 +3047,22 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
             else if (type == "htf") OnHtfMessage(client, text);                 // 0.3.7: 4h, 1D, 1W bars (strict)
             else if (type == "weekProfile") OnWeekProfileMessage(client, text); // 0.3.7: the last 5 sessions' volume at price (strict)
+            else if (ChartBridgeLegion.PageRefusal(type) != null) client.Send("{\"type\":\"reject\"" + CidPart(text) + ",\"reason\":" + CbJson.Str(ChartBridgeLegion.PageRefusal(type)) + "}");   // 0.8.0: botsOnly, a page's new entry refused (exits go)
             else if (type == "auth" || type == "order" || type == "change" || type == "plan" || type == "cancel" || type == "flatten" || type == "groupPreview" || type == "groupOrder" || type == "cutHalf")   // 0.6.5: groupPreview, groupOrder; release 1 (1.6c): cutHalf
                 ChartBridgeOrders.OnMessage(client, type, text);   // every order path and its gates live in ChartBridgeOrders.cs
             else if (ChartBridgeGroups.Handles(type)) ChartBridgeGroups.OnMessage(client, type, text);   // 0.5.8: groupSave, groupDelete, accountGroup, accountLimits (ChartBridgeGroups.cs; no order calls); 0.6.7: memberBench
             else if (type == "client" || type == "accountTrade" || type == "accountArchive" || type == "accountUnarchive" || type == "accountPersonal")   // 0.6.16: accountPersonal, the one-time pick of the personal account
                 ChartBridgeAccounts.OnMessage(client, type, text);   // 0.4.0 accounts: v3 page, the checkmark and Archive (ChartBridgeAccounts.cs; no order calls)
             else if (type == "merge") ChartBridgeOrders.OnMessage(client, type, text);   // 0.4.0 B4: Merge stops and targets (ChartBridgeMerge.cs)
+            else if (ChartBridgeLegion.BotsOnly && (type.StartsWith("copier", StringComparison.Ordinal) || type.StartsWith("bot", StringComparison.Ordinal))) client.Send("{\"type\":\"reject\"" + CidPart(text) + ",\"reason\":" + CbJson.Str("this PC trades bots only (botsOnly = true in config.txt): the copier and the personal bot are off here") + "}");   // 0.8.0
             else if (type.StartsWith("copier", StringComparison.Ordinal)) ChartBridgeGroups.CopierMessage(() => ChartBridgeCopier.OnMessage(client, type, text), type, text);   // 0.4.0 copier: copier*; 0.6.23: a copier account let go by hand goes on the lane rule's hand list
             else if (type.StartsWith("bot", StringComparison.Ordinal)) ChartBridgeBot.OnPageMessage(client, type, text);   // 0.4.0 bot: botMode, botKill, botSeen, botAnswer, botRails
             else if (type.StartsWith("agent", StringComparison.Ordinal)) ChartBridgeAgents.OnPageMessage(client, type, text);   // 0.5.0 agents: agentMode, agentKill, agentSeen, agentAnswer, agentAccount, agentRules
         }
+
+        // 0.8.0: a page message's own cid, for a refusal the page can match ("" when it sent none or it is not a plain string).
+        private static readonly Regex CidRx = new Regex("\"cid\":(\"[A-Za-z0-9_.:-]{1,80}\")");
+        private static string CidPart(string text) { Match m = CidRx.Match(text); return m.Success ? ",\"cid\":" + m.Groups[1].Value : ""; }
 
         // The order code's lookups (0.4.0): a root that may be traded from the chart and its contract. A quote-only root
         // (quoteRoots) is never one: null, as for a root not served, so no order path can reach its contract.
@@ -3027,7 +3087,14 @@ namespace NinjaTrader.NinjaScript.AddOns
             return root != null && Instruments.TryGetValue(root, out inst) ? inst : null;
         }
 
-        public static ICollection<ChartBridgeClient> AllClients() { return Clients.Values; }   // 0.4.0 accounts: ChartBridgeAccounts.cs sends per page
+        public static ICollection<ChartBridgeClient> AllClients()   // 0.4.0 accounts: ChartBridgeAccounts.cs sends per page
+        {
+            ChartBridgeClient legion = ChartBridgeLegion.RunningPage;   // 0.8.0 (the review): a Legion command's own page hears the press's answer too
+            if (legion == null) return Clients.Values;
+            List<ChartBridgeClient> all = new List<ChartBridgeClient>(Clients.Values);
+            all.Add(legion);
+            return all;
+        }
 
         public static void SendToTraders(string json)
         {
@@ -3236,8 +3303,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                 string root = RootOf(e.Instrument);
                 double t = ChartBridgeTime.EtSeconds(utc);
                 ChartBridgeOrders.NoteLast(root, e.Price, t, e.Volume);   // the trade's New York time (the bar trail's bars) and, 0.7.0, its volume (the engine's own levels)
-                int method, cat;
-                int side = SideTagger(root).Tag(e.Price, e.Time, e.Bid, e.Ask, out method, out cat);
+                int method, cat; double qBid, qAsk;
+                int side = SideTagger(root).Tag(e.Price, e.Time, e.Bid, e.Ask, out method, out cat, out qBid, out qAsk);   // 0.8.0: and the quote it used, for the tick file
                 string json = "{\"type\":\"tick\",\"root\":" + CbJson.Str(root) +
                     ",\"t\":" + CbJson.Num3(t) +
                     ",\"u\":" + CbJson.Num3(ChartBridgeTime.UtcMs(utc)) +
@@ -3279,8 +3346,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                 // 0.4.0: tape timing counters (/diag "tape"), after the trade went out, on their own: never stop a trade (ChartBridgeTape.cs)
                 try { ChartBridgeTape.OnPrint(root, book.Tick, ChartBridgeTime.UtcMs(utc), rx, t, e.Price); }
                 catch (Exception tx) { ChartBridgeTape.Failed(tx); }
-                // the NQ tick file (ChartBridgeTicks.cs): one enqueue on a bounded queue, never a wait (a full queue drops and counts)
-                try { ChartBridgeTicks.OnTrade(root, e.Instrument != null ? e.Instrument.FullName : null, book.Tick, ChartBridgeTime.UtcMs(utc), e.Price, e.Volume, side, method); }
+                // the tick file (ChartBridgeTicks.cs; 0.8.0: the roots of tickFileRoots, with the bid and ask the side used): one enqueue on
+                // a bounded queue, never a wait (a full queue drops and counts)
+                try { ChartBridgeTicks.OnTrade(root, e.Instrument != null ? e.Instrument.FullName : null, book.Tick, ChartBridgeTime.UtcMs(utc), e.Price, e.Volume, side, method, qBid, qAsk); }
                 catch (Exception) { }
                 HtfOnTrade(root, e.Time, t, e.Price, e.Volume);   // 0.3.7: the forming 4h, 1D and 1W bars, from this trade (no request)
                 ChartBridgeBot.OnTick(json);   // 0.4.0 bot: every live trade to the bot (one read when none is connected)
@@ -6546,6 +6614,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             try { ChartBridgeBot.OnExec(account, inst, side, qty, price, orderId, json, ExecKey(account, id, time, price, qty, orderId), time); } catch (Exception ex) { Log("bot fill error: " + ex.Message); }   // 0.4.0 bot: its trades, losses and fills; release 1 (decision 3, R12 finding 2): with its key, so a replayed one is never counted twice
             try { ChartBridgeAgents.OnExec(account, inst, side, qty, price, orderId, json); } catch (Exception ex) { Log("agent fill error: " + ex.Message); }   // 0.5.0 agents: each agent's trades, losses and fills
             try { ChartBridgeOrders.StrategyExecution(account, execOrder, orderId, time); } catch (Exception ex) { Log("strategy fill error: " + ex.Message); }   // 1.42: an Order Strategy entry's session from its execution's own time
+            try { ChartBridgeLegion.OnExec(json); } catch (Exception) { }   // 0.8.0: kept for Legion's day chart (listen only)
             if (!ChartBridgeConfig.PostFills) return;
             string desk = DeskFillJson(account, inst, side, qty, price, time, id, orderId, execOrder);
             if (deskBatch != null) deskBatch.Add(desk); else ChartBridgeDesk.Queue(desk);
@@ -6696,6 +6765,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             b.Append(",\"desk\":").Append(ChartBridgeDesk.DiagJson());
             b.Append(",\"stops\":").Append(ChartBridgeStops.DiagJson());   // 0.6.6: the stop record to The Desk
             b.Append(",\"orderRecord\":").Append(ChartBridgeOrderRecord.DiagJson());   // 0.6.9: the order record to The Desk, and the decision ids
+            b.Append(",\"legion\":").Append(ChartBridgeLegion.DiagJson());   // 0.8.0: the feed to Legion (its state, never the token)
+            b.Append(",\"heartbeat\":").Append(ChartBridgeHeartbeat.DiagJson());   // 0.8.0: the heartbeat file (the path in use, the last write, the last error)
             b.Append(",\"bars\":").Append(ChartBridgeBars.DiagJson());   // 0.3.6: daily 1-minute bars to The Desk
             b.Append(",\"tickFile\":").Append(ChartBridgeTicks.DiagJson());   // the NQ tick file to The Desk (ChartBridgeTicks.cs)
             b.Append(",\"seams\":").Append(SeamsJson());   // 0.3.3: where each load's backfill met the live trades
@@ -7222,6 +7293,202 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (!done) ChartBridgeServer.Log("voice: " + call + " did not finish within " + (PlayTimeoutMs / 1000) + " s: dropped");
         }
     }
+
+    // ------------------------------------------------------------------ 0.8.0: the heartbeat file
+    // NinjaTrader on the server needs a sign-in by hand after a crash or a restart, and at its sign-in window no add-on runs. So
+    // while ChartBridge is loaded (NinjaTrader is signed in), every 60 s, it writes a small file a watcher on the same PC reads
+    // (ServerWatch: an e-mail when it goes stale or a connection is not connected; Anthony 2026-12-09). A stale file means
+    // NinjaTrader is not running, sits at its sign-in window, or ChartBridge did not start.
+    //   {"format":"chartbridge.heartbeat/1","at":<UTC ms>,"version":"0.8.0",
+    //    "connections":[{"name":"<the connection's name in NinjaTrader>","status":"connected"}]}
+    // status is NinjaTrader's ConnectionStatus in lower case: connected, connecting, connectionlost, disconnecting, disconnected
+    // ("unknown" when it cannot be read). Connection names only (NinjaTrader's Connection.Options.Name, read by name): never an
+    // account, a user name, a password or anything from the account list. Sorted by name, at most MaxConnections.
+    // Written whole to <file>.tmp beside it, then put in place with File.Replace (File.Move the first time), so a reader never
+    // sees half a file. config.txt: heartbeatFile = <full path> or off; the default is <NinjaTrader's user data folder>\ChartBridge\
+    // heartbeat.json (NinjaTrader.Core.Globals.UserDataDir). A failed write is said once in the Output window (and once more
+    // when a write works again), never thrown: ChartBridge carries on. Never an order, never the order path.
+    public static class ChartBridgeHeartbeat
+    {
+        public const string Format = "chartbridge.heartbeat/1", FileName = "heartbeat.json";
+        public const int EveryMs = 60000, MaxConnections = 50, MaxNameLength = 64;
+        public static Func<double> NowMs = ChartBridgeTime.NowUtcMs;
+        private static readonly object Sync = new object();
+        private static System.Threading.Timer timer;
+        private static int writing;
+        private static string configured;   // null: the default path; "": off; else the full path config.txt named
+        private static double lastWriteMs = double.NaN;
+        private static string lastError;     // the last write's error; null after a good one
+        private static long writes, failures;
+
+        // ---------------------------------------------------------- config.txt: heartbeatFile = <full path> | off
+        public static void ResetConfig() { lock (Sync) configured = null; }
+        public static bool ReadConfig(string key, string val)
+        {
+            if (key != "heartbeatFile") return false;
+            string v = (val ?? "").Trim().Trim('"').Trim();
+            string chosen;
+            if (v.Equals("off", StringComparison.OrdinalIgnoreCase)) chosen = "";
+            else if (v.Length == 0) chosen = null;
+            else if (FullFilePath(v)) chosen = v;
+            else
+            {
+                chosen = null;
+                ChartBridgeServer.Log("config.txt: heartbeatFile must be a full path to a file, or off; the default " + DefaultPath + " is used");
+            }
+            lock (Sync) configured = chosen;
+            return true;
+        }
+
+        private static bool FullFilePath(string v)
+        {
+            try
+            {
+                if (!Path.IsPathRooted(v) || v.EndsWith("\\") || v.EndsWith("/")) return false;
+                if (v.IndexOfAny(Path.GetInvalidPathChars()) >= 0) return false;
+                string full = Path.GetFullPath(v), name = Path.GetFileName(full), dir = Path.GetDirectoryName(full);
+                if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(dir)) return false;
+                if (Path.DirectorySeparatorChar == '\\' && !(v.Length > 2 && char.IsLetter(v[0]) && v[1] == ':' && (v[2] == '\\' || v[2] == '/')) && !v.StartsWith("\\\\")) return false;   // Windows: a drive letter or a share, never "\x"
+                return true;
+            }
+            catch (Exception) { return false; }
+        }
+
+        public static string DefaultPath { get { return Path.Combine(ChartBridgeConfig.Folder, FileName); } }
+        // The file in use; null when heartbeatFile = off.
+        public static string FilePath { get { string c; lock (Sync) c = configured; return c == null ? DefaultPath : c.Length == 0 ? null : c; } }
+        public static bool On { get { return FilePath != null; } }
+
+        // ---------------------------------------------------------- start and stop (ChartBridgeServer.Start and Stop)
+        public static void Start()
+        {
+            Stop();
+            lock (Sync) { lastWriteMs = double.NaN; lastError = null; writes = 0; failures = 0; }
+            if (!On) { ChartBridgeServer.Log("heartbeat file is off (heartbeatFile = off in config.txt)"); return; }
+            lock (Sync) timer = new System.Threading.Timer(delegate { try { WriteNow(); } catch (Exception) { } }, null, 0, EveryMs);   // the first write at once, on a pool thread, then every 60 s
+        }
+
+        public static void Stop()
+        {
+            System.Threading.Timer t;
+            lock (Sync) { t = timer; timer = null; }
+            try { if (t != null) t.Dispose(); } catch (Exception) { }
+        }
+
+        public static bool Running { get { lock (Sync) return timer != null; } }
+
+        // ---------------------------------------------------------- one write
+        // True when the file was written. Never throws. One write at a time: a tick that finds one running does nothing.
+        public static bool WriteNow()
+        {
+            if (Interlocked.CompareExchange(ref writing, 1, 0) != 0) return false;
+            try
+            {
+                string file = FilePath;
+                if (file == null) return false;
+                string error = null;
+                double at = double.NaN;
+                try
+                {
+                    at = Math.Floor(NowMs());
+                    string json = Json(at, ChartBridgeServer.Version, Connections());
+                    string dir = Path.GetDirectoryName(Path.GetFullPath(file));
+                    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                    string tmp = file + ".tmp";
+                    File.WriteAllText(tmp, json, new UTF8Encoding(false));
+                    if (File.Exists(file)) File.Replace(tmp, file, null);
+                    else File.Move(tmp, file);
+                }
+                catch (Exception ex) { error = ex.GetType().Name + ": " + ex.Message; }
+                bool sayFail = false, sayBack = false;
+                lock (Sync)
+                {
+                    if (error == null) { sayBack = lastError != null; lastError = null; lastWriteMs = at; writes++; }
+                    else { sayFail = lastError == null; lastError = error; failures++; }
+                }
+                if (sayFail) ChartBridgeServer.Log("heartbeat file could not be written (" + error + "); ChartBridge carries on and tries again every " + (EveryMs / 1000) + " s, said once");
+                if (sayBack) ChartBridgeServer.Log("heartbeat file written again");
+                return error == null;
+            }
+            catch (Exception) { return false; }
+            finally { Interlocked.Exchange(ref writing, 0); }
+        }
+
+        // NinjaTrader's connections: { name, status, price } each, sorted by name. A connection whose name cannot be read has a null
+        // name. price is the connection's price feed (PriceStatus): a connection whose orders are up but whose prices are down reads
+        // status "connected" and price "connectionlost", so a watcher can tell (the Live connection is kept for its data).
+        public static List<string[]> Connections()
+        {
+            List<string[]> list = new List<string[]>();
+            try
+            {
+                lock (Connection.Connections)
+                    foreach (Connection c in Connection.Connections)
+                    {
+                        if (c == null) continue;
+                        list.Add(new[] { NameOf(c), StatusOf(c), PriceOf(c) });
+                        if (list.Count >= MaxConnections) break;
+                    }
+            }
+            catch (Exception) { }
+            return list.OrderBy(x => x[0] ?? "", StringComparer.Ordinal).ToList();
+        }
+
+        // Connection.Options.Name, read by name (so a NinjaTrader without it still compiles); nothing else of Options is read.
+        private static string NameOf(Connection c)
+        {
+            try
+            {
+                PropertyInfo op = c.GetType().GetProperty("Options");
+                object o = op != null ? op.GetValue(c, null) : null;
+                PropertyInfo np = o != null ? o.GetType().GetProperty("Name") : null;
+                string n = np != null ? np.GetValue(o, null) as string : null;
+                if (n == null) return null;
+                n = n.Trim();
+                return n.Length > MaxNameLength ? n.Substring(0, MaxNameLength) : n;
+            }
+            catch (Exception) { return null; }
+        }
+
+        private static string StatusOf(Connection c)
+        {
+            try { return c.Status.ToString().ToLowerInvariant(); } catch (Exception) { return "unknown"; }
+        }
+
+        private static string PriceOf(Connection c)
+        {
+            try { return c.PriceStatus.ToString().ToLowerInvariant(); } catch (Exception) { return "unknown"; }
+        }
+
+        public static string Json(double at, string version, List<string[]> connections)
+        {
+            StringBuilder b = new StringBuilder("{\"format\":");
+            b.Append(CbJson.Str(Format)).Append(",\"at\":").Append(at.ToString("0", CultureInfo.InvariantCulture));
+            b.Append(",\"version\":").Append(CbJson.Str(version)).Append(",\"connections\":[");
+            for (int i = 0; i < connections.Count; i++)
+            {
+                if (i > 0) b.Append(',');
+                b.Append("{\"name\":").Append(CbJson.Str(connections[i][0])).Append(",\"status\":").Append(CbJson.Str(connections[i][1]));
+                if (connections[i].Length > 2) b.Append(",\"price\":").Append(CbJson.Str(connections[i][2]));
+                b.Append('}');
+            }
+            return b.Append("]}").ToString();
+        }
+
+        // /diag heartbeat: on, the file in use ("default" for the default path, which holds the Windows user name: the review of
+        // 2026-12-09, C5), the last good write (UTC ms), the last error, counts since this start.
+        public static string DiagJson()
+        {
+            string file = FilePath, shown;
+            lock (Sync) shown = configured == null ? "default" : file;
+            lock (Sync)
+                return "{\"on\":" + (file != null ? "true" : "false") + ",\"path\":" + CbJson.Str(shown) + ",\"everySec\":" + (EveryMs / 1000).ToString(CultureInfo.InvariantCulture) +
+                       ",\"running\":" + (timer != null ? "true" : "false") +
+                       ",\"lastWrite\":" + (double.IsNaN(lastWriteMs) ? "null" : lastWriteMs.ToString("0", CultureInfo.InvariantCulture)) +
+                       ",\"lastError\":" + CbJson.Str(lastError) + ",\"writes\":" + writes.ToString(CultureInfo.InvariantCulture) + ",\"failures\":" + failures.ToString(CultureInfo.InvariantCulture) + "}";
+        }
+    }
+    // ------------------------------------------------------------------ end of the heartbeat file
 
     // ------------------------------------------------------------------ 0.5.6: this PC's clock against a time server (build list #77)
     // The page's feed delay is ChartBridge's receipt of a trade (rx, this PC's clock through ChartBridgeTime.NowUtcMs) minus the

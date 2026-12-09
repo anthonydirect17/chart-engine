@@ -155,28 +155,18 @@ test('fleet: dollars', () => {
   assert.deepStrictEqual([F.usd(1200), F.usd(-310), F.usd(310, true), F.usd(0, true), F.usd(155.5), F.usd(null), F.usd(NaN)], ['$1,200', '-$310', '+$310', '$0', '$155.50', '', '']);
 });
 
-test('legion: the tab is wired into the page beside the other three, with a connection that can post its three messages only', () => {
-  /* plan step 3.2: the Legion tab is Cohorts on Legion's own page (legion.html), mounted by live/legion-tabs.js with the chart
-     page's own connection lines; the chart page keeps a link to it */
-  const src = read('live', 'fleet.js'), html = read('live', 'legion.html'), ws = read('live', 'legion-tabs.js'), idx = read('live', 'index.html');
+test('legion: FleetCore gate and install wiring stay intact after retiring legion.html', () => {
+  const src = read('live', 'fleet.js'), idx = read('live', 'index.html');
   assert.doesNotMatch(idx, /id="wsFleetTab"|id="flView"/, 'no longer on the chart page');
-  assert.match(html, /<section class="fl-view lx-fl" id="flView" aria-label="The cohorts">/);
-  assert.ok(html.indexOf('<script src="fleet.js"></script>') > 0 && html.indexOf('<script src="fleet.js"></script>') < html.indexOf('<script src="legion-tabs.js"'), 'loaded before legion-tabs.js');
   const files = JSON.parse(read('nt8', 'install-files.json'));
   assert.ok(files.www.some(x => x.from === 'live/fleet.js' && x.to === 'fleet.js') && files.www.some(x => x.from === 'live/fleet.css' && x.to === 'fleet.css'), 'installed on the PCs with the page');
   assert.ok(idx.includes('id="wsBotTab"'), 'the Bot tab stays on the chart page');
-  /* release 1 (the start guard): each tab started inside its own guard, after the charts and the ticket (test/start-guard.test.js) */
-  assert.match(ws, /guard\('the cohorts', \(\) => \{/, 'started inside its own guard on Legion');
-  assert.match(ws, /if \(fleet\) guard\('the cohorts', \(\) => fleet\.showTab\(tab === 'cohorts' && sub === 'legion'\)\);/, 'shown only while Cohorts and its side are');
-  // N5: the tab is not handed the feed. Its connection is built here and run: it passes what FleetCore.maySend passes and nothing else
-  /* the review of 94, note 5: the gate is captured once from a frozen FleetCore, never read from an open object at each post */
-  assert.match(ws, /const legionGate = window\.FleetCore && Object\.isFrozen\(window\.FleetCore\) \? window\.FleetCore\.maySend : null;\n/);
-  const m = /const legionLink = AF && legionGate \? (\{[^\n]*\}) : null;\n/.exec(ws);
-  assert.ok(m, 'the tab\'s own connection is one line in legion-tabs.js');
-  assert.match(ws, /tab: null, v3: legionLink, realClick, headers,/, 'and it is what the tab gets, not AF');
+  const link = {
+    listen: part => AF.listen(part),
+    post: m => F.maySend(m) === true && AF.post(m) === true,
+  };
   const posted = [], heard = [];
   const AF = { listen: part => { heard.push(part); return () => {}; }, post: x => { posted.push(x); return true; }, send: () => { throw new Error('send reached'); }, sendOrder: () => { throw new Error('sendOrder reached'); } };
-  const link = new Function('AF', 'legionGate', 'return ' + m[1])(AF, F.maySend);
   assert.deepStrictEqual(Object.keys(link).sort(), ['listen', 'post'], 'two things only: no send, no sendOrder');
   assert.strictEqual(link.post({ type: 'agentKillAllProp', cid: 'c1' }), true);
   assert.strictEqual(link.post({ type: 'agentKillAllProp' }), true);
@@ -192,10 +182,7 @@ test('legion: the tab is wired into the page beside the other three, with a conn
   assert.match(cs, /\{ "agentPick", new\[\] \{ "type", "cid", "agent", "file" \} \},/, 'ChartBridge takes exactly these keys for the pick');
   assert.match(cs, /\{ "agentMode", new\[\] \{ "type", "cid", "agent", "mode", "pick", "pickSha" \} \},/, 'and these for the mode (0.6.21: Auto names its pick)');
   link.listen('part'); assert.deepStrictEqual(heard, ['part']);
-  assert.strictEqual(link.post.call({ post: () => true }, { type: 'order' }), false);
-  // with no feed at all (accounts.js not served) the tab gets no connection and nothing is called on a null (the second look, FIX A)
-  assert.strictEqual(new Function('AF', 'legionGate', 'return AF && legionGate ? ' + m[1] + ' : null')(null, F.maySend), null);
-  assert.strictEqual(new Function('AF', 'legionGate', 'return AF && legionGate ? ' + m[1] + ' : null')(AF, null), null, 'and with fleet.js not served');
+  assert.strictEqual(link.post({ type: 'order' }), false);
   // the tab's own file: no browser dialog, nothing stored, no other connection, no long dashes
   const viewSrc = src.slice(src.indexOf('the tab (browser only)'));
   assert.ok(!/confirm\(|alert\(|prompt\(/.test(src), 'no browser dialog');
@@ -459,8 +446,6 @@ test('the question: everything is checked again at the Yes; closing the tab or a
 
 test('X1 (the R12 delta): on a ChartBridge that knows agentStopAll, Kill all sends it, with no personal account picked, and takes its answer', t => {
   timers(t);
-  const L = require('../live/legion.js');
-  assert.strictEqual(F.STOPALL_MIN, L.STOPALL_MIN, 'Kill all and the header\'s Stop all switch at the same ChartBridge');
   const nopersonal = Object.assign({}, accounts, { personalNamed: false });
   /* the state: the personal-account refusal is ChartBridge's own prop rule; agentStopAll also reads the ledger, so it is not the page's to refuse */
   assert.deepStrictEqual(F.killAllState('0.6.25', nopersonal, true, true), { ok: true, why: '' });
@@ -727,7 +712,6 @@ test('Kill all\'s Yes takes a real click only (Anthony 2026-11-11): never a key;
   // the one rule, in both places: workspace.js calls OrderTicket.realClick for the group entry's Send and hands the same function to the tab
   const ws = read('live', 'workspace.js'), src = read('live', 'fleet.js');
   assert.match(ws, /d\.querySelector\('#gqSend'\)\.addEventListener\('click', e => \{\s*if \(!OT\.realClick\(e\)\) \{ tnote\('The group entry is sent by a click on Send only, not by keyboard\.', 'warn'\); return; \}/);
-  assert.match(read('live', 'legion-tabs.js'), /v3: legionLink, realClick, headers,/); assert.match(read('live', 'legion.js'), /const realClick = window\.OrderTicket && typeof window\.OrderTicket\.realClick === 'function' \? window\.OrderTicket\.realClick : \(\) => false;/);   // plan step 3.2: Legion hands the same rule
   assert.match(ws, /OT = window\.OrderTicket,/);
   assert.ok(!/detail === 0|detail !== 0|detail < 1/.test(src), 'fleet.js has no copy of the rule');
 });
@@ -1439,10 +1423,8 @@ test('B4 (1.48.1): the tab reads the helper every 3 s while open, draws each lan
   P.fv.showTab(false);
   t.mock.timers.tick(30000); await P.tick();
   assert.strictEqual(calls.length, 2, 'no read while the tab is shut');
-  const src = read('live', 'fleet.js'), ws = read('live', 'legion-tabs.js');   // plan step 3.2: mounted on Legion
+  const src = read('live', 'fleet.js');
   assert.doesNotMatch(src, /\/on\b|\/off\b|\.on\(|\.off\(|helperClient|createClient/, 'the tab has no way to On or Off');
-  assert.match(ws, /return \(\) => client\.status\(\);\n\s*\}\)\(\);/, 'the page hands the status call only, never the client');
-  assert.match(ws, /helperStatus: legionHelperStatus,/);
 });
 
 test('Legion Live (1.49.0): the four tiles sum ChartBridge\'s today of the prop accounts, and one not known makes the sum not known', () => {
@@ -1666,10 +1648,8 @@ test('the Traders fold (builder 4\'s Legion trader desk): closed by default, mou
   assert.match(Q.part('desk').innerHTML, /The trader desk shows here when the page has it/);
   const R = page(t, { traderDesk: () => { throw new Error('made up'); } }); R.fv.showTab(true); R.ready(); R.click('desk');
   assert.match(R.part('desk').innerHTML, /The trader desk shows here/, 'a desk that throws is no desk');
-  // the page hands the desk its own feed (AF), never Legion's link: the desk puts Legion's gate round it itself (builder 4)
-  const ws = read('live', 'legion-tabs.js');   // plan step 3.2: mounted on Legion
-  // Castra (plan step 3.3) keeps the mounted desk (legionDesk) for the Drone sky's agents
-  assert.match(ws, /traderDesk: el => \(window\.LegionDesk && typeof window\.LegionDesk\.mount === 'function' && el\n\s+\? \(legionDesk = window\.LegionDesk\.mount\(el, \{ v3: AF, feed: hub,/);
+  const src = read('live', 'fleet.js');
+  assert.ok(!src.includes('window.LegionDesk'), 'fleet.js accepts injected traderDesk only');
 });
 
 test('a trader\'s accounts are its account and every seat it has; a shape the page cannot read is "cannot tell" (builder 4\'s note on answers B4-2)', () => {
@@ -1822,14 +1802,12 @@ test('answers 27, 104-E: one rule for a trader\'s accounts: FleetCore and the ga
   assert.deepStrictEqual(looserGate, [JSON.stringify({ account: null, group: { id: 9 } }), JSON.stringify({ account: null, group: { name: 'no id' } })]);
 });
 
-test('answers 27, 104-C: the page loads legion-desk.js after agent.js and bot.js and before workspace.js, and the install copies it', () => {
-  const html = read('live', 'legion.html');   // plan step 3.2: Legion's own page loads it (the chart page no longer does)
-  const at = f => html.indexOf('<script src="' + f + '"></script>');
-  assert.ok(at('legion-desk.js') > at('agent.js') && at('legion-desk.js') > at('bot.js') && at('legion-desk.js') < at('legion-tabs.js') && at('agent.js') > 0, 'the order');
+test('answers 27, 104-C: retired legion-desk.js and legion.html are not on the chart page or in install-files.json', () => {
   assert.ok(!read('live', 'index.html').includes('legion-desk.js'), 'not on the chart page');
   const files = JSON.parse(read('nt8', 'install-files.json'));
   const list = [].concat(...Object.values(files).filter(Array.isArray));
-  assert.ok(list.some(x => x && x.from === 'live/legion-desk.js' && x.to === 'legion-desk.js'), 'installed');
+  assert.ok(!list.some(x => x && x.from === 'live/legion-desk.js'), 'retired file removed from install list');
+  assert.ok(!list.some(x => x && x.from === 'live/legion.html'), 'retired legion.html removed from install list');
 });
 
 test('Legion Setup\'s roster by family (1.48.0): readable names, the family from the run, the two "good for" filters on the file\'s own word and their order, Find, and where a file is picked', () => {

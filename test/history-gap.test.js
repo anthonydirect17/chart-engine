@@ -19,16 +19,12 @@ test('1.38.1: the page says a LOADING that waits, shows no hole notice (Anthony:
   assert.doesNotMatch(cs, /AfterReady\(|Status\("warn"/, 'ChartBridge sends no hole or time-limit status to the page (review of 0.6.8, item 4)');
   assert.match(cs, /if \(L\.Hole != null\) HistoryNote\(L\.Root, "history ends early: "/, 'the hole is recorded: /diag and history.log');
   assert.doesNotMatch(live, /sessionStorage/, 'no sessionStorage bar cache (Anthony\'s instruction)');
-  for (const f of ['live/live.js', 'live/league.js', 'live/agents-sky.js', 'live/agents-strip.js', 'live/workspace.js', 'nt8/ChartBridge.cs', 'nt8/PROTOCOL.md', 'nt8/check/GapHarness.cs', 'test/history-gap.test.js', 'test/fake-bridge.mjs', 'CHANGELOG.md'])
+  for (const f of ['live/live.js', 'live/agents-sky.js', 'live/agents-strip.js', 'live/workspace.js', 'nt8/ChartBridge.cs', 'nt8/PROTOCOL.md', 'nt8/check/GapHarness.cs', 'test/history-gap.test.js', 'test/fake-bridge.mjs', 'CHANGELOG.md'])
     assert.doesNotMatch(read(f), /[\u2013\u2014]/, f + ': no em or en dashes');
 });
 
-test('1.38.1 (Anthony 2026-10-23): the Drone sky is NQ 1 min; the seats\' MNQ prices drawn unconverted (1.57.0: no League chart now)', () => {
-  const lg = read('live/league.js');
-  assert.match(lg, /root: 'NQ', busy: false[,}]/);
-  assert.doesNotMatch(lg, /ChartLive\.mount/, '1.57.0 (Anthony 2026-11-13): the Colosseum has no chart of its own');
+test('1.38.1 (Anthony 2026-10-23): the Drone sky is NQ 1 min (1.57.0: no League chart now)', () => {
   assert.equal(LP.daysFor('m1'), 5);
-  assert.match(lg, /const ROOTS = \['MNQ', 'NQ'\];/, 'the marks draw on NQ and MNQ charts at their own prices');
   const sky = read('live/agents-sky.js');
   assert.match(sky, /ctx\.fillText\(fit\(SKY_ROOT \+ ' ' \+ fmtPx\(last\)/, 'the sky\'s price label says NQ');
   assert.doesNotMatch(sky, /'MNQ ' \+|Waiting for MNQ|watching MNQ/);
@@ -36,7 +32,7 @@ test('1.38.1 (Anthony 2026-10-23): the Drone sky is NQ 1 min; the seats\' MNQ pr
 
 test('0.6.8: ChartBridge keeps a minute book per instrument and joins it to NinjaTrader\'s minute answer at one seam', () => {
   const cs = read('nt8/ChartBridge.cs');
-  assert.match(cs, /public const string Version = "0\.(6\.([89]|1[0-9]|2[0-8])|7\.[0-2])";/);   // 0.7.1: the engine's bars for the four roots, the order-free check (no history change); 0.6.28: the copy gate on WORK (no history change); 0.6.27: ChartBridge copies itself (no history change); 0.6.26: after a cold start (a tick chart told to load again in trading hours too; the history path otherwise unchanged); 0.6.25: the combined release (no history change); 0.6.24: release 1 (no history change); 0.6.21: the pick and profitToday (no history change); 0.6.20: the roster served (no history change); 0.6.19: the day's profit stop (no history change); 0.6.18: entry rules per trader (no history change); 0.6.17: Kill all for the prop accounts (no history change); 0.6.16: prop accounts (no history change); 0.6.15: the 1 second pull retired (no history change); 0.6.14: the tick day check rule; 0.6.9: the history path unchanged (recording only); 0.6.10: the account lifecycle (no history change); 0.6.11: the bar trail, the 1 second request (no history change); 0.6.12: the bar trail follow-ups (no history change)
+  assert.match(cs, /public const string Version = "0\.(6\.([89]|1[0-9]|2[0-8])|7\.[0-2]|8\.0)";/);   // 0.7.1: the engine's bars for the four roots, the order-free check (no history change); 0.6.28: the copy gate on WORK (no history change); 0.6.27: ChartBridge copies itself (no history change); 0.6.26: after a cold start (a tick chart told to load again in trading hours too; the history path otherwise unchanged); 0.6.25: the combined release (no history change); 0.6.24: release 1 (no history change); 0.6.21: the pick and profitToday (no history change); 0.6.20: the roster served (no history change); 0.6.19: the day's profit stop (no history change); 0.6.18: entry rules per trader (no history change); 0.6.17: Kill all for the prop accounts (no history change); 0.6.16: prop accounts (no history change); 0.6.15: the 1 second pull retired (no history change); 0.6.14: the tick day check rule; 0.6.9: the history path unchanged (recording only); 0.6.10: the account lifecycle (no history change); 0.6.11: the bar trail, the 1 second request (no history change); 0.6.12: the bar trail follow-ups (no history change)
   // stamped at the close, end-inclusive, as TailFromTicks and NinjaTrader
   assert.match(cs, /public static long CloseOf\(long t\) \{ long rem = t % Minute; return rem == 0 \? t : t - rem \+ Minute; \}/);
   // fed under the book's lock in OnMarketData, reset on a feed drop

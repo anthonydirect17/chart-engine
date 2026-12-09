@@ -1,5 +1,242 @@
 # Changelog
 
+## ChartBridge 0.8.0 and chart 1.68.0 (2026-12-09): the reset build: the feed to Legion, the order path, ES and the bid and ask, the heartbeat, Flow and Profile
+
+- **The old Legion page and the shadow league are retired** (PR 135): Legion is its own app in Bot-Lab now, and the chart
+  page's agent strip has no shadow league button. Their smoke scripts are gone with them.
+
+ChartBridge 0.8.0 is the ChartBridge side of the reset build (Bot-Lab's Legion, Anthony 2026-12-05: one build, nothing left
+out). `ChartBridgeOrders.cs` is the 0.7.2 file: Legion's controls reach the order path only through the page's own handlers
+and their checks. Two of Anthony's rulings of 2026-12-05 (Bot-Lab law 2.43, item 185) change an agent's limits, below. It is copied by the PC updater and needs F5 in NinjaTrader once
+flat, with the rest of the reset build. `live/COMPAT.json` `minChartBridge` stays 0.6.2.
+
+In plain words: Legion, the command page on the server, shows every trading PC's lanes, accounts and bots on one page. Each
+PC's ChartBridge now tells it what its own pages already see, once a second when something changed and every 5 seconds as a
+heartbeat, so a quiet PC and a dead one look different.
+
+- **The size ceiling (Anthony 2026-12-05, "I lean A"):** an agent's hard ceiling is 4 minis or 40 micros (2 and 20 before),
+  a backstop: each account's own firm limit (its group rules' max minis and micros, 10 micros one mini, checked on every
+  entry since 0.6.6) decides below it, so a 50K account trades the size its tests used. The agents' shipped MNQ cap is 40
+  (20 before). An agent's default size, with no maxQty line, stays 2 minis or 20 micros; the personal bot keeps its own
+  ceiling of 2 and 20 (`BotCeiling`). The chart page's Agent tab takes 1 to 4 and 1 to 40 (`live/agent-core.js`).
+- **16:00 is the hard cutoff (Anthony 2026-12-05):** an agent's flat time may be 16:00 at the latest (15:59 before), the
+  builds' own cutoff; anything later is refused, on the page and in ChartBridge.
+- **`agentRules` and `groupSave` are Legion commands:** Legion's Arm sends the build's own rules from its roster file (Bot-Lab
+  `specrunner/cbrules.py`, Anthony 2026-12-05: ChartBridge adopts the rules that come with the build), through the page's
+  own handler and every one of its checks, before the pick and Auto. `groupSave` makes a new lane (Legion sends a new group
+  only, named and typed eval, funded or live; Legion's add an account is the existing `accountGroup` with The Desk's rules).
+- **The feed (`nt8/ChartBridgeLegion.cs`):** from the account timer, never NinjaTrader's event thread: the accounts message,
+  the groups message, every agent's strip and the bot's strip exactly as the pages get them, the fills of the last 24 hours
+  as the pages got them (at most 1000, newest kept), and the last NQ and MNQ prices (null when none is under a minute old),
+  as one `POST <legion>/api/pc/feed` (format `legion.pc/1`) with the PC's name (config.txt's `pc`, else the computer name).
+  One send at a time, 3 s time limit, at most 4 MB.
+- **config.txt:** `legion = http://<server>:8861` turns it on (off by default; anything but http or https leaves it off and
+  says so); `legionTokenFile` names the file whose first line is this PC's token, sent only in the `X-Legion-Token` header,
+  never logged, never on `/diag`, never in a message. A refused token (401 or 403) waits 30 s and the file is read again, so
+  a fixed file needs no restart. A missing file sends nothing and says so.
+- **`/diag` `legion`:** on, the address, the state (`off`, `sent`, `refused`, `down`) with why, the last good send, counts.
+  One Output line when the state changes, never one a second.
+- **Fills:** one listen-only line in the fills delivery (`ChartBridgeLegion.OnExec`), after the order path, the bot, the
+  agents and the Order Strategies, never in their way.
+- **Legion's commands (the controls):** Legion's answer to a feed may carry presses, one a line after `legion.commands/1`
+  (`<id>` tab `<message>`), each from a fixed list: a bot's mode (`agentMode`: Stop new trades is Shadow, its unfilled
+  entries cancelled and an open trade keeping its stop and target; Arm and Resume are Auto naming its roster file and that
+  file's sha256), its pick (`agentPick`), its lane (`agentAccount`), Stop all automation (`agentStopAll`, Hold: flatten
+  and stop), Flatten and turn off (`agentFlattenOff`), a member's lane and bench (`accountGroup`, `memberBench`). Each runs
+  through the page's own handler and every check it has, as a signed-in v3 page of its own for that one command, its cid
+  the command's id; an order, a plan, a change or a cancel is never one. Each id runs once. Its outcome (refused with why,
+  or done with its status line) goes back in the next feeds as `acks` until one carrying it was taken. The heartbeat is 1 s,
+  so a press reaches the PC within about a second.
+- **`botsOnly = true`** (config.txt, off by default; the server, Anthony 2026-12-05): no person trades from this PC. A
+  page's new entry (`order`, `plan`, `groupOrder`) is refused before the order path, and the copier and the personal bot's
+  page messages are refused; every exit (flatten, cancel, cut half, a moved stop or target) and Legion's commands go.
+- **A group's Type may be `live`** (a Live lane: Anthony's own sub account, set by hand; the lane rule never moves one). An
+  older ChartBridge cannot read a groups.txt holding a live group: do not go back past 0.8.0 with one saved.
+- Tests: `nt8/check/LegionHarness.cs` (off, the address check, no token, the token in the header only, the heartbeat, a change
+  at once, a refusal and the file read again, a slow Legion, the timer's own build, the fills and the prices, the commands
+  (the head, the list, each id once, no cid of its own, the page's own handler deciding, the acks), botsOnly, the live Type; in
+  `check/orders.sh`). The harness checks 0.7.2 left behind are brought up to it: the page's fill says `page`
+  (`AgentHarness`, `GroupsHarness`), and the 1-minute bars' version check reads 0.8.0 (`BarsHarness`).
+
+### The heartbeat file (Anthony 2026-12-09: an e-mail when NinjaTrader is down on the server)
+
+NinjaTrader on the server needs a sign-in by hand after a crash or a restart. ServerWatch, on the same PC, e-mails Anthony when
+NinjaTrader is closed, sits at its sign-in window, or a connection drops; it cannot see inside NinjaTrader, so ChartBridge now
+writes a small file it reads. Read only: `ChartBridgeOrders.cs` is unchanged and the feed to Legion is unchanged.
+
+- **The file (`ChartBridgeHeartbeat` in `nt8/ChartBridge.cs`):** every 60 s while ChartBridge runs (the first at once),
+  `{"format":"chartbridge.heartbeat/1","at":<UTC ms>,"version":"0.8.0","connections":[{"name","status","price"}]}`: each of
+  NinjaTrader's connections by its own name (never an account, a user name or a password) with its status in lower case
+  (`connected`, `connecting`, `connectionlost`, `disconnecting`, `disconnected`), and its price feed apart (`price`, the same
+  words: orders up with prices down reads status `connected`, price `connectionlost`). Written whole to a temp file beside it, then
+  replaced, so a reader never sees half a file. No add-on runs at NinjaTrader's sign-in window, so a stale file means NinjaTrader
+  is not running, not signed in, or ChartBridge did not start.
+- **config.txt:** the default is `<NinjaTrader's user data folder>\ChartBridge\heartbeat.json`; `heartbeatFile = <full path>`
+  moves it, `heartbeatFile = off` turns it off. A failed write is said once in the Output window and never stops ChartBridge.
+- **`/diag` `heartbeat`:** the path in use, the last write, the last error, counts.
+- **PROTOCOL.md** "The heartbeat file (0.8.0)" says all of it.
+- **Tests:** `nt8/check/HeartbeatHarness.cs` (in `check:orders`: the exact shape, names only, the replace over a half temp file,
+  the off switch, a full path elsewhere, a write error that never throws and is said once, the timer started and stopped,
+  `/diag`), `test/nt8-heartbeat.test.js` (the config key, the default path, the hooks, C# 5).
+
+### The order path: the early close flat, the runner's expected position and the held list (Bot-Lab plan items 10 to 12)
+
+In plain words: on a day the CME closes early (the day after Thanksgiving and Christmas Eve at 13:15, a holiday halt at 13:00)
+a bot now goes flat 5 minutes before the close and takes no new entry in the minute before that, as the backtests do. A bot's
+runner can tell ChartBridge the position it expects on each account, and Legion shows it beside what the broker shows, so a
+difference is seen; a difference is a flag only and never sends an order. And every entry ChartBridge held back because of a
+limit (the firm's max contracts, the daily loss, the room left, or a bot's size ceiling) goes to Legion as a short list, so
+it can raise a risk alert. `ChartBridgeOrders.cs` is unchanged (the 0.7.2 file); the order path's decisions are the same
+except the early close's earlier times.
+
+- **The early close flat (item 10; Anthony 2026-12-06, "Five minutes early (Recommended)"):** an agent's flat on a session the
+  shared CME calendar closes early is the close less 5 minutes (when earlier than its `flatAt`), and its entries end 1 minute
+  before that flat (when earlier than its `entryUntil`): Bot-Lab's `teststudio/engine.py` `_effective_flat_ms` and
+  `_effective_until_ms`, minute for minute (13:15: entries to 13:09, flat 13:10; 13:00: 12:54 and 12:55; Good Friday 2026's
+  09:15: 09:09 and 09:10). `ChartBridgeAgent.ForSession` cuts a copy for the entry window, the flat hours and the flat time;
+  the rules as set never change. The early sessions are the shared calendar's own rows (`shared/cme_calendar.json`, kinds
+  early and halt), carried in `ChartBridgeCme.SharedEarlyRows` because NinjaTrader compiles only `.cs` files, held to the
+  file row for row by `test/nt8-early-close.test.js`; past the calendar's end (2027-12-31) nothing is cut, as Bot-Lab's
+  engine and runner. The refusal and the flatten's status say the cut; the strip gains `earlyClose` on such a session and
+  `/diag` `agents.<id>.earlyClose` says today's close and the calendar's end.
+- **The runner's expected position (item 11):** a new agent message, `{"type":"expected","account","root","side","qty"}`
+  (side long, short or flat; qty 0 to 1000, 0 exactly when flat), one seat and root each, the latest kept (at most 100),
+  cleared when the runner connects or goes, not counted in the 10 a second. The agent's strip (the pages and Legion's
+  feed) gains `expected`: each with the broker's position, `match`, and `flag` once a mismatch has lasted 5 s (one Output
+  and agent-log line when it starts and when it ends). A flag only: nothing is placed, changed, cancelled or closed.
+  `/diag` counts them (`stated`, `mismatched`, `flagged`). Bot-Lab's runner does not send it yet.
+- **The held list (item 12, Legion checklist 2.13):** the feed gains `held`, every entry held back by a limit: the firm's
+  limits on the bot's, an agent's or the copier's entry (`MachineHold`: `max`, `dailyLoss`, `floor`, `daily`) and an agent's
+  plan over its size ceiling or this PC's cap (`ceiling`, `cap`; once per plan, not in shadow), each with who, the account
+  (or the group), root, size, the limit and the refusal's own words. The same hold folds into its row (`n`, `last`). At
+  most 50 rows, newest kept, 24 hours each (why 50: PROTOCOL.md). `/diag` `legion.held` is the count. Read only.
+  Widened (the coordinator, for checklist 2.13, display only), each with its own word: the go-live guards (`firmDirection`,
+  `firmPc`, `firmUnknown`, `ChartBridgeGroups.FirmWord`; an agent's plan check and each group seat it sits out, and the real
+  order attempt of the bot, an agent or the copier, never Anthony's own ticket), the day's profit and loss stops (`dayStop`,
+  `dayLoss`), a group seat sized 0 (`size0`) and an account's daily loss hit (`dailyLossHit`, once a trading day). The strip's
+  `earlyClose` says `covered` (false, with the times null, on a session past the shared calendar).
+- Tests: `nt8/check/OrderPathHarness.cs` (run inside `AgentHarness`, in `check/orders.sh`): the calendar's rows, the cut on
+  every kind of session (an overnight window, rules already earlier, Good Friday), an agent's plan refused at 13:09:30 and
+  placed at 13:08, its flatten at 13:10 and not at 13:09:59; every refusal of `expected`, the strip's rows, the flag after
+  5 s and said once, the match again, nothing sent to NinjaTrader, the feed, the runner gone; the held list's fold, bound,
+  age and feed, an agent's ceiling and cap holds, each firm guard's word and the bot's attempt (Anthony's ticket left out), the
+  day's loss and profit stops, a seat sized 0 (`GroupTrading`), the strip's `covered` false in 2028. `GroupsHarness` checks
+  each firm's-limit hold on the list and the daily loss hit once. The 0.5.2
+  review's halt checks (a position held into a holiday halt or an early close is never closed into the halted market, and
+  closes at the open) moved from 2026's sessions to 2028's, past the shared calendar where nothing is cut: on 2026's an agent
+  is now flat 5 minutes before the halt, so a position reaches the halt only when that flatten could not run.
+  `test/nt8-early-close.test.js` pins the calendar's rows, the cut's constants, the message's keys and the list's bound;
+  `test/nt8-record.test.js`'s 0.8.0 pins name `ChartBridgeAgents.cs` and `ChartBridgeGroups.cs` as changed for these items
+  (the groups file by its exact diff), and `test/nt8-agents.test.js`'s source pins follow the plan check's new lines.
+- PROTOCOL.md: "The reset build's order path: the early close flat, the expected position and the held list (0.8.0)", and
+  the feed's `held`.
+
+### The tick file for more roots, with the bid and ask at each trade (Anthony 2026-12-08, Bot-Lab plan item 13d)
+
+In plain words: the tick file that sends each session's NQ trades to The Desk can now record ES (or any root named) as well,
+each contract on its own, and each trade it records carries the bid and ask its side was judged by. A PC that sets nothing
+records NQ only, exactly as before. The Desk's side (taking ES and the new columns) is a separate change to The Desk; it is installed
+first, then this ChartBridge.
+
+- **`tickFileRoots = NQ, ES`** (config.txt; default NQ only): the roots whose trades are captured. Files, cuts, chunks and the
+  final day were already keyed by session and contract, so each contract keeps its own; a chunk's and a day part's `root` now
+  comes from its contract (`"ES 12-26"` is `ES`), never a fixed `NQ`. Each contract's final pull (the evening window, 16:15 to
+  17:50 ET, the weekend, and the morning catch-up) runs one after another through the same gate, one a pass, oldest key
+  first, each with its own check and retries.
+- **The bid and ask at each trade:** the side tagger (`LiveSideTagger.Tag`) now also gives the quote it judged the side by
+  (none when it had none or it was stale), and the tick file writes it: the raw line is `u,p,v,s,m,b,a` (b and a empty when
+  not known), and with `tickFileQuotes = on` a chunk's `cols` are `["u","p","v","s","b","a"]` (null when not known). A raw line
+  of an earlier release still reads. A cut's side counts read each line's method field, not its last. With the switch on the
+  final pull's day parts carry them too (the
+  coordinator for Anthony, 2026-12-09: the bid and ask are for the master days): `cols` `["u","p","v","s","b","a"]`, each trade's
+  bid and ask as NinjaTrader's history stored them (`BuildTickDay`), null where it has none. The history check is unchanged: it
+  compares the trades only; b and a are carried, never checked. The Desk still reads day parts and chunks with the four old cols
+  (earlier releases send them).
+- **`tickFileQuotes = on`** (config.txt; **OFF by default**, review D1): off, chunks and day parts are 0.7.x's four columns
+  `u,p,v,s`, byte for byte, so a Desk or a caretaker that reads only those never refuses them (a refused day is set aside and
+  stays there); the raw line keeps b and a on the PC either way. On, the six columns. The install card turns it on once The
+  Desk and the caretaker 1.7.0 that read the six are installed. `/diag` `tickFile.quotes` says which.
+- **ES never costs NQ data** (review D7): the roots other than NQ are a lane of their own. They queue on their own count
+  (100,000; NQ keeps its 200,000), have their own budget inside `tickFileMaxMB` (`tickFileOtherMB`, default 512, at most half),
+  and over it drop only their own trades; NQ's budget is `tickFileMaxMB` less theirs while another root is listed or has files
+  (the whole of it otherwise, as before). Their lost trades never flag NQ's files. A root other than NQ keeps no day The Desk
+  refused and nothing of a session over 14 days old (twice rawOld's 7: every retry and a week of packed asks are past by then):
+  its files are deleted and the Output window says why. NQ is never pruned.
+- **`tickFileMorning = off`** (config.txt; default on): no weekday morning catch-up of the final pull, for a PC whose bots trade
+  the overnight session (the server). The evening window and the weekend stay; `dayState` says so; the packed asks keep their
+  windows (they never ask NinjaTrader anything).
+- **`/diag` `tickFile`:** `roots`, `morning`, `quotes`, the other roots' lane (`queueOther`, `droppedQueueOther`,
+  `droppedDiskOther`, `otherMB`, `otherMaxMB`, `otherKeepDays`, `pruned`), and `byRoot` (per root: trades written this run, files, bytes, chunks, sent, days,
+  packed). The Output window's lines say "the tick file" instead of "the NQ tick file".
+- **PROTOCOL.md** "The NQ tick file to The Desk" (its name kept) says all of it.
+- Tests: `nt8/check/TicksHarness.cs` (run inside `BarsHarness`, in `check/orders.sh`): the roots list and the capture gate,
+  each contract its own files and chunk root, `/diag` per root, the tagger's quote, the raw line and the chunk with and
+  without a bid and ask, an old raw line, the side counts, the day parts with history's bid and ask (and the check that never
+  reads them), `tickFileQuotes` off (chunks and day parts byte for byte the six less b and a, 0.7.x's form) and on, the other
+  roots' lane (their own queue count and budget, NQ never dropped or flagged for them, their refused or old files pruned and
+  NQ's never; `TicksOtherLane`), each contract's final pull through the gate (one waiting never holding the other), the morning switch (pure, through the pull, and turned off while a pull waits at
+  the gate). `BarsHarness` and `test/nt8-ticks.test.js` brought up to the new raw line, chunk and gate.
+
+### The Flow panel (the reset build, item 13b; Anthony 2026-12-08)
+
+Anthony, 2026-12-08: "map flows a little bit better": its own panel on the chart page, live, a 15 minute chart by default
+(5 minutes, 1 hour and 4 hours one click away), full sessions. `live/flow.html` (the workspace's new **Flow** link, or
+http://localhost:8765/flow.html), `live/flow.js`, `live/flow.css`, the pure part `live/flow-core.js`.
+
+- **On the chart,** over the candles: each full session's (18:00 to 17:00 ET) value area (70% of its volume) and POC; the
+  naked POCs (a finished session's POC no later session has traded at) dashed to the right edge with their price; where size
+  traded this session (each half hour's heaviest price, as circles by volume); the 60 and 240 minute boxes.
+- **Beside it,** five readouts: value migration (each session's value against the one before: higher, lower, overlap higher
+  or lower, inside, outside), who is in control (buying less selling over the last 15 minutes, the last hour and the session,
+  and the last change of hands), the naked POCs with their distance from the last price, where size traded (and the session's
+  largest single trades), and the boxes (above, below or inside, and where in them).
+- **Its data is ChartBridge's own, exact:** the session table (0.3.5) and its live trades, the last 5 sessions' tables
+  (`weekProfile`, 0.3.7, never a NinjaTrader request), the delta table (0.6.25) and the 1 minute bars. A session ChartBridge
+  holds no table for says "no table", a partial one says so, and a naked POC behind either is "could not tell", never guessed.
+  Who is in control is this session's only: ChartBridge keeps buying and selling for the running session.
+- **Read only:** the shared feed (`live/feed.js`) lets a panel send `weekProfile` (its own keys only, `weekProfileOf`) beside
+  subscribe, ping and htf; the panel sends it on the instrument's one socket. A chart (`live/live.js`) still sends only
+  subscribe, ping and htf.
+- **The chart page's colors** (Anthony 2026-12-08: the same as the rest): the Flow chart reads the chart page's saved candle
+  colors, background and indicator colors (the workspace's storage keys; its own pane for indicators and drawings), and a
+  change made in another window reaches it at once.
+- **The engine:** `plotBox()`, the plot's size as last drawn (read only), so the panel draws inside the candles' area.
+- Tests: `test/flow.test.js` (the value area, the sessions, migration, naked POCs, control, size, the boxes, read only, the
+  words), `npm run smoke:flow` (the page against the fake bridge: the PIN, the five readouts, the drawing, read only, one
+  socket, the chart page's colors, the bars switch; screenshots `flow-15m`, `flow-1h`).
+
+### The Profile tool: measuring a move (the reset build, item 13c; Anthony 2026-12-08)
+
+Anthony, 2026-12-08 (Bot-Lab plan item 13c, the mockup: "yes looks good"): a Profile drawing tool for measuring a move.
+
+- **In the drawing ring** (middle-click a chart: Profile in its top left corner, beside Trend line, Price line and Zone), or
+  `chart.setTool('profile')` on any host. A drag across the move (or a click at each end) picks whole bars; only the time
+  span matters, every price inside it counts.
+- **What it draws** (CHART_STYLE.md, Drawing, "Profile"): the volume at each price as a histogram from the span's left edge
+  (the POC row 45% of the span's width; the POC row bright gold `#E2C687`, the value area rows gold, the rest grey), behind
+  the candles; over them the POC as a solid gold line across the span, the 70% value area's high and low dashed, tags
+  "POC 25,251.75", "VAH ...", "VAL ..." at the span's right edge on a dark pill, and a tag box above the span (under it where
+  there is no room above): MOVE PROFILE, the span's times in New York, the move in points (high to low), the POC and value
+  area, the contracts, EXACT or ESTIMATED, and an x that clears it. Value area: from the POC, the larger neighbouring row a
+  step (a tie up) until 70% of the volume.
+- **Temporary:** one at a time on that chart; Escape, its x or drawing a new one clears it. It is never a drawing: not in
+  `getDrawings()`, never on `'drawings'`, so never saved to The Desk, never on another chart (not part of
+  `live/drawings.js`'s shared drawings), gone on reload. A change of instrument clears it.
+- **Its volume:** ESTIMATED from the chart's 1 minute bars, each minute's volume spread evenly over its high to low in ticks,
+  on any loaded span (else from the chart's own bars, where the 1 minute bars do not reach back that far: a 4 hour, daily or
+  weekly chart's older bars). EXACT through a hook, `setMoveSource({ exact })` (the mount's `moveExact({ root, from, to,
+  tick })`): when it answers `{ whole: true, rows: [[price, volume], ...] }` for the whole span (sync or a Promise), the
+  profile uses it and says EXACT; any other answer keeps the estimate and says ESTIMATED. Nothing provides it yet: it is the
+  seam for ChartBridge 0.8.0's per minute session table (README, "Move profile").
+- **The engine:** `setTool('profile')`, `moveProfile()`, `clearMoveProfile()`, `on('moveProfile')`, `setMoveSource({ minutes,
+  exact })`, `moveProfileBox()` (for tests); the pure parts `util.moveRows` and `util.moveProfile`. Still one dependency-free
+  file. A mounted chart's own toolbar has no Profile button: with it the toolbar wraps at 1920 wide (`npm run
+  smoke:noscroll`), so the tool is in the ring, where the workspace's drawing tools are.
+- Tests: `test/move-profile.test.js` (the spread, the POC and its tie, the value area and its ties, the hook, the tool on a
+  stand-in canvas), `npm run smoke:profile` (the workspace against the fake bridge: the ring, the drag, every contract of the
+  span counted, the gold POC, never a drawing or on the other chart or saved, Escape, the x, a new one, EXACT, a reload;
+  screenshots `profile-estimated`, `profile-exact`, `profile-workspace`).
+
 ## ChartBridge 0.7.2 and chart 1.67.2 (2026-12-04): a page entry's fill says it is Anthony's; the hover says why a fill has no tag
 
 ChartBridge 0.7.2 is copied by the PC updater and needs F5 in NinjaTrader once flat. The page part (the hover) needs no F5.

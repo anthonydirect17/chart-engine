@@ -1136,6 +1136,7 @@ trades; 0 when NinjaTrader's was kept, -1 when there was none), `ntTailVolume` a
 NinjaTrader's and rebuilt from trades; null when not compared); and `accounts`: one row per watched account with `name`, `connection` (status),
 `executions`, `orders`, `positions` (counts NinjaTrader holds) and `fillEvents`, `orderEvents`,
 `positionEvents` (events seen). Account names are in this local page; never copy them into reports.
+`heartbeat` (0.8.0: the heartbeat file, see The heartbeat file: the path in use, the last write, the last error).
 `copyGate` (0.6.27, plan step 5: what the PC updater, `nt8/update-pc.ps1`, asks before it copies a new ChartBridge into
 AddOns by itself; counts only, never a name; read only): `listed` (the accounts NinjaTrader lists, Backtest and Playback
 never counted), `notKnown` (every account ChartBridge knows as trading that is not listed and Connected now, listed or
@@ -1367,12 +1368,72 @@ file). This release adds; it retires nothing (the 1-minute request, the evening 
 `nt8/ChartBridgeTicks.cs`. On with `bars = on`; `tickFile = off` in `config.txt` turns only it off; `tickFileMaxMB` (default 2048,
 at least 16) bounds the `ticks/` folder next to `config.txt`.
 
-- **Live capture.** Every NQ trade ChartBridge receives (`OnMarketData`, after the pages, the tape counters and the forming bars
+**More roots, and the bid and ask at each trade (0.8.0, Anthony 2026-12-08, Bot-Lab plan item 13d).** The section's name is kept;
+what it says of NQ holds for every root captured.
+
+- `tickFileRoots = NQ, ES` in `config.txt` names the roots whose trades are captured: a comma list, upper case, each once, a word
+  that is not letters and digits left out. **Default NQ only**: a PC with no such line (or an empty one) captures exactly what it
+  did before. `tickFile = off` is still the way to capture nothing. Every file was already keyed by session and contract, so each
+  contract has its own raw file, state, cuts, chunks, final pull and day file (`ticks/2026-12-08_ES_12-26.raw` beside
+  `ticks/2026-12-08_NQ_12-26.raw`). A chunk's and a day part's `root` is its contract's: the first word of NinjaTrader's name
+  (`"ES 12-26"` is `ES`). A root taken out of the list later is no longer captured; its files stay and go on as before (chunks,
+  final pull, deletion). A root The Desk does not take is refused there (`400`), its chunks and day set aside and its raw kept, as
+  for any refusal: list only roots The Desk takes.
+- **ES never costs NQ data** (review D7). The roots other than NQ (ES, and any other listed) are one lane of their own:
+  - **The queue:** they queue on their own count, up to 100,000 trades (`OtherQueueMax`); NQ's 200,000 (`QueueMax`) is NQ's own,
+    so a burst of ES never fills the queue NQ needs. A full lane drops and counts only its own trades.
+  - **The disk:** `tickFileOtherMB` (default 512, at least 16, at most half of `tickFileMaxMB`) is their budget inside
+    `tickFileMaxMB`. While another root is listed or has files in the folder, NQ's files may use `tickFileMaxMB` less that budget
+    and the other roots' files that budget; each lane over its own drops only its own trades (`droppedDisk` counts both,
+    `droppedDiskOther` theirs). With NQ only and no other root's files NQ has the whole of `tickFileMaxMB`, as before. A file's
+    root is read from its name (`<session>_<root>_...`).
+  - **The drops:** an other root's lost trades go to that lane's session drops, never to NQ's files, so an ES drop is never an
+    NQ `lost` or gap (a feed drop, which hits every root, still flags every file of its session).
+  - **Pruned:** a root other than NQ keeps no day The Desk refused (`<same>.day.jsonl.refused`: an older Desk that does not take
+    the root; it is never sent again without a hand fix) and no file of a session more than 14 New York days old
+    (`OtherKeepDays`: twice `rawOld`'s 7 days; by then every final pull try and a week of daily packed asks are past and `/diag`
+    has listed the raw in `rawOld` for a week, so a day still not packed will not be without a hand fix and only takes room NQ may
+    need). Every file of that session and contract goes (raw, state, day files, last part), the key is forgotten, and the Output
+    window says so with why (`the tick file for <key>: its files are deleted (...)`); `tickdays.txt` keeps its record. At every
+    cut (3 minutes), and at once after an other root's day is set aside as refused. **NQ is never pruned**: its raw is the record
+    behind its master day, and a refused NQ day keeps its raw until Anthony rules, as before.
+- Each contract's **final pull** runs on its own, one after another through the same gate: one request a pass of the bars worker,
+  oldest `<session contract>` key first (`2026-12-08 ES 12-26` before `2026-12-08 NQ 12-26`), each with its own check against its
+  own live capture, its own 15 minute / 3 times retry (one contract waiting never holds another) and its own day file. The windows
+  are the same for every contract.
+- **The bid and ask at each trade.** Each captured trade carries the bid and ask its side was judged by: the live side rule's own
+  quote (`LiveSideTagger`, the quote as of the trade, stamped before it, no older than 60 s), the same one that gave `s`. None when
+  that rule had no quote (none seen yet, one side or both stale, after a market data reset). The raw line gains `b,a` after its
+  fields (`u,p,v,s,m,b,a`, each empty when not known), always: it stays on this PC. **What goes to The Desk follows
+  `tickFileQuotes`** (review D1), **OFF by default**: off, chunks and day parts are 0.7.x's four `cols` `["u","p","v","s"]` with four
+  values a trade, byte for byte the old form (a Desk that takes only those, and a caretaker before 1.7.0 that reads only those,
+  never refuse them; a refused day would be set aside and stay there). `tickFileQuotes = on` (also `true`, `1`; `off`, `false`, `0`
+  back; any other value changes nothing) sends the six below. **The install card turns it on only once The Desk and the caretaker
+  1.7.0 that read the six are installed.** It applies to what is sent from then on: a chunk is made from the raw at each send, so
+  it follows the switch; a day file already written keeps its form. `/diag` `tickFile.quotes` says which. With it on, a chunk's
+  `cols` are `["u","p","v","s","b","a"]` and each trade
+  `[u,p,v,s,b,a]`, `b` and `a` `null` when not known. A raw line of an earlier release (`u,p,v,s,m`, a session that started before
+  the update) still reads, with `null` for both. The side counts of a cut read each line's method (its fifth field), not its last.
+  **With it on, the final pull's day parts carry them too** (the coordinator for Anthony, 2026-12-09: the bid and ask are for the master days;
+  the local model trains on them, and the caretaker packs the quote layout when every trade of a day has both): `cols`
+  `["u","p","v","s","b","a"]`, each trade's `b` and `a` NinjaTrader's own stored bid and ask at that trade in its history (read in
+  the same one pass on NinjaTrader's thread that gives the sides), `null` where history has none (not a price above 0). **The
+  history check is exactly as before**: it compares the trades (time, count, volume) only; `b` and `a` are carried, never checked,
+  and never make a day fail. **The Desk must still read a day part (and a chunk) with the four `cols` `["u","p","v","s"]`**: a PC on
+  an earlier release, and a day set aside before the update and sent again, send them that way; such a day simply has no quotes.
+- `tickFileMorning = off` turns off the weekday **morning catch-up** of the final pull (below); default on, as before. With it off a
+  final pull starts only in the evening window and on the weekend, a morning pull waiting at the gate when it is turned off never
+  goes out (the gate asks as it sends), and `dayState` says `waiting: the final pull goes 16:15 to 17:50 ET on weekdays and on the
+  weekend (tickFileMorning = off: no weekday morning catch-up)`. The packed asks (a post to The Desk, never a NinjaTrader request)
+  keep their windows. For a PC whose bots trade the overnight session (Anthony 2026-12-08: the server sets it off).
+
+- **Live capture.** Every NQ trade (0.8.0: every trade of a root in `tickFileRoots`) ChartBridge receives (`OnMarketData`, after the pages, the tape counters and the forming bars
   took it, in its own `try`) goes on a bounded queue (200,000 trades): one counter and one enqueue, no lock the order lane or the
   chart feed holds, no file, no clock. A full queue **drops the trade and counts it** (`droppedQueue`); it never waits. A thread of
   its own (`ChartBridge tick file`, below normal priority) writes the queue every 250 ms to `ticks/<session>_<contract>.raw`, one
-  line a trade, `u,p,v,s,m`: `u` NinjaTrader's time of the trade in UTC ms, `p` price, `v` volume, `s` side (1 buy, -1 sell, 0 none,
-  the live side rule), `m` the side's method (0 none, 2 bidAsk, 3 tickRule). The session is the CME session the trade's New York
+  line a trade, `u,p,v,s,m,b,a` (`u,p,v,s,m` before 0.8.0): `u` NinjaTrader's time of the trade in UTC ms, `p` price, `v` volume, `s`
+  side (1 buy, -1 sell, 0 none, the live side rule), `m` the side's method (0 none, 2 bidAsk, 3 tickRule), `b` and `a` the bid and
+  ask the side rule judged by (0.8.0; empty when not known). The session is the CME session the trade's New York
   time is in (18:00 to 17:00, dated the day it ends); a trade in the 17:00 to 18:00 break is left out and counted (`outside`). Over
   `tickFileMaxMB` a batch is dropped and counted (`droppedDisk`). `<same>.state` starts `run <12 hex>`, `tick <size>`, `contract`,
   `session`. No request goes to NinjaTrader for the capture, at any hour. The folder's size against `tickFileMaxMB` (`/diag`
@@ -1389,11 +1450,15 @@ at least 16) bounds the `ticks/` folder next to `config.txt`.
   it reads the files again, so a sender of an earlier start still running can never write the same `cut <seq>` with other bytes.
 
   ```json
-  {"v":1,"source":"chartbridge","bridge":"0.6.15","pc":"WORK","root":"NQ","contract":"NQ 12-26","tick":0.25,
-   "session":"2026-10-30","run":"a1b2c3d4e5f6","seq":12,"count":1834,"volume":2301,
-   "first":1793397600123,"last":1793397779950,"lost":0,"gaps":0,
-   "sides":{"bidAsk":1700,"tickRule":130,"none":4},"cols":["u","p","v","s"],"ticks":[[1793397600123,25000.25,1,1]]}
+  {"v":1,"source":"chartbridge","bridge":"0.8.0","pc":"WORK","root":"ES","contract":"ES 12-26","tick":0.25,
+   "session":"2026-12-08","run":"a1b2c3d4e5f6","seq":12,"count":1834,"volume":2301,
+   "first":1796740200123,"last":1796740379950,"lost":0,"gaps":0,
+   "sides":{"bidAsk":1700,"tickRule":130,"none":4},"cols":["u","p","v","s","b","a"],
+   "ticks":[[1796740200123,6000.25,1,1,6000,6000.25],[1796740200456,6000,2,-1,null,null]]}
   ```
+
+  The example is with `tickFileQuotes = on`; off (the default) `cols` are `["u","p","v","s"]` with four values a trade, as before
+  0.8.0. Before 0.8.0 `root` was always `NQ`.
 
   `lost`: trades dropped (queue or disk) since the chunk before; `gaps`: feed drops while the market was open since the chunk
   before. Both go to the session they fall in (the dropped trade's time, the feed drop's time) and to **every** file of that
@@ -1454,7 +1519,7 @@ at least 16) bounds the `ticks/` folder next to `config.txt`.
             "holes":[{"from":1793420999874,"to":1793421075118,"live":64,"inGap":false}],
             "detail":[{"t":1793420000000,"live":0,"hist":12},{"t":1793420500000,"live":2,"hist":1}]},
    "sides":{"method":"mixed","bidAsk":800000,"tickRule":151170,"none":0},
-   "cols":["u","p","v","s"],"ticks":[[1793397600001,25000.25,1,1]],"complete":true}
+   "cols":["u","p","v","s","b","a"],"ticks":[[1793397600001,25000.25,1,1,25000,25000.25]],"complete":true}
   ```
 
   The example's numbers agree with each other: a capture gap of 120 seconds (`liveGaps` 1) held 11 live trades and 3 seconds live
@@ -1463,6 +1528,8 @@ at least 16) bounds the `ticks/` folder next to `config.txt`.
   the next second, so 2 more seconds have history more by 3 (a late stamp moves a trade, it does not remove it). So
   `secondsHistShort` 62 and `ticksHistShort` 67, `secondsLiveMissed` 5 and `ticksLiveMissed` 1,236, `histTicks` is 950,001 plus
   1,236 minus 67, and `coveredHist` is 949,990 minus 64 (the 3 moved trades stay in the span). `detail` lists at most 20 seconds of each kind.
+  The example is with `tickFileQuotes = on`; off (the default), and before 0.8.0, a part's `cols` are `["u","p","v","s"]` with four
+  values a trade (no bid or ask); The Desk reads both.
 - **The day check's rule** (0.6.14, Anthony's decision of 2026-11-03: "the only failure should be very large gaps in the day, or
   days that are unusable for a backtesting purpose, small inconsistency does not matter to me"; "even a 1 minute gap should not fail
   the whole day, that gap just should not be used for testing"). NinjaTrader's history stays the day's record. `TickCheck.Compare`
@@ -1582,7 +1649,13 @@ at least 16) bounds the `ticks/` folder next to `config.txt`.
   (per contract: the session and seq of the latest chunk taken), `days` (per session and contract: `check`, `stored`, `packed`,
   `rule` from 0.6.14),
   `recheck` (0.6.14: the days failed under the old rule still to be checked again), `packWait` (per session and contract: `lastPart`, `asked`), `rawOld`, `rawOldNote`, `dayState`, `lastDay`, `deskHasNoTicks`,
-  `lastError`.
+  `lastError`. 0.8.0 adds `roots` (the `tickFileRoots` list), `morning` (`tickFileMorning`, true when on), `quotes`
+  (`tickFileQuotes`, true when on), the other roots' lane (review D7: `queueOther`, `queueOtherMax`, `droppedQueueOther`,
+  `droppedDiskOther`, `otherMB`, `otherMaxMB`, `otherKeepDays`, `pruned` this run; `queue`, `droppedQueue` and `droppedDisk` count
+  both lanes) and `byRoot`, one entry
+  per root of the list and per other root a file or a day of the folder is of: `written` (trades written this run), `files` (raw
+  files there), `bytes` (their size), `chunks` and `sent` (cut and taken), `days` (days in `tickdays.txt`) and `packed` (of them
+  packed), all counts.
 
 ## Orders (protocol v2, Step 2: trading from the chart)
 
@@ -5618,6 +5691,161 @@ hidden as before.
 **A group preview sizes as the placement does (0.6.10).** A member that gate 2 refuses (hidden, not checked, or Gone; with
 `accountChecks` off, not in `tradeAccounts`) now sits out the preview with that reason, as the entry then refuses it, so a preview
 never shows a size the placement will not send.
+
+### The feed to Legion (0.8.0)
+
+Off unless config.txt has `legion = http://<server>:8861` (Bot-Lab's Legion on the server; anything but `http://` or
+`https://` leaves it off). `legionTokenFile = <path>`: the file whose first line is this PC's token. Read only: nothing here
+places, changes or cancels an order itself: Legion's commands (below) go through the page's own handlers.
+
+From the account timer (once a second), only when the state changed or 5 s passed since the last send (the heartbeat), one
+`POST <legion>/api/pc/feed`, `Content-Type: application/json`, header `X-Legion-Token: <token>`:
+
+```
+{"format":"legion.pc/1","pc":"<config.txt pc, else the computer name>","version":"0.8.0",
+ "accounts":<the accounts message>,"groups":<the groups message>,"agents":[<each agent's strip>],"bot":<the bot's strip>,
+ "fills":[<each exec message of the last 24 hours, oldest first, at most 1000>],
+ "quotes":{"NQ":<last price under a minute old, else null>,"MNQ":<the same>},
+ "held":[<each entry held back by a limit, oldest first, at most 50: "The reset build's order path" below>],
+ "at":<UTC ms>}
+```
+
+The body also carries `"acks":[{"id","type","ok","text","at"}]` (the outcomes of Legion's commands, until a feed carrying
+them was taken) and `"botsOnly"`. The heartbeat is 1 s.
+
+**Legion's commands.** Legion's answer may be `text/plain`: the line `legion.commands/1`, then one command a line, `<id>`
+(1 to 40 letters, digits, `_`, `-`), a tab, and a page message of one of these types: `agentMode`, `agentPick`,
+`agentAccount`, `agentStopAll`, `agentFlattenOff`, `accountGroup`, `memberBench`, with no `cid` (ChartBridge sets the id
+as its cid). Each runs once, in order, through the page's own handler and its checks, as a signed-in v3 page of its own.
+Any other answer carries no command.
+
+**botsOnly** (config.txt, off by default): a page's `order`, `plan` and `groupOrder` are refused with
+`{"type":"reject","cid","reason"}` before the order path, and so are its `copier*` and `bot*` messages; every exit goes.
+
+A part that could not be read is `null` (`[]` for agents and fills, `{}` for quotes). One send at a time; 3 s time limit; a
+body over 4 MB is not sent. 401 or 403: refused, the token file is read again 30 s later. Anything else that fails: down, and
+the same state is sent again at the next tick. `/diag` `legion`: `{"on","url","state","why","lastOk","sent","failed","held"}`
+(never the token; `held` is the held list's count).
+
+### The heartbeat file (0.8.0)
+
+For a watcher on the same PC (ServerWatch on the server, Anthony 2026-12-09: an e-mail when NinjaTrader is closed, sits at its
+sign-in window, or a connection drops, after 5 minutes). NinjaTrader needs a sign-in by hand after a crash or a restart, and no
+add-on runs at its sign-in window, so the file is written only while ChartBridge runs inside a signed-in NinjaTrader.
+
+Every 60 s (the first at once when ChartBridge starts), one small JSON file, written whole to `<file>.tmp` in the same folder
+and then put in place with `File.Replace` (`File.Move` the first time), so a reader never sees half a file:
+
+```
+{"format":"chartbridge.heartbeat/1","at":<UTC ms>,"version":"0.8.0",
+ "connections":[{"name":"<the connection's name as set in NinjaTrader>","status":"connected","price":"connected"}]}
+```
+
+- `connections`: every connection in NinjaTrader's list (`Connection.Connections`), sorted by name, at most 50. `name` is
+  the connection's own name (`Connection.Options.Name`, cut to 64 characters; `null` when it cannot be read). Connection
+  names only: never an account, a user name, a password or anything from the account list.
+- `status`: NinjaTrader's connection status in lower case: `connected`, `connecting`, `connectionlost`, `disconnecting` or
+  `disconnected` (`unknown` when it cannot be read). Anything but `connected` is not connected. A connection NinjaTrader has
+  taken out of its list is not in the file at all, so a reader checks the names it expects.
+- `price`: the connection's price feed (`PriceStatus`), in the same words. A connection can be `connected` for orders with
+  its price feed down (`price` `connectionlost`): a reader that needs the data (the Live connection is kept for its order
+  flow data) counts a connection up only when both read `connected`.
+- `at`: ChartBridge's clock (UTC ms) at the write. A reader judges staleness by `at` (or the file's time).
+
+**Stale means down.** A file older than a few minutes (or missing) means NinjaTrader is not running, sits at its sign-in
+window, or ChartBridge did not start. ChartBridge writes nothing when it stops: the last file stays and goes stale.
+
+**Where.** By default `<NinjaTrader's user data folder>\ChartBridge\heartbeat.json` (NinjaTrader's own
+`NinjaTrader.Core.Globals.UserDataDir`, normally `Documents\NinjaTrader 8\`, beside `config.txt`). config.txt:
+`heartbeatFile = <full path>` moves it (a drive letter or a share; its folder is made when missing; anything else is said in the
+Output window and the default is used); `heartbeatFile = off` turns it off (no timer, one Output line).
+
+**Errors** never stop ChartBridge: a failed write is said once in the Output window, and once more when a write works again;
+the next try is 60 s later. `/diag` `heartbeat`: `{"on","path","everySec","running","lastWrite","lastError","writes","failures"}`
+(`path` the file config.txt names, `"default"` for the default file (its path holds the Windows user name), `null` when off; `lastWrite` UTC ms or `null`; `lastError` `null` after a good write). Read only: no
+order, no order path change; the feed to Legion is unchanged.
+
+### The reset build's order path: the early close flat, the expected position and the held list (0.8.0)
+
+Bot-Lab `notes/RESET_BUILD_PLAN_2026-12-08.md` items 10 to 12, the ChartBridge side. Tests: `nt8/check/OrderPathHarness.cs`
+(inside `check/AgentHarness.cs`, in `check/orders.sh`), the held list in `check/GroupsHarness.cs`, and the pins in
+`test/nt8-early-close.test.js`.
+
+**The early close flat (item 10; Anthony 2026-12-06, "Five minutes early (Recommended)").** On a session the shared CME
+calendar closes early (a row of kind `early` or `halt` in `shared/cme_calendar.json`: 13:15 the day after Thanksgiving and
+Christmas Eve, 13:00 on a holiday halt, 09:15 Good Friday 2026), an agent's flat is the close less 5 minutes when that is
+earlier than its `flatAt`, and its entries end 1 minute before that flat when that is earlier than its `entryUntil`, in
+session order (an overnight trader's session is dated the day it ends). This is Bot-Lab's engine, minute for minute
+(`teststudio/engine.py` `_effective_flat_ms` and `_effective_until_ms`): 13:15 gives entries to 13:09 and the flat at
+13:10; 13:00 gives 12:54 and 12:55. Rules already earlier are kept (the smaller of the two). It is `ChartBridgeAgent.ForSession`,
+read by the entry window (a plan, a proposal, a working entry), the flat hours and the flat time; the rules as set (the
+rules file, the Agent tab, `welcome`, `agentRules`) are never changed. A refusal names the cut ("outside agent X's entry
+window (09:45 to 13:09 New York time; cut for the CME early close at 13:15)"), and so does the flatten's status ("X flattened
+at 13:10 by its rules (the CME early close at 13:15 less 5 minutes)").
+- The rows: NinjaTrader compiles only the add-on's `.cs` files, so `ChartBridgeCme.SharedEarlyRows` in `ChartBridge.cs`
+  carries every early and halt row of the shared calendar as `"<date> <close_ny>"`, with its range (`CalendarFrom`,
+  `CalendarTo`: 2024-01-01 to 2027-12-31). `test/nt8-early-close.test.js` holds them to the shared file row for row, so a
+  new shared calendar fails that test until the table is copied again. Outside the range nothing is cut, as Bot-Lab's engine
+  and runner do (no early close is guessed).
+- The strip `agent` gains `"earlyClose":{"covered":true,"close":"13:15","entryUntil":"13:09","flatAt":"13:10"}` (the times in
+  force) only on such a session, and `"earlyClose":{"covered":false,"close":null,"entryUntil":null,"flatAt":null}` on a session
+  past the shared calendar (nothing is cut there, and Legion can say the calendar does not cover it). `/diag` `agents.<id>.earlyClose`: `{"today":"13:15" or null,"covered":true|false,"calendarTo":"2027-12-31"}`.
+
+**The runner's expected position (item 11).** A new agent message (the smallest that fits the strict form, which has no
+signed numbers):
+
+```
+{"type":"expected","account":"<one of the agent's seats>","root":"<one of its roots>","side":"long"|"short"|"flat","qty":<0 to 1000>}
+```
+
+`qty` is 0 exactly when `side` is `flat`. Each message replaces that seat and root's value; the runner sends one when its
+expected position there changes, and again for each seat after every `agentHello` (a new connection, and a runner that goes,
+clear them all). At most 100 are kept. A message that fails is a `reject` ("expected refused: ..."). It is not counted in
+the 10 actions a second (it never acts). ChartBridge shows it beside the broker's position (NinjaTrader's position on that
+account for the root's served contract) in the agent's strip, so on the pages and on Legion's feed:
+
+```
+"expected":[{"account","root","expected":<signed>,"broker":<signed, or null when NinjaTrader does not list the account>,
+             "match":true|false|null,"flag":true|false,"since":<UTC ms the mismatch began, or null>,"at":<UTC ms last stated>}]
+```
+
+(left out until the runner states one; in account then root order). A mismatch is flagged once it has lasted 5 s (a fill on
+its way reads as a mismatch for a moment), with one Output and agent-log line when the flag starts and one when it ends. **A
+flag only:** nothing places, changes, cancels or closes anything because of it. `/diag` `agents.<id>.expected`:
+`{"stated","mismatched","flagged"}`, counts only. Legion shows "matches the broker" from `match`.
+
+**The held list (item 12; Legion checklist 2.13, display only).** Every entry ChartBridge held back by a limit, and an account's
+daily loss hit, goes on the feed's `held`:
+
+```
+{"at":<UTC ms first>,"last":<UTC ms latest>,"n":<times>,"who":"agent <id>"|"the bot"|"the copier","account":"<account, or the group's name>",
+ "root","qty","limit":<the reason word below>,"why":"<the refusal's own words>"}
+```
+
+- `max`, `dailyLoss`, `floor`, `daily`: the firm's limits on the bot's, an agent's or the copier's entry (`MachineHold`,
+  "The firm's floor, Remove a follower and the firm's limits on entries (0.6.6)"): the firm's max contracts, the daily loss
+  reached today, past the room to the floor, past the daily room. The page still gets its `riskAlert`.
+- `ceiling`, `cap`: an agent's plan over its size ceiling (the hard ceiling of 4 minis or 40 micros, or its own `maxQty`) or
+  over this PC's own cap (`maxQty.<ROOT>` in config.txt). A group plan names the seat whose size is over, or the group when its
+  `qty` is.
+- `firmDirection`, `firmPc`, `firmUnknown`: the go-live guards ("One direction per firm, one PC per firm and the GO size"): a
+  new entry against its firm's direction; a trader's entry on a firm that runs on another PC (or with no PC set, or this PC's
+  name not known); the firm not known (no reading or a stale one, no firm in The Desk's ledger, a prop account of no known firm
+  holding against it, its positions not readable). From an agent's plan check (each seat of a group that sits out for it), and
+  from the real order attempt of the bot, an agent or the copier. Anthony's own ticket is never on the list.
+- `dayStop`, `dayLoss`: an agent's plan refused because the day's profit or loss stop is reached on its account (or a seat).
+- `size0`: a group seat the runner sized 0 (no room for 1 contract, an eval seat at its target, or a seat of another
+  account type: the runner's own reason, not ChartBridge's), so it sits the plan out (`qty` 0).
+- `dailyLossHit`: an account reached its daily loss (the page's `riskAlert` kind `dailyLoss`), once a trading day; `who` is
+  `"the account"`, `root` `""`, `qty` 0.
+- An agent's own holds (`ceiling`, `cap`, the firm words at its plan check, `dayStop`, `dayLoss`, `size0`) are noted once per
+  plan and hold, and not while the agent is in shadow (nothing was going to be placed).
+- The same hold again (the same who, account, root, size, limit and words) folds into its row (`n`, `last`) and moves to the
+  newest place, so a runner asking every second never floods the list. Bounded: at most 50 rows, the newest kept, each for
+  24 hours from its last time. Why 50: the feed goes out up to once a second and a row carries its words (a few hundred
+  bytes), so the list stays under about 25 KB; a hold happens only on a known breach and a repeat folds, so 50 distinct holds
+  is far more than a session of a PC's lanes makes; the Output window and the page's `riskAlert` keep every one in full.
+- Read only: noting a hold never changes what the order path decided.
 
 ### Tape timing and new `/diag` counters
 

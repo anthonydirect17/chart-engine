@@ -60,6 +60,7 @@ public static class AccountsHarness
         Restart();
         foreach (Account a in Account.All) ChartBridgeAccounts.SeenConnected(a);
         string e = Entry(ChartBridgeAccounts.AccountsJson(Account.All.ToList(), ChartBridgeTime.NowUtcMs()), "EVAL-A");
+        Check(!e.Contains("\"bracket\""), "0.8.0: a flat account carries no bracket: " + e);
         Check(e.Contains("\"roomDrawdown\":null,\"roomDrawdownWhy\":") && e.Contains("\"roomDailyLoss\":null,") && e.Contains("\"hideWhy\":") &&
               e.Contains(",\"group\":null,\"myFloor\":null,\"myDailyLoss\":null,\"myLimitsSet\":false,\"floor\":null,\"roomFloor\":null,\"roomDaily\":null,\"targetLeft\":null,\"roomFloorNt\":null,\"src\":{},\"why\":{\"floor\":\"no group and no floor of its own (the Accounts tab)\""),
               "0.5.8: every 0.5.7 field stays; group, myFloor, myDailyLoss, floor, roomFloor, roomDaily, targetLeft, src and why added: " + e);
@@ -69,6 +70,16 @@ public static class AccountsHarness
         Check(sent.Any(x => x.StartsWith("{\"type\":\"groups\",\"list\":[{\"id\":\"g1\",\"name\":\"Lucid\"")), "0.5.8: groupSave through ChartBridge's own dispatch: the page gets the groups");
         evalA.Positions.Add(new Position { Instrument = mnq, MarketPosition = MarketPosition.Long, Quantity = 1, AveragePrice = 25000 });
         fundedB.Positions.Add(new Position { Instrument = mnq, MarketPosition = MarketPosition.Short, Quantity = 1, AveragePrice = 25000 });
+        // 0.8.0: the account's bracket for Legion's stop-to-target bar: the nearest working stop and target that close its one position
+        List<Order> bracket = new List<Order> {
+            Working(evalA, OrderAction.Sell, OrderType.StopMarket, 0, 24990, "b1"), Working(evalA, OrderAction.Sell, OrderType.StopMarket, 0, 24985, "b2"),
+            Working(evalA, OrderAction.Sell, OrderType.Limit, 25020, 0, "b3"), Working(evalA, OrderAction.Sell, OrderType.Limit, 25030, 0, "b4"),
+            Working(evalA, OrderAction.Buy, OrderType.Limit, 24980, 0, "b5"), Working(evalA, OrderAction.Sell, OrderType.Limit, 24995, 0, "b6"),
+            Working(fundedB, OrderAction.Buy, OrderType.StopMarket, 0, 25010, "b7") };
+        string acctsNow = ChartBridgeAccounts.AccountsJson(Account.All.ToList(), ChartBridgeTime.NowUtcMs());
+        Check(Entry(acctsNow, "EVAL-A").Contains("\"bracket\":{\"stop\":24990,\"target\":25020}"), "0.8.0: a long's bracket: its nearest sell stop and its nearest sell limit above its price: " + Entry(acctsNow, "EVAL-A"));
+        Check(Entry(acctsNow, "FUNDED-B").Contains("\"bracket\":{\"stop\":25010,\"target\":null}"), "0.8.0: a short's bracket with no target: " + Entry(acctsNow, "FUNDED-B"));
+        foreach (Order o in bracket) o.Account.Orders.Remove(o);
         try
         {
             Send(page, "{\"type\":\"accountGroup\",\"cid\":\"ag\",\"account\":\"EVAL-A\",\"group\":\"g1\",\"highClose\":50500}");

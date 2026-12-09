@@ -89,8 +89,12 @@ namespace NinjaTrader.Cbi
     }
     public enum ConnectionStatus { Connected, Connecting, ConnectionLost, Disconnected, Disconnecting }
     public class ConnectionStatusEventArgs : EventArgs { public Connection Connection { get; set; } public ConnectionStatus Status { get; set; } public ConnectionStatus PreviousStatus { get; set; } public ConnectionStatus PriceStatus { get; set; } public ConnectionStatus PreviousPriceStatus { get; set; } }
+    // 0.8.0: NinjaTrader's ConnectOptions: the connection's name as set in NinjaTrader, and (never read by ChartBridge) the sign-in
+    // the heartbeat harness puts there to prove it never leaves NinjaTrader.
+    public class ConnectOptions { public string Name { get; set; } public string UserName { get; set; } public string Password { get; set; } }
     public class Connection
     {
+        public ConnectOptions Options { get; set; }   // 0.8.0: read by name only (ChartBridgeHeartbeat)
         public ConnectionStatus Status { get; set; }
         public ConnectionStatus PriceStatus { get; set; }                       // the price feed (connection_class.htm)
         public static readonly List<Connection> Connections = new List<Connection>();

@@ -24,7 +24,7 @@ using NinjaTrader.Cbi;
 using NinjaTrader.Data;
 using NinjaTrader.NinjaScript.AddOns;
 
-public static class BarsHarness
+public static partial class BarsHarness
 {
     static Action<bool, string> Check;
     static object Priv(string name, params object[] args) { return typeof(ChartBridgeServer).GetMethod(name, BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, args); }
@@ -127,6 +127,11 @@ public static class BarsHarness
             TickFileAllFlagged(dir);     // 0.6.14 review LOW 1: every chunk flagged, skewed history: judged on the whole span
             TickFileRefusedAgain(dir);   // 0.6.14 review LOW 2: refused again after a recheck: no resend loop; the recovery
             Retired1s(dir);              // 0.6.15: the 1 second pull retired; the tick file's final pull as before, no longer behind it
+            TicksRoots(dir);             // 0.8.0 (check/TicksHarness.cs): tickFileRoots, the gate, each contract its own files, the chunk's root from its contract
+            TicksQuotes(dir);            // 0.8.0: the bid and ask of each captured trade in the raw line and the chunk; old raw lines still read
+            TicksPullPerContract(dir);   // 0.8.0: each contract's final pull, one after another through the gate
+            TicksMorningSwitch(dir);     // 0.8.0: tickFileMorning = off: no weekday morning catch-up; the evening window and the weekend stay
+            TicksOtherLane(dir);         // 0.8.0 review D7: the other roots' own queue, budget and drops; their refused or old files pruned; NQ never
         }
         catch (Exception ex) { Check(false, "bars harness threw: " + ex); }
         finally
@@ -555,7 +560,7 @@ public static class BarsHarness
                   "S2 OneSession: the request: MNQ 12-26, 1 minute, Last, DoNotMerge, the instrument's trading hours, from the day before the open to now (NinjaTrader's time): " + (r == null ? "none" : r.From + " to " + r.To));
             string b = d2.All().FirstOrDefault() ?? "";
             Check(b.StartsWith("{\"v\":1,\"source\":\"chartbridge\",\"bridge\":\"" + ChartBridgeServer.Version + "\",\"pc\":\"HOME\",\"contract\":\"MNQ 12-26\",\"root\":\"MNQ\",\"tick\":0.25,\"session\":\"2026-09-30\",\"tf\":\"1m\",\"stamp\":\"open\",\"bars\":[[") &&
-                  ChartBridgeServer.Version == "0.7.1", "S2 OneSession: contract v1 fields, bridge 0.7.1, pc HOME: " + (b.Length > 160 ? b.Substring(0, 160) : b));
+                  ChartBridgeServer.Version == "0.8.0", "S2 OneSession: contract v1 fields, bridge 0.8.0, pc HOME: " + (b.Length > 160 ? b.Substring(0, 160) : b));
             Check(Ts(b).Count > 0 && Ts(b)[0] == Ms(Utc(2026, 9, 29, 22, 0)) && b.Contains("[" + Ms(Utc(2026, 9, 29, 22, 0)) + ",25000,25001,24999.5,25000.25,10]"),
                 "S2 OneSession: the first bar is the 18:00 ET minute (NinjaTrader's 18:01 close stamp less 60 s), prices and volume exact");
         }
@@ -1636,7 +1641,7 @@ public static class BarsHarness
         string[] lines = File.Exists(raw) ? File.ReadAllLines(raw) : new string[0];
         Check(n == 6 && lines.Length == 5 && File.Exists(raw7) && File.ReadAllLines(raw7).Length == 1 && TickDiag().Contains("\"outside\":1,"),
               "tick file: the writer puts each trade in its session's raw file (18:00 starts the next), the break left out and counted: " + n + " written, " + lines.Length + " lines");
-        Check(lines.Length > 0 && lines[0] == Ms(EtToUtc(W(2026, 10, 6, 9, 30))) + ",25000,1,1,2", "tick file: one line a trade, u (UTC ms), price, volume, side, method: " + (lines.Length > 0 ? lines[0] : ""));
+        Check(lines.Length > 0 && lines[0] == Ms(EtToUtc(W(2026, 10, 6, 9, 30))) + ",25000,1,1,2,,", "tick file: one line a trade, u (UTC ms), price, volume, side, method, and (0.8.0) bid and ask, empty when not known: " + (lines.Length > 0 ? lines[0] : ""));
         string[] state = File.ReadAllLines(Path.Combine(TicksDir(dir), "2026-10-06_NQ_12-26.state"));
         Check(state.Length == 4 && Regex.IsMatch(state[0], "^run [0-9a-f]{12}$") && state[1] == "tick 0.25", "tick file: the state file starts with the run id and the tick size");
         // over tickFileMaxMB: the batch is dropped and counted
@@ -1669,7 +1674,7 @@ public static class BarsHarness
             string c1 = ChartBridgeTicks.ChunkJson(key, 1), c1b = ChartBridgeTicks.ChunkJson(key, 1), c2 = ChartBridgeTicks.ChunkJson(key, 2);
             Check(cut == 2 && c1 == c1b && Field1s(c1, "count") == "3" && Field1s(c2, "count") == "2" && Field1s(c2, "seq") == "2" && Field1s(c1, "pc") == "\"WORK\"" &&
                   c1.Contains("\"root\":\"NQ\",\"contract\":\"NQ 12-26\",\"tick\":0.25,\"session\":\"2026-10-06\",\"run\":\"") && c1.Contains("\"sides\":{\"bidAsk\":3,\"tickRule\":0,\"none\":0}") &&
-                  c1.Contains("\"cols\":[\"u\",\"p\",\"v\",\"s\"],\"ticks\":[[" + Ms(EtToUtc(W(2026, 10, 6, 9, 30))) + ",25000,1,1],"),
+                  c1.Contains("\"cols\":[\"u\",\"p\",\"v\",\"s\"],\"ticks\":[[" + Ms(EtToUtc(W(2026, 10, 6, 9, 30))) + ",25000,1,1],"),   // review D1: tickFileQuotes off by default: 0.7.x's form
                   "tick chunks: 5 trades at 3 a chunk are 2 chunks; a chunk read again is byte for byte the same (its byte range is kept): " + c1.Substring(0, Math.Min(300, c1.Length)));
             Check(ChartBridgeTicks.SendChunks(null) == 2 && desk.AllTicks().Count == 2 && desk.AllTicks()[0].StartsWith("/api/ticks/chunk {") && ChartBridgeTicks.SendChunks(null) == 0,
                   "tick chunks: both posted to /api/ticks/chunk once; nothing sent again");

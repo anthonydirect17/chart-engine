@@ -994,6 +994,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     TellNewlyListed();
                 }
                 try { ChartBridgeGroups.Tick(all, now); } catch (Exception ex) { ChartBridgeServer.Log("groups check error: " + ex.Message); }   // 0.5.8: the marks and the groups message
+                try { ChartBridgeLegion.Tick(all, now); } catch (Exception ex) { ChartBridgeServer.Log("Legion feed error: " + ex.Message); }   // 0.8.0: this PC's state to Legion (ChartBridgeLegion.cs), after the groups
             }
             finally { Interlocked.Exchange(ref ticking, 0); }
         }
@@ -1201,6 +1202,7 @@ namespace NinjaTrader.NinjaScript.AddOns
              .Append(",\"realizedToday\":").Append(Money(realized))
              .Append(",\"unrealized\":").Append(Money(unrealized))
              .Append(",\"positions\":[").Append(a != null ? PositionsJson(a) : "").Append(']')
+             .Append(a != null ? ChartBridgeLegion.BracketField(a) : "")
              .Append(",\"roomDrawdown\":").Append(Money(room))
              .Append(",\"roomDrawdownWhy\":").Append(room.HasValue ? "null" : CbJson.Str(ddWhy))
              .Append(",\"roomDailyLoss\":null")

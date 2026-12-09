@@ -179,13 +179,10 @@ test('nothing in the engine, the live pages or Legion reads the clock yet', () =
   }
 });
 
-test('the page\'s helpers: the league agrees, the 18:00 rules differ only when no session runs', () => {
+test('the page\'s helpers: the 18:00 rules differ only when no session runs', () => {
   const U = require('../src/chart-engine.js').util;
-  const L = require('../live/league.js');
   const B = require('../live/bot-core.js');
   for (const c of T.cases) {
-    assert.strictEqual(L.sessionToday(c.utc_ms), c.session_date, c.label);
-    assert.strictEqual(L.sessionOfBar(c.ny_wall_ms / 1000), c.session_date, c.label);
     const trade = isoDay(U.tradeDay(c.ny_wall_ms / 1000, 64800) * DAY_MS);
     assert.strictEqual(trade === c.session_date, !shut(c), 'tradeDay ' + c.label);
     assert.strictEqual(B.tradeDay(c.utc_ms) === c.session_date, !shut(c), 'bot tradeDay ' + c.label);

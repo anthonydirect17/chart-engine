@@ -415,11 +415,84 @@ test('0.7.2: a page entry\'s fill says "page" to The Desk: every add-on file but
   for (const [f, h] of Object.entries(want)) assert.strictEqual(sha(read(f).replace(/\r/g, '')), h, f + ' is the 0.7.1 file');
 });
 
+test('0.8.0: the feed to Legion and its commands: every add-on file but ChartBridge.cs, ChartBridgeAccounts.cs (its bracket for Legion too), ChartBridgeGroups.cs (and its held list lines), ChartBridgeTicks.cs (the tick file for more roots, with the bid and ask: test/nt8-ticks.test.js) and the new ChartBridgeLegion.cs is the 0.7.2 file byte for byte, the order path among them, but the two pinned below for Anthony\'s size and flat rulings (while ChartBridge is 0.8.0)', () => {
+  if (!/public const string Version = "0\.8\.0";/.test(read('ChartBridge.cs'))) return;   // a later release may change them
+  const sha = t => crypto.createHash('sha256').update(t).digest('hex');
+  const want = {
+    // ChartBridgeAgents.cs and ChartBridgeBot.cs: 0.8.0's own (Anthony 2026-12-05, "A" and the 16:00 cutoff): the hard ceiling
+    // minis 4, micros 40 and the agents' shipped MNQ cap 40 (each account's firm limit decides below it); the personal bot's own
+    // BotCeiling and an agent's default size stay minis 2, micros 20; flatAt at the latest 16:00. ChartBridgeAgents.cs also has
+    // the reset build's items 10 to 12 (bc9a0ae8... before them): the early close flat (ForSession), the runner's expected
+    // position (a flag only) and an agent's ceiling and cap holds on Legion's held list (nt8/check/OrderPathHarness.cs,
+    // test/nt8-early-close.test.js). Nothing else changed in them.
+    'ChartBridgeAgents.cs': '7c59244492401de60117038d675644fcc7e13ffa191b7d05e421f2527cbcec0d',   // 2026-12-09: the size0 comment only (review C3)
+    'ChartBridgeBars.cs': '7a9de59769499d804767461f67f8442c7a44a04b8b8bfae8cf6f4879b5186664',
+    'ChartBridgeBot.cs': '22cf279f67321db64029c8b647c913674cfc208809aac48f5b96911998d8777b',   // 0.8.0: HardCeiling read as BotCeiling (the same 2 and 20), nothing else
+    'ChartBridgeCopier.cs': '72e1782b10e6689de51cd2f39535c0791347ec363ffbca6dcf0d6fd83fe00412',
+    'ChartBridgeMerge.cs': 'c760c7b875ea5a318270958711107ac26faff88503323808f93e59bc37e1261a',
+    'ChartBridgeOrderRecord.cs': 'de33b77a1d774d2ce8d11a5f3a8e927f1ff085c7d8f47259ff6a542d18ccc1f1',
+    'ChartBridgeOrders.cs': '4e01b0f56f802dd9430d1689fb12cdcde3a5d886daf1d88f7971a986f5c09d16',
+    'ChartBridgePin.cs': '8c6b28abf30cc716b7175fa3c1fd4e1cb9ca0c9407a19a03357830028481e3eb',
+    'ChartBridgeStops.cs': 'f2d74c58a904a5ba448ca5ebceb05f25b01d55642ddfdf1323b0c7dbf95f5d3c',
+    'ChartBridgeStrategies.cs': '5540baeb3e1272a3a995cb2ff71330608e39351c2a636c2da451c435c59efffb',
+    'ChartBridgeTape.cs': 'b5150cf7dbea2244da11d49511d163b4666a2403b9e21ebd10ea44a25da87fd1',
+    // ChartBridgeTicks.cs: 0.8.0's own (Anthony 2026-12-08, Bot-Lab plan item 13d): tickFileRoots, the bid and ask, tickFileMorning
+    'ChartBridgeV3.cs': '4ea9774ee3d30e619d1b849965b68565c24eed8f276194deaf93ee23242261dc',
+  };
+  const addons = JSON.parse(read('install-files.json')).addons.map(f => f.replace(/^nt8\//, ''));
+  assert.deepStrictEqual(addons.filter(f => !want[f]).sort(), ['ChartBridge.cs', 'ChartBridgeAccounts.cs', 'ChartBridgeGroups.cs', 'ChartBridgeLegion.cs', 'ChartBridgeTicks.cs'], 'every add-on file is checked or named as changed');
+  // ChartBridgeGroups.cs: the 0.7.2 file but its two Type lines (a group's Type may be live) and the held list's lines (the reset
+  // build's item 12: MachineHold says which limit held an entry, the firm guards' words, the daily loss hit, each noted for Legion, read only). Pinned by the exact diff,
+  // never by stripping lines: every added and changed line is listed word for word; undone, the file is the 0.7.2 file.
+  const heldAdded = ["            string why = MachineHoldWhy(a, root, opening, closing, entryRisk, out limit);", "            ChartBridgeLegion.NoteHeld(who, a.Name, root, opening, limit, why);   // 0.8.0 (item 12): the held list on Legion's feed (read only)", "        // 0.8.0 (item 12): limit names the limit that held it: \"max\" (the firm's max contracts), \"dailyLoss\" (its daily loss reached", "        // today), \"floor\" (past its room to the floor) or \"daily\" (past its daily room); null when nothing holds it.", "        internal static string MachineHoldWhy(Account a, string root, int opening, int closing, double? entryRisk, out string limit)", "            limit = \"max\";", "            if (limit != null)", "        public static string AdvisoryEntryCheck(string source, Account a, string root, bool isBuy, int qty, bool wantsLegs, bool strategy, out string firmWord) { return EntryCheck(source, a, root, isBuy, qty, wantsLegs, strategy, true, out firmWord); }", "        public static string EntryCheck(string source, Account a, string root, bool isBuy, int qty, bool wantsLegs, bool strategy, bool advisory = false) { string ignored; return EntryCheck(source, a, root, isBuy, qty, wantsLegs, strategy, advisory, out ignored); }", "        public static string EntryCheck(string source, Account a, string root, bool isBuy, int qty, bool wantsLegs, bool strategy, bool advisory, out string firmWord)", "            firmWord = null;", "                RiskAlert(\"dailyLoss\", n.Name, hitText);", "                ChartBridgeLegion.NoteHeld(\"the account\", n.Name, \"\", 0, \"dailyLossHit\", hitText);   // 0.8.0 (item 12): the daily loss hit, on Legion's held list", "        // 0.8.0 (item 12): the held list's word for a firm guard's refusal (FirmEntryWhy's words): \"firmDirection\" (one direction per", "        // firm), \"firmPc\" (one PC per firm), \"firmUnknown\" (the firm not known: no reading or a stale one, no firm in the ledger, a prop", "        // account of no known firm holding against it, its positions not readable). Pinned on every form by check/OrderPathHarness.cs.", "        public static string FirmWord(string why) { return why == null ? null : why.StartsWith(\"Firm \", StringComparison.Ordinal) ? \"firmDirection\" : why.StartsWith(\"No new entry on \", StringComparison.Ordinal) ? \"firmPc\" : \"firmUnknown\"; }", "        // A real order attempt (not the plan check: the agent notes its own) by the bot, an agent or the copier goes on the held list; Anthony's own ticket never does.", "        private static string HeldFirm(string source, string account, string root, int qty, bool advisory, string why, out string word) { word = FirmWord(why); if (!advisory && source != null && source != \"page\") ChartBridgeLegion.NoteHeld(source.StartsWith(\"agent:\", StringComparison.Ordinal) ? \"agent \" + source.Substring(6) : source == \"bot\" ? \"the bot\" : source == \"copier\" ? \"the copier\" : source, account, root, qty, word, why); return why; }"];
+  const heldChanged = [["            string limit;", "            string why = MachineHoldWhy(a, root, opening, closing, entryRisk);"], ["        internal static string MachineHoldWhy(Account a, string root, int opening, int closing, double? entryRisk) { string ignored; return MachineHoldWhy(a, root, opening, closing, entryRisk, out ignored); }", "        internal static string MachineHoldWhy(Account a, string root, int opening, int closing, double? entryRisk)"], ["            catch (Exception ex) { ChartBridgeServer.Log(\"limits: the numbers of \" + a.Name + \" could not be read (\" + ex.Message + \"): not known, the entry goes\"); limit = null; return null; }", "            catch (Exception ex) { ChartBridgeServer.Log(\"limits: the numbers of \" + a.Name + \" could not be read (\" + ex.Message + \"): not known, the entry goes\"); return null; }"], ["            limit = ChartBridgeGroups.DailyReached(n) ? \"dailyLoss\" : null;   // 0.8.0 (item 12)", "            if (ChartBridgeGroups.DailyReached(n))"], ["            if (n.RoomFloor.HasValue && total > n.RoomFloor.Value + 0.004) { limit = \"floor\"; return words + \" is more than \" + a.Name + \"'s room to the floor \" + Usd(n.RoomFloor.Value); }", "            if (n.RoomFloor.HasValue && total > n.RoomFloor.Value + 0.004) return words + \" is more than \" + a.Name + \"'s room to the floor \" + Usd(n.RoomFloor.Value);"], ["            if (n.RoomDaily.HasValue && total > n.RoomDaily.Value + 0.004) { limit = \"daily\"; return words + \" is more than \" + a.Name + \"'s daily room \" + Usd(n.RoomDaily.Value); }", "            if (n.RoomDaily.HasValue && total > n.RoomDaily.Value + 0.004) return words + \" is more than \" + a.Name + \"'s daily room \" + Usd(n.RoomDaily.Value);"], ["        // 0.8.0 (item 12): the plan check's form that also says which firm guard refused (FirmWord), null when none did", "        public static string EntryCheck(string source, Account a, string root, bool isBuy, int qty, bool wantsLegs, bool strategy, bool advisory = false)"], ["            if (firmWhy != null) return HeldFirm(source, a.Name, root, qty, advisory, firmWhy, out firmWord);   // 0.8.0 (item 12): its word, and Legion's held list", "            if (firmWhy != null) return firmWhy;"], ["                string hitText = n.Name + \" reached its daily loss\" + (limit > 0 ? \" limit of \" + Usd(limit) : \"\") + \" (daily room \" + Usd(n.RoomDaily.Value) +", "                RiskAlert(\"dailyLoss\", n.Name, n.Name + \" reached its daily loss\" + (limit > 0 ? \" limit of \" + Usd(limit) : \"\") + \" (daily room \" + Usd(n.RoomDaily.Value) +"], ["                          \"): the bot, the agents and the copier send no new entry on it until the next trading day (18:00 ET). Your own orders are not held, and nothing was flattened.\";", "                          \"): the bot, the agents and the copier send no new entry on it until the next trading day (18:00 ET). Your own orders are not held, and nothing was flattened.\");"]];
+  let grpLines = read('ChartBridgeGroups.cs').replace(/\r/g, '').split('\n');
+  for (const [now, was] of heldChanged) {
+    assert.strictEqual(grpLines.filter(l => l === now).length, 1, 'a changed line is there once: ' + now.trim().slice(0, 80));
+    grpLines = grpLines.map(l => (l === now ? was : l));
+  }
+  for (const a of heldAdded) {
+    assert.strictEqual(grpLines.filter(l => l === a).length, 1, 'an added line is there once: ' + a.trim().slice(0, 80));
+    grpLines.splice(grpLines.indexOf(a), 1);
+  }
+  const grp = grpLines.join('\n')
+    .replace('if (t == "eval" || t == "funded" || t == "live") { v = t; return true; } return false; }   // 0.8.0: live (a Live lane: Anthony\'s own sub account, set by hand; the lane rule never moves one)', 'if (t == "eval" || t == "funded") { v = t; return true; } return false; }')
+    .replace('"accountType must be eval, funded, live or - (not set)"', '"accountType must be eval, funded or - (not set)"');
+  assert.strictEqual(sha(grp), '1138f5c1f86a3edcec6ca586c1d6589e1ad9f7e7f057a8910527a432cd4b5f94', 'ChartBridgeGroups.cs is the 0.7.2 file but its two Type lines');
+  for (const [f, h] of Object.entries(want)) assert.strictEqual(sha(read(f).replace(/\r/g, '')), h, f + ' is the pinned file');
+  // ChartBridgeAccounts.cs: the 0.7.2 file plus the one Legion line after the groups check
+  const acc = read('ChartBridgeAccounts.cs').replace(/\r/g, '');
+  const line = /\n {16}try \{ ChartBridgeLegion\.Tick\(all, now\); \} catch \(Exception ex\) \{ ChartBridgeServer\.Log\("Legion feed error: " \+ ex\.Message\); \}[^\n]*/;
+  assert.match(acc, line);
+  // and the one call for the account's bracket (Legion's stop-to-target bar), which ChartBridgeLegion.cs makes, read only
+  const bracketCall = '\n             .Append(a != null ? ChartBridgeLegion.BracketField(a) : "")';
+  assert.ok(acc.includes(bracketCall), 'the bracket field\'s one call');
+  assert.strictEqual(sha(acc.replace(line, '').replace(bracketCall, '')), '38322aaa361ae75af38b03fc47f3b6ac4e4088895bcedbeabe9944f9efa93d88', 'ChartBridgeAccounts.cs is the 0.7.2 file but the one Legion line and the bracket call');
+  // the feed never touches an order, and is read only at the fills
+  const lg = read('ChartBridgeLegion.cs');
+  assert.doesNotMatch(lg, /\.(Submit|Change|Cancel|Flatten|CreateOrder)\(|ChartBridgeOrders\.(Place|Submit|Flatten|Cancel)/);
+  assert.doesNotMatch(lg.replace(/\/\/[^\n]*/g, ''), /Log\([^)]*[Tt]oken\b[^)]*\btok\b/, 'the token is never logged');
+  const cb = read('ChartBridge.cs');
+  assert.match(cb, /try \{ ChartBridgeOrders\.StrategyExecution\(account, execOrder, orderId, time\); \} catch[^\n]*\n\s*try \{ ChartBridgeLegion\.OnExec\(json\); \} catch \(Exception\) \{ \}/, 'after the order path, the bot, the agents and the strategies');
+  assert.match(cb, /else if \(ChartBridgeLegion\.ReadConfig\(key, val\)\) \{ \}/);
+  assert.match(cb, /b\.Append\(",\\"legion\\":"\)\.Append\(ChartBridgeLegion\.DiagJson\(\)\);/);
+  for (const f of ['check/check.sh', 'check/orders.sh']) assert.match(read(f), /ChartBridgeStops\.cs check\/Nt8Stubs\.cs ChartBridgeLegion\.cs/);
+  assert.match(read('check/orders.sh'), /check\/LegionHarness\.cs/);
+  assert.match(read('check/OrdersHarness.cs'), /Section\("legion feed \(0\.8\.0\)", LegionHarness\.Run\)/);
+  for (const f of ['ChartBridgeLegion.cs', 'check/LegionHarness.cs']) assert.doesNotMatch(read(f), /[\u2013\u2014]/, f + ': no em or en dashes');
+  // the commands: a fixed list, never an order, a plan, a change or a cancel; ChartBridge's own handlers decide
+  assert.match(lg, /public static readonly string\[\] Commands = \{ "agentMode", "agentPick", "agentAccount", "agentStopAll", "agentFlattenOff", "accountGroup", "memberBench", "agentRules", "groupSave" \};/);
+  assert.match(lg, /if \(ChartBridgeGroups\.Handles\(type\)\) ChartBridgeGroups\.OnMessage\(page, type, full\);\n\s*else ChartBridgeAgents\.OnPageMessage\(page, type, full\);/);
+  // botsOnly: a page's new entry refused before the order path; exits go
+  assert.match(lg, /public static readonly string\[\] EntryTypes = \{ "order", "plan", "groupOrder" \};/);
+  assert.match(cb, /else if \(ChartBridgeLegion\.PageRefusal\(type\) != null\) client\.Send\([^\n]*\n\s*else if \(type == "auth" \|\| type == "order"/);
+});
+
 /* the review of 93 (NOTE 10): a pin test that returns early reads "ok"; that is how 0.6.20 lost this one. A ChartBridge version
    this file does not know now FAILS, so each release re-pins on purpose (add the version below with its listed changes). */
 test('the pin tests know this ChartBridge version (a new release re-pins on purpose)', () => {
   const v = (/public const string Version = "([0-9.]+)";/.exec(read('ChartBridge.cs')) || [])[1];
-  assert.ok(['0.6.19', '0.6.20', '0.6.21', '0.6.22', '0.6.23', '0.6.24', '0.6.25', '0.6.26', '0.6.27', '0.6.28', '0.7.0', '0.7.1', '0.7.2'].includes(v), 'ChartBridge ' + v + ' is not pinned here: re-pin test/nt8-record.test.js for it');
+  assert.ok(['0.6.19', '0.6.20', '0.6.21', '0.6.22', '0.6.23', '0.6.24', '0.6.25', '0.6.26', '0.6.27', '0.6.28', '0.7.0', '0.7.1', '0.7.2', '0.8.0'].includes(v), 'ChartBridge ' + v + ' is not pinned here: re-pin test/nt8-record.test.js for it');
 });
 
 test('0.6.19: the day\'s profit stop: only ChartBridgeAgents.cs changed; every other add-on file but ChartBridge.cs (its version) is the 0.6.18 file byte for byte, the groups and the order path included', () => {

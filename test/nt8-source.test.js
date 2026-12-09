@@ -65,7 +65,7 @@ test('/diag is served, and the clock re-anchors to the PC clock', () => {
 
 test('fills go to The Desk only when postFills is on', () => {
   const deliver = code.slice(code.indexOf('private static void Deliver('), code.indexOf('private static int CatchUp('));
-  assert.ok(deliver.length > 0 && deliver.length < 1200, 'Deliver not found');
+  assert.ok(deliver.length > 0 && deliver.length < 1400, 'Deliver not found');   // 0.8.0: one listen-only line more (Legion's fills)
   assert.match(deliver, /if \(!ChartBridgeConfig\.PostFills\) return;[\s\S]*ChartBridgeDesk\.Queue\(desk\)/);
   assert.match(code, /public static bool PostFills = false;/);
 });
@@ -536,7 +536,7 @@ test('0.3.3: held live trades are matched against the backfill on NinjaTrader ti
 // ---- 0.3.4: the side of every trade (behaviour: nt8/check/SidesHarness.cs under Mono, test/trade-sides.test.js)
 test('0.3.4: every trade carries its side, additively, and the seam match ignores it', () => {
   assert.match(src, /^\/\/ ChartBridge for NinjaTrader 8 \(its version is ChartBridgeServer\.Version, below\)/);   // 0.5.5: the header names no version
-  assert.match(code, /public const string Version = "0\.(3\.(4\.1|[5-9])|4\.[0-9]+|5\.[0-9]+|[67]\.[0-9]+)";/);
+  assert.match(code, /public const string Version = "0\.(3\.(4\.1|[5-9])|4\.[0-9]+|5\.[0-9]+|[678]\.[0-9]+)";/);
   const md = bodyOf(code, 'private static void OnMarketData(');
   // Bid and Ask updates only move the quote: nothing is sent or held for them
   const quote = md.slice(0, md.indexOf('if (type != MarketDataType.Last) return;') + 45);
@@ -583,7 +583,7 @@ test('0.3.4: every trade carries its side, additively, and the seam match ignore
 // ---- 0.3.5: the served window and the session's volume at price (behaviour: nt8/check/WindowHarness.cs under Mono)
 test('0.3.5: every tick chart gets the served window by count, one request at a time; the profile comes from the session table', () => {
   assert.match(src, /^\/\/ ChartBridge for NinjaTrader 8 \(its version is ChartBridgeServer\.Version, below\)/);   // 0.5.5: the header names no version   // 0.3.6 adds the daily bars on top
-  assert.match(code, /public const string Version = "0\.(3\.[5-9]|4\.[0-9]+|5\.[0-9]+|[67]\.[0-9]+)";/);
+  assert.match(code, /public const string Version = "0\.(3\.[5-9]|4\.[0-9]+|5\.[0-9]+|[678]\.[0-9]+)";/);
   assert.match(bodyOf(code, 'private static string HelloJsonFor('), /\\"features\\":\[\\"liveFirst\\",\\"profile\\",\\"settlement\\",\\"htf\\",\\"weekProfile\\",\\"v3\\",\\"cutHalf\\"(,\\"deltaTable\\")?\]/);   // 0.3.7 adds three; 0.4.0 v3; release 1 (1.6c) cutHalf
   // S6: every tick chart (liveFirst or not) gets the served window; 0.3.7: the by-date tick load is gone
   assert.match(bodyOf(code, 'private static void StartLoad('), /Window = tickHours > 0, /);
@@ -742,7 +742,9 @@ test('0.3.7: settlement only from NinjaTrader, higher-timeframe bars only throug
 });
 
 test('0.3.8 q: the Time and Sales category comes from the side tagger\'s quote, with no request and no string made per trade', () => {
-  const tag = code.slice(code.indexOf('out int method, out int cat)'), code.indexOf('public string DiagJson()', code.indexOf('out int method, out int cat)')));
+  // 0.8.0: the body is the overload that also gives the quote (the tick file's bid and ask); the shorter ones call it
+  const tagAt = code.indexOf('out int method, out int cat, out double bid, out double ask)');
+  const tag = code.slice(tagAt, code.indexOf('public string DiagJson()', tagAt));
   assert.match(tag, /int s = ChartBridgeSides\.Classify\(price, q \? b : double\.NaN, q \? a : double\.NaN[^\n]*\n\s*cat = q \? ChartBridgeSides\.Category\(price, b, a\) : ChartBridgeSides\.NoQ;/,
     'q is read from the very quote the side was classified by (b, a), unknown without one');
   assert.match(code, /\+ ChartBridgeSides\.QJson\(cat\) \+ "\}";/, 'the live tick ends with the q field from QJson');
@@ -1119,7 +1121,9 @@ test('0.4.0 bot: on by default, the account Anthony chooses (None until then, 0.
   assert.ok(!/public const int MaxQty\b|MaxTradesLimit|MaxLossesLimit/.test(bcode), 'no fixed rail left');
   assert.match(bcode, /public const int RailCountMax = 100;/);
   assert.match(bodyOf(bcode, 'public static int EntryCap(string root, out string why)'), /return Math\.Min\(z, ceil\);/);
-  assert.match(bodyOf(bcode, 'public static int EntryCap(string root, out string why)'), /int z, ceil = ChartBridgeAgents\.HardCeiling\(root\);/);
+  // 0.8.0 (Anthony 2026-12-05): the bot's own ceiling (ChartBridgeAgents.BotCeiling: 2 minis, 20 micros, pinned in nt8-agents.test.js); the agents' HardCeiling rose to 4 and 40
+  assert.match(bodyOf(bcode, 'public static int EntryCap(string root, out string why)'), /int z, ceil = ChartBridgeAgents\.BotCeiling\(root\);/);
+  assert.ok(!/ChartBridgeAgents\.HardCeiling\(/.test(bcode), 'the bot never reads the agents\' hard ceiling (0.8.0)');
   assert.match(bcode, /public const double SilenceMs = 5000/);
   // never places, changes or flattens by itself: the only order calls are a cancel of a bot entry and the two ChartBridgeOrders entry points
   for (const re of [/\.Submit\s*\(/, /\.CreateOrder\s*\(/, /\.Change\s*\(/, /\.Flatten\s*\(/, /OrderAction\./, /\bAtm\w*\./]) assert.ok(!re.test(bcode), 'ChartBridgeBot.cs: ' + re);
@@ -1312,7 +1316,7 @@ test('0.4.0 B1: order calls only where the gates and the upkeep are; legs GTC; n
 
 test('ChartBridge 0.5.1: connected accounts only; the accounts line no longer filters; accounts.txt keeps 0.5.0\'s format', () => {
   const asrc = fs.readFileSync(path.join(__dirname, '..', 'nt8', 'ChartBridgeAccounts.cs'), 'utf8');
-  assert.match(code, /public const string Version = "0\.(5\.[1-8]|6\.([0-9]|1[0-9]|2[0-8])|7\.[0-2])";/);   // 0.7.1: the engine's bars for the four roots; 0.6.28: the copy gate on WORK; 0.6.25: the combined release
+  assert.match(code, /public const string Version = "0\.(5\.[1-8]|6\.([0-9]|1[0-9]|2[0-8])|7\.[0-2]|8\.0)";/);   // 0.7.1: the engine's bars for the four roots; 0.6.28: the copy gate on WORK; 0.6.25: the combined release
   // the 10 s watch (fills to The Desk) takes only accounts seen Connected this NinjaTrader session
   assert.match(bodyOf(code, 'private static void WatchAccounts()'), /fresh = fresh\.Where\(ChartBridgeAccounts\.SeenConnected\)\.ToList\(\);/);
   // AccountAllowed is never Backtest or Playback and reads no list
@@ -1341,7 +1345,7 @@ test('ChartBridge 0.5.5: the accounts line\'s one-time conversion and notConnect
 });
 
 test('ChartBridge 0.5.6: the time check (build list #77) only measures, on its own thread, and tells hello, the pages and /diag', () => {
-  assert.match(code, /public const string Version = "0\.(5\.[6-8]|6\.([0-9]|1[0-9]|2[0-8])|7\.[0-2])";/);   // 0.7.1: the engine's bars for the four roots; 0.6.28: the copy gate on WORK; 0.6.25: the combined release
+  assert.match(code, /public const string Version = "0\.(5\.[6-8]|6\.([0-9]|1[0-9]|2[0-8])|7\.[0-2]|8\.0)";/);   // 0.7.1: the engine's bars for the four roots; 0.6.28: the copy gate on WORK; 0.6.25: the combined release
   const clk = code.slice(code.indexOf('public static class ChartBridgeClock'));
   assert.ok(code.indexOf('public static class ChartBridgeClock') > code.indexOf('public static class ChartBridgeServer') && clk.length > 1000, 'ChartBridgeClock is the last class of ChartBridge.cs');
   // never sets the clock or a setting: no Win32 time call, no w32tm, no process, no registry, in any add-on file
