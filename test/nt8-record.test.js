@@ -415,14 +415,17 @@ test('0.7.2: a page entry\'s fill says "page" to The Desk: every add-on file but
   for (const [f, h] of Object.entries(want)) assert.strictEqual(sha(read(f).replace(/\r/g, '')), h, f + ' is the 0.7.1 file');
 });
 
-test('0.8.0: the feed to Legion and its commands: every add-on file but ChartBridge.cs, ChartBridgeAccounts.cs (its bracket for Legion too), ChartBridgeGroups.cs, ChartBridgeTicks.cs (the tick file for more roots, with the bid and ask: test/nt8-ticks.test.js) and the new ChartBridgeLegion.cs is the 0.7.2 file byte for byte, the order path among them, but the two pinned below for Anthony\'s size and flat rulings (while ChartBridge is 0.8.0)', () => {
+test('0.8.0: the feed to Legion and its commands: every add-on file but ChartBridge.cs, ChartBridgeAccounts.cs (its bracket for Legion too), ChartBridgeGroups.cs (and its held list lines), ChartBridgeTicks.cs (the tick file for more roots, with the bid and ask: test/nt8-ticks.test.js) and the new ChartBridgeLegion.cs is the 0.7.2 file byte for byte, the order path among them, but the two pinned below for Anthony\'s size and flat rulings (while ChartBridge is 0.8.0)', () => {
   if (!/public const string Version = "0\.8\.0";/.test(read('ChartBridge.cs'))) return;   // a later release may change them
   const sha = t => crypto.createHash('sha256').update(t).digest('hex');
   const want = {
     // ChartBridgeAgents.cs and ChartBridgeBot.cs: 0.8.0's own (Anthony 2026-12-05, "A" and the 16:00 cutoff): the hard ceiling
     // minis 4, micros 40 and the agents' shipped MNQ cap 40 (each account's firm limit decides below it); the personal bot's own
-    // BotCeiling and an agent's default size stay minis 2, micros 20; flatAt at the latest 16:00. Nothing else changed in them.
-    'ChartBridgeAgents.cs': 'bc9a0ae87cbb563a3c6c1830bfbf437d24cf13eb35795024d0344485a7089f4c',
+    // BotCeiling and an agent's default size stay minis 2, micros 20; flatAt at the latest 16:00. ChartBridgeAgents.cs also has
+    // the reset build's items 10 to 12 (bc9a0ae8... before them): the early close flat (ForSession), the runner's expected
+    // position (a flag only) and an agent's ceiling and cap holds on Legion's held list (nt8/check/OrderPathHarness.cs,
+    // test/nt8-early-close.test.js). Nothing else changed in them.
+    'ChartBridgeAgents.cs': '4243f70d6765084f89bc90288199bd8241019973a64bf72c77ae9d565ee931a6',
     'ChartBridgeBars.cs': '7a9de59769499d804767461f67f8442c7a44a04b8b8bfae8cf6f4879b5186664',
     'ChartBridgeBot.cs': '22cf279f67321db64029c8b647c913674cfc208809aac48f5b96911998d8777b',   // 0.8.0: HardCeiling read as BotCeiling (the same 2 and 20), nothing else
     'ChartBridgeCopier.cs': '72e1782b10e6689de51cd2f39535c0791347ec363ffbca6dcf0d6fd83fe00412',
@@ -438,8 +441,21 @@ test('0.8.0: the feed to Legion and its commands: every add-on file but ChartBri
   };
   const addons = JSON.parse(read('install-files.json')).addons.map(f => f.replace(/^nt8\//, ''));
   assert.deepStrictEqual(addons.filter(f => !want[f]).sort(), ['ChartBridge.cs', 'ChartBridgeAccounts.cs', 'ChartBridgeGroups.cs', 'ChartBridgeLegion.cs', 'ChartBridgeTicks.cs'], 'every add-on file is checked or named as changed');
-  // ChartBridgeGroups.cs: the 0.7.2 file but its two Type lines (a group's Type may be live)
-  const grp = read('ChartBridgeGroups.cs').replace(/\r/g, '')
+  // ChartBridgeGroups.cs: the 0.7.2 file but its two Type lines (a group's Type may be live) and the held list's lines (the reset
+  // build's item 12: MachineHold says which limit held an entry and notes it for Legion, read only). Pinned by the exact diff,
+  // never by stripping lines: every added and changed line is listed word for word; undone, the file is the 0.7.2 file.
+  const heldAdded = ["            string limit;", "            ChartBridgeLegion.NoteHeld(who, a.Name, root, opening, limit, why);   // 0.8.0 (item 12): the held list on Legion's feed (read only)", "        // 0.8.0 (item 12): limit names the limit that held it: \"max\" (the firm's max contracts), \"dailyLoss\" (its daily loss reached", "        // today), \"floor\" (past its room to the floor) or \"daily\" (past its daily room); null when nothing holds it.", "        internal static string MachineHoldWhy(Account a, string root, int opening, int closing, double? entryRisk, out string limit)", "            limit = \"max\";", "            limit = ChartBridgeGroups.DailyReached(n) ? \"dailyLoss\" : null;   // 0.8.0 (item 12)"];
+  const heldChanged = [["            string why = MachineHoldWhy(a, root, opening, closing, entryRisk, out limit);", "            string why = MachineHoldWhy(a, root, opening, closing, entryRisk);"], ["        internal static string MachineHoldWhy(Account a, string root, int opening, int closing, double? entryRisk) { string ignored; return MachineHoldWhy(a, root, opening, closing, entryRisk, out ignored); }", "        internal static string MachineHoldWhy(Account a, string root, int opening, int closing, double? entryRisk)"], ["            catch (Exception ex) { ChartBridgeServer.Log(\"limits: the numbers of \" + a.Name + \" could not be read (\" + ex.Message + \"): not known, the entry goes\"); limit = null; return null; }", "            catch (Exception ex) { ChartBridgeServer.Log(\"limits: the numbers of \" + a.Name + \" could not be read (\" + ex.Message + \"): not known, the entry goes\"); return null; }"], ["            if (limit != null)", "            if (ChartBridgeGroups.DailyReached(n))"], ["            if (n.RoomFloor.HasValue && total > n.RoomFloor.Value + 0.004) { limit = \"floor\"; return words + \" is more than \" + a.Name + \"'s room to the floor \" + Usd(n.RoomFloor.Value); }", "            if (n.RoomFloor.HasValue && total > n.RoomFloor.Value + 0.004) return words + \" is more than \" + a.Name + \"'s room to the floor \" + Usd(n.RoomFloor.Value);"], ["            if (n.RoomDaily.HasValue && total > n.RoomDaily.Value + 0.004) { limit = \"daily\"; return words + \" is more than \" + a.Name + \"'s daily room \" + Usd(n.RoomDaily.Value); }", "            if (n.RoomDaily.HasValue && total > n.RoomDaily.Value + 0.004) return words + \" is more than \" + a.Name + \"'s daily room \" + Usd(n.RoomDaily.Value);"]];
+  let grpLines = read('ChartBridgeGroups.cs').replace(/\r/g, '').split('\n');
+  for (const [now, was] of heldChanged) {
+    assert.strictEqual(grpLines.filter(l => l === now).length, 1, 'a changed line is there once: ' + now.trim().slice(0, 80));
+    grpLines = grpLines.map(l => (l === now ? was : l));
+  }
+  for (const a of heldAdded) {
+    assert.strictEqual(grpLines.filter(l => l === a).length, 1, 'an added line is there once: ' + a.trim().slice(0, 80));
+    grpLines.splice(grpLines.indexOf(a), 1);
+  }
+  const grp = grpLines.join('\n')
     .replace('if (t == "eval" || t == "funded" || t == "live") { v = t; return true; } return false; }   // 0.8.0: live (a Live lane: Anthony\'s own sub account, set by hand; the lane rule never moves one)', 'if (t == "eval" || t == "funded") { v = t; return true; } return false; }')
     .replace('"accountType must be eval, funded, live or - (not set)"', '"accountType must be eval, funded or - (not set)"');
   assert.strictEqual(sha(grp), '1138f5c1f86a3edcec6ca586c1d6589e1ad9f7e7f057a8910527a432cd4b5f94', 'ChartBridgeGroups.cs is the 0.7.2 file but its two Type lines');

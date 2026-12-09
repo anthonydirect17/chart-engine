@@ -68,6 +68,17 @@ namespace NinjaTrader.NinjaScript.AddOns
             return why ?? PlaceOrder(top, bracketBody, null, strategyBody, false, agentId, planId, out placed);
         }
         internal static object AgentPlaceLock { get { return PlaceLock; } }
+        // 0.8.0 (item 11): the broker's position (NinjaTrader's Account.Positions, signed) on a seat's account for a root's served
+        // contract, or null when NinjaTrader does not list the account or ChartBridge does not serve the root. Reads only.
+        internal static int? AgentBrokerPosition(string account, string root)
+        {
+            if (string.IsNullOrEmpty(account) || string.IsNullOrEmpty(root)) return null;
+            Account a = null;
+            lock (Account.All) foreach (Account x in Account.All) if (x.Name == account) { a = x; break; }
+            Instrument inst = ChartBridgeServer.InstrumentFor(root);
+            if (a == null || inst == null) return null;
+            return SignedPosition(a, inst);
+        }
         internal static string AgentIdFor(Order o) { return IdFor(o); }   // the id the agent's order messages carry ("o12")
         internal static string AgentOrderJson(Order o) { return AgentOrderJson(o, null); }   // the snapshot after hello
         // As the page's order message, with the agent's roles: its flat close "flat", its protective exit "protect" (section 10).
@@ -1224,10 +1235,13 @@ namespace NinjaTrader.NinjaScript.AddOns
             public bool MarketEntry, NoTarget;
             // 0.7.0 (Bot-Lab's live pieces 3): StopEntry: a stop entry (a stop market at the plan's price), off by default, set on the page.
             public bool StopEntry;
+            // 0.8.0 (item 10): set only on the copy ForSession makes for a session the CME closes early: that close, New York minutes
+            // of the day (-1: none, the rules as set).
+            public int EarlyCloseMin = -1;
             public Rules Copy()
             {
                 return new Rules { Roots = Roots.ToList(), MaxQty = new Dictionary<string, int>(MaxQty), EntryFrom = EntryFrom, EntryUntil = EntryUntil, FlatAt = FlatAt,
-                                   MaxExpireSec = MaxExpireSec, MaxTrades = MaxTrades, MaxLosses = MaxLosses, MarketEntry = MarketEntry, NoTarget = NoTarget, StopEntry = StopEntry };
+                                   MaxExpireSec = MaxExpireSec, MaxTrades = MaxTrades, MaxLosses = MaxLosses, MarketEntry = MarketEntry, NoTarget = NoTarget, StopEntry = StopEntry, EarlyCloseMin = EarlyCloseMin };
             }
             // A root's maxQty: its line, else DefaultQty (0.8.0; the hard ceiling before): NQ 2 and MNQ 20, the contract's defaults; ES 2, MES 20.
             public int QtyFor(string root) { int n; return MaxQty.TryGetValue(root ?? "", out n) ? n : DefaultQty(root); }
@@ -1254,6 +1268,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         public static bool InWindow(Rules r, DateTime et)
         {
             if (ChartBridgeCme.Closed(et)) return false;
+            r = ForSession(r, et);   // 0.8.0 (item 10): entries end a minute before the early close's flat
             double s = SessionSec(et);
             return s >= Sm(r.EntryFrom) * 60 && s < Sm(r.EntryUntil) * 60;
         }
@@ -1262,16 +1277,45 @@ namespace NinjaTrader.NinjaScript.AddOns
         public static bool FlatHours(Rules r, DateTime et)
         {
             if (ChartBridgeCme.Closed(et)) return true;
+            r = ForSession(r, et);   // 0.8.0 (item 10): the early close less 5 minutes
             double s = SessionSec(et);
             return s >= Sm(r.FlatAt) * 60 || s < Sm(r.EntryFrom) * 60;
         }
         // From flatAt up to the session's end (18:00): the flat time itself (else the agent held a position outside its hours).
-        public static bool AtFlatTime(Rules r, DateTime et) { return SessionSec(et) >= Sm(r.FlatAt) * 60; }
+        public static bool AtFlatTime(Rules r, DateTime et) { return SessionSec(et) >= Sm(ForSession(r, et).FlatAt) * 60; }
+
+        // 0.8.0 (Bot-Lab reset build item 10; Anthony 2026-12-06, "Five minutes early (Recommended)"): on a session the shared CME
+        // calendar closes early (an early close or a holiday halt, ChartBridgeCme.EarlyClose, by the session's date), the flat is the
+        // close less EarlyFlatMin minutes when that is earlier than flatAt, and entries end EarlyUntilMin minute before that flat when
+        // that is earlier than entryUntil, in session order. Bot-Lab's teststudio/engine.py _effective_flat_ms and _effective_until_ms,
+        // minute for minute. Returns a copy with EarlyCloseMin set (r itself on a full session or a date the calendar does not cover);
+        // the rules as set (the file, the page, the welcome, agentRules) are never changed by it. Returns r itself when nothing is cut.
+        public const int EarlyFlatMin = 5, EarlyUntilMin = 1;
+        public static Rules ForSession(Rules r, DateTime et)
+        {
+            if (r == null || r.EarlyCloseMin >= 0) return r;
+            TimeSpan? close = ChartBridgeCme.EarlyClose(ChartBridgeCme.TradingDay(et));
+            if (!close.HasValue) return r;
+            int c = (int)close.Value.TotalMinutes, flat = c - EarlyFlatMin;
+            int f = Sm(flat) < Sm(r.FlatAt) ? flat : r.FlatAt, u = Sm(f - EarlyUntilMin) < Sm(r.EntryUntil) ? f - EarlyUntilMin : r.EntryUntil;
+            if (f == r.FlatAt && u == r.EntryUntil) return r;   // its own times are already earlier: nothing is cut
+            Rules cut = r.Copy();
+            cut.FlatAt = f;
+            cut.EntryUntil = u;
+            cut.EarlyCloseMin = c;
+            return cut;
+        }
+        // The words for a cut ("" when nothing was cut): "; cut for the CME early close at 13:15".
+        public static string EarlyWords(Rules r)
+        {
+            return r == null || r.EarlyCloseMin < 0 ? "" : "; cut for the CME early close at " + Hm(r.EarlyCloseMin);
+        }
         // 0.6.3 (audit C10): a flatten that starts more than a minute after flatAt names the real time and why.
         public static double LateFlatSec = 60;
         private string FlatWords(Rules r, DateTime et)
         {
-            if (SessionSec(et) - Sm(r.FlatAt) * 60 <= LateFlatSec) return Id + " flattened at " + Hm(r.FlatAt) + " by its rules";
+            r = ForSession(r, et);   // 0.8.0 (item 10)
+            if (SessionSec(et) - Sm(r.FlatAt) * 60 <= LateFlatSec) return Id + " flattened at " + Hm(r.FlatAt) + " by its rules" + (r.EarlyCloseMin >= 0 ? " (the CME early close at " + Hm(r.EarlyCloseMin) + " less " + EarlyFlatMin + " minutes)" : "");
             return Id + " flattened at " + et.ToString("HH:mm", CultureInfo.InvariantCulture) + " by its rules (its " + Hm(r.FlatAt) + " flat time passed while ChartBridge was not running or not watching)";
         }
         public static string WindowText(Rules r) { return Hm(r.EntryFrom) + " to " + Hm(r.EntryUntil) + " New York time"; }
@@ -1304,6 +1348,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             public string Id, Action, Root, Side, Kind, PriceText, LimitText, RiskText, ConfText, Setup, Reason, Result;
             public int Qty, StopTicks, TargetTicks, ExpireSec;
             public bool HasQty, HasStop, HasTarget, HasExpire;
+            public bool HeldNoted;   // 0.8.0 (item 12): its hold over the ceiling or cap is on Legion's held list once, however often it is checked
             public double Price, Limit, Risk, Conf, At, ExpiresAt;
             // 0.6.0 (a group): sizes in seat order (0: that seat sits it out, the runner's call), the seatsRev it was sized for; and,
             // from the checks, the seats it was checked on, why each that cannot take it sits out, and each seat's result
@@ -3710,6 +3755,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             { "note", new[] { "type", "kind", "text" } },
             { "flatten", new[] { "type", "account" } },   // 0.6.0: account (one seat); without it, every seat
             { "standDown", new[] { "type", "group", "kind", "why" } },   // 0.6.2: raise only (there is no clear from the agent)
+            { "expected", new[] { "type", "account", "root", "side", "qty" } },   // 0.8.0 (item 11): the runner's expected position on one seat and root, shown beside the broker's, never an order
         };
 
         // ---------------------------------------------------------- the connection
@@ -3760,6 +3806,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             {
                 if (c == null || client != null) return false;
                 client = c; claimed = false; helloed = false; welcomeSent = false; name = null; build = null; lastMsgMs = Now(); attachedMs = lastMsgMs; Actions.Clear(); lastStateSent = null; lastWelcomeRules = null;
+                Expected.Clear();   // 0.8.0 (item 11): a new connection states its expected positions again
                 offAsked = false;   // plan step 3.2: a program started again (the helper's On) is a new start
             }
             Log("agent " + Id + " connected; it is told nothing until its agentHello");
@@ -3778,6 +3825,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             {
                 if (client != c) return;
                 client = null; helloed = false; noClientSinceMs = Now();
+                Expected.Clear();   // 0.8.0 (item 11): a runner that is gone expects nothing (the strip shows it not connected)
                 offAsked = false;   // plan step 3.2: its program ended (the helper's Off): what agentFlattenOff asked is done
                 if (heartbeat) nHeartbeatLost++;
                 expired = ExpireOpenLocked("not answered");
@@ -3802,7 +3850,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             Dictionary<string, Val> d = Parse(text, 1000, out why);
             string type = d != null ? S(d, "type") : null, id = d != null ? S(d, "id") : null;
             // Every message but a beat counts toward the 10 a second first, before anything else is done with it (review B-S1).
-            if (type != "beat" && !ChartBridgeAgents.RateOk(Actions)) { RateRefused(id); return; }
+            // 0.8.0 (item 11): an expected position is not counted either: it never acts (a group's runner states every seat at once)
+            if (type != "beat" && type != "expected" && !ChartBridgeAgents.RateOk(Actions)) { RateRefused(id); return; }
             // Before agentHello nothing else is read (lead's default): never shown to the pages, never logged as a plan.
             if (!hello && type != "agentHello") { ToAgent(Reject(null, "send agentHello first")); return; }
             if (d == null) { ToAgent(Reject(null, "ChartBridge refused a message: " + why)); RefusedPlanIfPlan(text, why); return; }
@@ -3828,6 +3877,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             else if (type == "subscribe") OnSubscribe(c, d);
             else if (type == "flatten") OnAgentFlatten(d);
             else if (type == "standDown") OnStandDown(d);
+            else if (type == "expected") OnExpected(d);
         }
 
         // Over the rate: one reject a second at most, nothing else (no plan shown, no id used, no file written).
@@ -4133,6 +4183,17 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
         }
 
+        // 0.8.0 (Bot-Lab reset build item 12): a plan refused for its size over the ceiling or the cap goes on Legion's held list
+        // (ChartBridgeLegion.NoteHeld) once per plan, and only when the agent is not in shadow (in shadow nothing was going to be placed).
+        // Read only: the refusal is the same words as before.
+        private string HeldBack(Plan p, string limit, string where, string root, int qty, string why)
+        {
+            bool shadow;
+            lock (Sync) shadow = mode == "shadow";
+            if (!shadow && !p.HeldNoted) { p.HeldNoted = true; ChartBridgeLegion.NoteHeld("agent " + Id, where, root, qty, limit, why); }
+            return why;
+        }
+
         // Checks 2 to 11 of the contract, in order (the id, check 1, is the caller's). forAccount: a proposal's account (placed only
         // if it is still this agent's). The first that fails is the answer.
         private string Checks(Plan p, string forAccount, bool placing) { string used; return Checks(p, forAccount, placing, out used); }
@@ -4204,15 +4265,17 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (p.Kind == "stopLimit" && !ChartBridgeOrders.AgentOrderTypes) return "stop-limit entries are off (orderTypes = off in config.txt)";
             // 4. the size, the stop and the target
             int ceiling = Math.Min(ChartBridgeAgents.HardCeiling(root), r.QtyFor(root)), cap;
-            if (p.Qty < 1 || p.Qty > ceiling) return "qty must be a whole number from 1 to " + ceiling + " (" + ChartBridgeAgents.CapWords(Id, root, ceiling) + ")";
+            string whereHeld = grp ? (ChartBridgeGroups.NameOf(gid) ?? gid) : acct;   // 0.8.0 (item 12): Legion's held list names the account, or the group
+            if (p.Qty < 1) return "qty must be a whole number from 1 to " + ceiling + " (" + ChartBridgeAgents.CapWords(Id, root, ceiling) + ")";
+            if (p.Qty > ceiling) return HeldBack(p, "ceiling", whereHeld, root, p.Qty, "qty must be a whole number from 1 to " + ceiling + " (" + ChartBridgeAgents.CapWords(Id, root, ceiling) + ")");
             string capWhy;
             cap = ChartBridgeOrders.AgentEntryCap(Id, root, out capWhy);   // 0.5.3 review: the words name the cap that applied (MNQ never maxQty.MNQ)
-            if (p.Qty > cap) return "qty " + p.Qty + " is over the " + root + " cap of " + cap + " (" + capWhy + ")";
+            if (p.Qty > cap) return HeldBack(p, "cap", whereHeld, root, p.Qty, "qty " + p.Qty + " is over the " + root + " cap of " + cap + " (" + capWhy + ")");
             if (grp)   // 0.6.0: every seat's size against the same caps (ChartBridge never resizes: a size over a cap refuses the plan)
                 for (int i = 0; i < seats.Count; i++)
                 {
-                    if (p.Sizes[i] > ceiling) return "sizes: " + seats[i] + "'s " + p.Sizes[i] + " is over " + ceiling + " (" + ChartBridgeAgents.CapWords(Id, root, ceiling) + ")";
-                    if (p.Sizes[i] > cap) return "sizes: " + seats[i] + "'s " + p.Sizes[i] + " is over the " + root + " cap of " + cap + " (" + capWhy + ")";
+                    if (p.Sizes[i] > ceiling) return HeldBack(p, "ceiling", seats[i], root, p.Sizes[i], "sizes: " + seats[i] + "'s " + p.Sizes[i] + " is over " + ceiling + " (" + ChartBridgeAgents.CapWords(Id, root, ceiling) + ")");
+                    if (p.Sizes[i] > cap) return HeldBack(p, "cap", seats[i], root, p.Sizes[i], "sizes: " + seats[i] + "'s " + p.Sizes[i] + " is over the " + root + " cap of " + cap + " (" + capWhy + ")");
                 }
             // 0.6.18: always a stop; no target (targetTicks 0) only when this trader's rules allow it (off by default)
             if (p.StopTicks < 1 || p.TargetTicks < 0 || (p.TargetTicks < 1 && !r.NoTarget))
@@ -4670,6 +4733,99 @@ namespace NinjaTrader.NinjaScript.AddOns
             AgentLog("flatten from the agent (auto) on " + (seat ?? AccountWords()));
         }
 
+        // ---------------------------------------------------------- 0.8.0 (Bot-Lab reset build item 11): the runner's expected position
+        // The runner says what position it expects on each seat and root ({"type":"expected","account":<a seat>,"root":<one of its
+        // roots>,"side":"long"|"short"|"flat","qty":<0 to 1000, 0 exactly when flat>}; the strict form has no signed numbers, so the
+        // side carries the sign). ChartBridge keeps the latest per seat and root (at most MaxExpected), and shows it beside the broker's
+        // (NinjaTrader's position there) in the agent's strip ("expected", so on the pages and Legion's feed) with match; a mismatch
+        // that lasts ExpectedSettleMs (a fill on its way reads as a mismatch for a moment) is flagged, with one Output and agent-log
+        // line when it starts and one when it ends. A FLAG ONLY: nothing here places, changes, cancels or closes anything. Cleared when
+        // the runner connects or goes (a new connection states them again). /diag carries counts only.
+        public const int MaxExpected = 100, MaxExpectedQty = 1000;
+        public static double ExpectedSettleMs = 5000;
+        private sealed class Expect { public string Account, Root; public int Qty; public int? Broker; public double At, Since = double.NaN; public bool Flagged; }
+        private readonly Dictionary<string, Expect> Expected = new Dictionary<string, Expect>(StringComparer.Ordinal);
+
+        private void OnExpected(Dictionary<string, Val> d)
+        {
+            string seat = S(d, "account"), root = (S(d, "root") ?? "").ToUpperInvariant(), side = S(d, "side");
+            int q, w = Whole(d, "qty", out q);
+            List<string> roots = RulesNow().Roots;
+            string why = seat == null || !(HasSeat(seat) || IsEntrySeat(seat) || seat == Account) ? "account must be one of agent " + Id + "'s seats (" + string.Join(", ", SeatNames()) + ")"
+                       : !roots.Contains(root) ? (root.Length == 0 ? "(no root)" : root) + " is not one of agent " + Id + "'s roots (" + string.Join(", ", roots) + ")"
+                       : side != "long" && side != "short" && side != "flat" ? "side must be long, short or flat"
+                       : w != 1 || q > MaxExpectedQty ? "qty must be a whole number from 0 to " + MaxExpectedQty
+                       : (side == "flat") != (q == 0) ? "qty is 0 exactly when side is flat" : null;
+            int signed = side == "short" ? -q : q;
+            bool changed = false;
+            if (why == null)
+                lock (Sync)
+                {
+                    string key = seat + "|" + root;
+                    Expect e;
+                    if (!Expected.TryGetValue(key, out e))
+                    {
+                        if (Expected.Count >= MaxExpected) why = "at most " + MaxExpected + " expected positions are kept for agent " + Id;
+                        else { e = new Expect { Account = seat, Root = root, Qty = signed }; Expected[key] = e; changed = true; }
+                    }
+                    else if (e.Qty != signed) { e.Qty = signed; e.Since = double.NaN; changed = true; }
+                    if (e != null && why == null) e.At = Now();
+                }
+            if (why != null) { ToAgent(Reject(null, "expected refused: " + why)); return; }
+            if (changed) { EvalExpected(Now()); Notify(); }
+        }
+
+        // Each stated seat and root against the broker's position now; drops a seat the agent no longer has. Logs a flag that starts or
+        // ends. The broker is read with no lock of the agent's held. Returns whether any match or flag changed.
+        private bool EvalExpected(double now)
+        {
+            List<Expect> list;
+            lock (Sync) list = Expected.Values.ToList();
+            if (list.Count == 0) return false;
+            Dictionary<Expect, int?> broker = list.ToDictionary(e => e, e => ChartBridgeOrders.AgentBrokerPosition(e.Account, e.Root));
+            List<Expect> gone = list.Where(e => !(HasSeat(e.Account) || IsEntrySeat(e.Account) || e.Account == Account)).ToList();
+            List<string> said = new List<string>();
+            bool changed = gone.Count > 0;
+            lock (Sync)
+            {
+                foreach (Expect e in gone) Expected.Remove(e.Account + "|" + e.Root);
+                foreach (Expect e in list)
+                {
+                    if (gone.Contains(e) || !Expected.ContainsValue(e)) continue;
+                    int? b = broker[e];
+                    if (b != e.Broker) changed = true;
+                    e.Broker = b;
+                    bool differs = b.HasValue && b.Value != e.Qty;
+                    if (!differs) e.Since = double.NaN;
+                    else if (double.IsNaN(e.Since)) e.Since = now;
+                    bool flag = differs && now - e.Since >= ExpectedSettleMs;
+                    if (flag == e.Flagged) continue;
+                    e.Flagged = flag;
+                    changed = true;
+                    said.Add(flag ? "Agent " + Id + ": its runner expects " + PosWords(e.Qty) + " " + e.Root + " on " + e.Account + " and NinjaTrader shows " + PosWords(b.Value) +
+                                    " (for " + (ExpectedSettleMs / 1000).ToString("0", CultureInfo.InvariantCulture) + " s): a flag only, nothing is placed, changed or closed"
+                                  : "Agent " + Id + ": " + e.Root + " on " + e.Account + " matches the broker again");
+                }
+            }
+            foreach (string t in said) { Log(t); AgentLog(t); }
+            return changed;
+        }
+        private static string PosWords(int q) { return q == 0 ? "flat" : (q > 0 ? "long " : "short ") + Math.Abs(q).ToString(CultureInfo.InvariantCulture); }
+
+        // The strip's "expected" (EvalExpected first): every stated seat and root, in account then root order.
+        private string ExpectedJson()
+        {
+            lock (Sync)
+            {
+                if (Expected.Count == 0) return null;
+                return "[" + string.Join(",", Expected.Values.OrderBy(e => e.Account, StringComparer.Ordinal).ThenBy(e => e.Root, StringComparer.Ordinal).Select(e =>
+                    "{\"account\":" + CbJson.Str(e.Account) + ",\"root\":" + CbJson.Str(e.Root) + ",\"expected\":" + e.Qty.ToString(CultureInfo.InvariantCulture) +
+                    ",\"broker\":" + (e.Broker.HasValue ? e.Broker.Value.ToString(CultureInfo.InvariantCulture) : "null") +
+                    ",\"match\":" + (e.Broker.HasValue ? (e.Broker.Value == e.Qty ? "true" : "false") : "null") +
+                    ",\"flag\":" + (e.Flagged ? "true" : "false") + ",\"since\":" + (double.IsNaN(e.Since) ? "null" : Ms(e.Since)) + ",\"at\":" + Ms(e.At) + "}")) + "]";
+            }
+        }
+
         // ---------------------------------------------------------- the agent's orders
         private void ClearCarried()
         {
@@ -4897,6 +5053,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             RetryKill();    // review (C5): a kill file held open at the start
             RollDay();
             RefreshSeats();   // 0.6.0: a group's membership (and a deleted group: None)
+            if (EvalExpected(now)) Notify();   // 0.8.0 (item 11): the runner's expected positions against the broker's, a flag only
             TryRestoreAuto();   // prop accounts: the one Auto restore of this start (nothing to do without a saved intent)
             EndAutoIfDayEnded();   // the review of 90 (F4): Auto ends with its trading day, whether or not the 17:00 reset ran
             ChartBridgeClient silent = null, mute = null;
@@ -4923,8 +5080,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             // 0.6.2: and a stand-down of its build on its group (agent-standdowns.txt), the same way.
             string clash = LatchProblem() ?? AccountConflict();
             if (clash != null) Sweep(clash);
-            Rules r = RulesNow();
             DateTime etNow = NowEt();
+            Rules r = ForSession(RulesNow(), etNow);   // 0.8.0 (item 10): the early close's cut, so every word below says the times in force
             bool inWindow = InWindow(r, etNow);   // 0.5.2: session time, the market open
             // proposals live until their plan's expiry (Anthony's ruling 4), and never outside the window
             List<Proposal> ended = new List<Proposal>();
@@ -6021,7 +6178,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         private string WindowRefusal(Rules r, DateTime et)
         {
             return ChartBridgeCme.Closed(et) ? "the market is closed now (the 17:00 to 18:00 break, the weekend, a CME holiday or a holiday halt): no entry for agent " + Id
-                                             : "outside agent " + Id + "'s entry window (" + WindowText(r) + ")";
+                                             : "outside agent " + Id + "'s entry window (" + WindowText(ForSession(r, et)) + EarlyWords(ForSession(r, et)) + ")";   // 0.8.0 (item 10)
         }
 
         private static string RulesText(Rules r)
@@ -6539,6 +6696,11 @@ namespace NinjaTrader.NinjaScript.AddOns
             Rules r = RulesNow();
             string gid = GroupId, seats = gid != null || AllSeats().Any(x => !IsEntrySeat(x.Name)) ? SeatsJson(true) : null;   // 0.6.0
             Seat pos = AllSeats().FirstOrDefault(x => { lock (Sync) return x.openTag != null && x.ledQty != 0; });
+            DateTime etStrip = NowEt();
+            Rules early = ForSession(r, etStrip);   // 0.8.0 (item 10)
+            TimeSpan? earlyAt = ChartBridgeCme.EarlyClose(ChartBridgeCme.TradingDay(etStrip));
+            EvalExpected(Now());
+            string expected = ExpectedJson();   // 0.8.0 (item 11)
             StringBuilder b = new StringBuilder("{\"type\":\"agent\"");
             lock (Sync)
             {
@@ -6570,8 +6732,20 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (dayLoss > 0) b.Append(",\"dayLoss\":").Append(CbJson.Num(dayLoss));   // 0.6.22: the session's plan loss stop, only when set   // 0.6.19: the session's plan value, only when set (for the pages: Fleet shows it)
                 if (gid != null) b.Append(",\"group\":").Append(GroupJson(gid)).Append(",\"seatsRev\":").Append(seatsRev.ToString(CultureInfo.InvariantCulture));   // 0.6.0
                 if (seats != null) b.Append(",\"seats\":").Append(seats);
+                if (earlyAt.HasValue) b.Append(",\"earlyClose\":{\"close\":").Append(CbJson.Str(Hm((int)earlyAt.Value.TotalMinutes))).Append(",\"entryUntil\":").Append(CbJson.Str(Hm(early.EntryUntil)))
+                                         .Append(",\"flatAt\":").Append(CbJson.Str(Hm(early.FlatAt))).Append('}');   // 0.8.0 (item 10): only on a session the CME closes early, with the times in force
             }
+            if (expected != null) b.Append(",\"expected\":").Append(expected);   // 0.8.0 (item 11): only once its runner stated one
             return b.Append('}').ToString();
+        }
+
+        // 0.8.0 (item 10): today's session close when the CME closes early (else null) and the shared calendar's range.
+        private static string EarlyCloseDiag()
+        {
+            DateTime day = ChartBridgeCme.TradingDay(NowEt());
+            TimeSpan? c = ChartBridgeCme.EarlyClose(day);
+            return "{\"today\":" + (c.HasValue ? CbJson.Str(Hm((int)c.Value.TotalMinutes)) : "null") + ",\"covered\":" + (ChartBridgeCme.CalendarCovers(day) ? "true" : "false") +
+                   ",\"calendarTo\":" + CbJson.Str(ChartBridgeCme.CalendarTo.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)) + "}";
         }
 
         public string DiagJson()
@@ -6581,6 +6755,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                 return "{\"connected\":" + (client != null ? "true" : "false") + ",\"mode\":" + CbJson.Str(mode) + ",\"killed\":" + (killed ? "true" : "false") +
                        ",\"plans\":" + nPlans + ",\"proposals\":" + nProposals + ",\"placed\":" + nPlaced + ",\"refused\":" + nRefused + ",\"heartbeatLost\":" + nHeartbeatLost +
                        ",\"flattenedAt\":" + Str(flattenedAt) + ",\"secretFile\":" + CbJson.Str(secretState) +
+                       ",\"expected\":{\"stated\":" + Expected.Count + ",\"mismatched\":" + Expected.Values.Count(e => e.Broker.HasValue && e.Broker.Value != e.Qty) + ",\"flagged\":" + Expected.Values.Count(e => e.Flagged) + "}" +   // 0.8.0 (item 11): counts only, never an account
+                       ",\"earlyClose\":" + EarlyCloseDiag() +   // 0.8.0 (item 10)
                        ",\"league\":" + (league ? "true" : "false") + "}";   // 0.6.2: a league seat (the welcome's own flag; never the account)
             }
         }

@@ -530,6 +530,33 @@ namespace NinjaTrader.NinjaScript.AddOns
             d = d.Date;
             return d.DayOfWeek != DayOfWeek.Saturday && d.DayOfWeek != DayOfWeek.Sunday && !CmeClosures(d.Year).Contains(d);
         }
+        // 0.8.0 (Bot-Lab reset build item 10, the early close flat): the shared CME calendar's early sessions, word for word. Every
+        // row of shared/cme_calendar.json (market-data's original, copied whole into this repo) whose kind is "early" or "halt",
+        // as "<session date> <close_ny>", New York time. NinjaTrader compiles only the add-on's .cs files, so the rows are carried
+        // here and test/nt8-early-close.test.js holds them to the copy, row for row, with its covered range: a new shared calendar
+        // fails that test until this table and CalendarFrom and CalendarTo are copied again. Outside the range nothing is cut
+        // (EarlyClose is null), as Bot-Lab's engine and its runner do (no early close is guessed); /diag says the range.
+        public static readonly DateTime CalendarFrom = new DateTime(2024, 1, 1), CalendarTo = new DateTime(2027, 12, 31);
+        private static readonly string[] SharedEarlyRows = {
+            "2024-01-15 13:00", "2024-02-19 13:00", "2024-05-27 13:00", "2024-06-19 13:00", "2024-07-03 13:15", "2024-07-04 13:00", "2024-09-02 13:00",
+            "2024-11-28 13:00", "2024-11-29 13:15", "2024-12-24 13:15", "2025-01-09 09:30", "2025-01-20 13:00", "2025-02-17 13:00", "2025-05-26 13:00",
+            "2025-06-19 13:00", "2025-07-03 13:15", "2025-07-04 13:00", "2025-09-01 13:00", "2025-11-27 13:00", "2025-11-28 13:15", "2025-12-24 13:15",
+            "2026-01-19 13:00", "2026-02-16 13:00", "2026-04-03 09:15", "2026-05-25 13:00", "2026-06-19 13:00", "2026-07-03 13:00", "2026-09-07 13:00",
+            "2026-11-26 13:00", "2026-11-27 13:15", "2026-12-24 13:15", "2027-01-18 13:00", "2027-02-15 13:00", "2027-05-31 13:00", "2027-06-18 13:00",
+            "2027-07-05 13:00", "2027-09-06 13:00", "2027-11-25 13:00", "2027-11-26 13:15",
+        };
+        private static readonly Dictionary<DateTime, TimeSpan> SharedEarly = SharedEarlyRows.ToDictionary(
+            s => DateTime.ParseExact(s.Substring(0, 10), "yyyy-MM-dd", CultureInfo.InvariantCulture),
+            s => new TimeSpan(int.Parse(s.Substring(11, 2), CultureInfo.InvariantCulture), int.Parse(s.Substring(14, 2), CultureInfo.InvariantCulture), 0));
+        // Whether the shared calendar speaks for session date d.
+        public static bool CalendarCovers(DateTime d) { return d.Date >= CalendarFrom && d.Date <= CalendarTo; }
+        // The New York time the session dated d halts early (a CME early close or a holiday halt), from the shared calendar; null for
+        // a full session, a day with no session, or a date the calendar does not cover. Bot-Lab's manrae.cme_calendar.early_close.
+        public static TimeSpan? EarlyClose(DateTime d)
+        {
+            TimeSpan c;
+            return CalendarCovers(d) && SharedEarly.TryGetValue(d.Date, out c) ? c : (TimeSpan?)null;
+        }
         // Whether trading day d has a Globex session that CME settled (SessionDay, not Unsettled): the days settlements are dated to.
         public static bool SettledDay(DateTime d) { return SessionDay(d) && !Unsettled.Contains(d.Date); }
         // 0.3.7 (the prior settlement): the earliest a session's settlement can be out, its next session's 18:00 ET open, the

@@ -5675,6 +5675,7 @@ From the account timer (once a second), only when the state changed or 5 s passe
  "accounts":<the accounts message>,"groups":<the groups message>,"agents":[<each agent's strip>],"bot":<the bot's strip>,
  "fills":[<each exec message of the last 24 hours, oldest first, at most 1000>],
  "quotes":{"NQ":<last price under a minute old, else null>,"MNQ":<the same>},
+ "held":[<each entry held back by a limit, oldest first, at most 50: "The reset build's order path" below>],
  "at":<UTC ms>}
 ```
 
@@ -5692,8 +5693,76 @@ Any other answer carries no command.
 
 A part that could not be read is `null` (`[]` for agents and fills, `{}` for quotes). One send at a time; 3 s time limit; a
 body over 4 MB is not sent. 401 or 403: refused, the token file is read again 30 s later. Anything else that fails: down, and
-the same state is sent again at the next tick. `/diag` `legion`: `{"on","url","state","why","lastOk","sent","failed"}`
-(never the token).
+the same state is sent again at the next tick. `/diag` `legion`: `{"on","url","state","why","lastOk","sent","failed","held"}`
+(never the token; `held` is the held list's count).
+
+### The reset build's order path: the early close flat, the expected position and the held list (0.8.0)
+
+Bot-Lab `notes/RESET_BUILD_PLAN_2026-12-08.md` items 10 to 12, the ChartBridge side. Tests: `nt8/check/OrderPathHarness.cs`
+(inside `check/AgentHarness.cs`, in `check/orders.sh`), the held list in `check/GroupsHarness.cs`, and the pins in
+`test/nt8-early-close.test.js`.
+
+**The early close flat (item 10; Anthony 2026-12-06, "Five minutes early (Recommended)").** On a session the shared CME
+calendar closes early (a row of kind `early` or `halt` in `shared/cme_calendar.json`: 13:15 the day after Thanksgiving and
+Christmas Eve, 13:00 on a holiday halt, 09:15 Good Friday 2026), an agent's flat is the close less 5 minutes when that is
+earlier than its `flatAt`, and its entries end 1 minute before that flat when that is earlier than its `entryUntil`, in
+session order (an overnight trader's session is dated the day it ends). This is Bot-Lab's engine, minute for minute
+(`teststudio/engine.py` `_effective_flat_ms` and `_effective_until_ms`): 13:15 gives entries to 13:09 and the flat at
+13:10; 13:00 gives 12:54 and 12:55. Rules already earlier are kept (the smaller of the two). It is `ChartBridgeAgent.ForSession`,
+read by the entry window (a plan, a proposal, a working entry), the flat hours and the flat time; the rules as set (the
+rules file, the Agent tab, `welcome`, `agentRules`) are never changed. A refusal names the cut ("outside agent X's entry
+window (09:45 to 13:09 New York time; cut for the CME early close at 13:15)"), and so does the flatten's status ("X flattened
+at 13:10 by its rules (the CME early close at 13:15 less 5 minutes)").
+- The rows: NinjaTrader compiles only the add-on's `.cs` files, so `ChartBridgeCme.SharedEarlyRows` in `ChartBridge.cs`
+  carries every early and halt row of the shared calendar as `"<date> <close_ny>"`, with its range (`CalendarFrom`,
+  `CalendarTo`: 2024-01-01 to 2027-12-31). `test/nt8-early-close.test.js` holds them to the shared file row for row, so a
+  new shared calendar fails that test until the table is copied again. Outside the range nothing is cut, as Bot-Lab's engine
+  and runner do (no early close is guessed).
+- The strip `agent` gains `"earlyClose":{"close":"13:15","entryUntil":"13:09","flatAt":"13:10"}` (the times in force) only on
+  such a session. `/diag` `agents.<id>.earlyClose`: `{"today":"13:15" or null,"covered":true|false,"calendarTo":"2027-12-31"}`.
+
+**The runner's expected position (item 11).** A new agent message (the smallest that fits the strict form, which has no
+signed numbers):
+
+```
+{"type":"expected","account":"<one of the agent's seats>","root":"<one of its roots>","side":"long"|"short"|"flat","qty":<0 to 1000>}
+```
+
+`qty` is 0 exactly when `side` is `flat`. Each message replaces that seat and root's value; the runner sends one when its
+expected position there changes, and again for each seat after every `agentHello` (a new connection, and a runner that goes,
+clear them all). At most 100 are kept. A message that fails is a `reject` ("expected refused: ..."). It is not counted in
+the 10 actions a second (it never acts). ChartBridge shows it beside the broker's position (NinjaTrader's position on that
+account for the root's served contract) in the agent's strip, so on the pages and on Legion's feed:
+
+```
+"expected":[{"account","root","expected":<signed>,"broker":<signed, or null when NinjaTrader does not list the account>,
+             "match":true|false|null,"flag":true|false,"since":<UTC ms the mismatch began, or null>,"at":<UTC ms last stated>}]
+```
+
+(left out until the runner states one; in account then root order). A mismatch is flagged once it has lasted 5 s (a fill on
+its way reads as a mismatch for a moment), with one Output and agent-log line when the flag starts and one when it ends. **A
+flag only:** nothing places, changes, cancels or closes anything because of it. `/diag` `agents.<id>.expected`:
+`{"stated","mismatched","flagged"}`, counts only. Legion shows "matches the broker" from `match`.
+
+**The held list (item 12; Legion checklist 2.13).** Every entry ChartBridge held back by a limit goes on the feed's `held`:
+
+```
+{"at":<UTC ms first>,"last":<UTC ms latest>,"n":<times>,"who":"agent <id>"|"the bot"|"the copier","account":"<account, or the group's name>",
+ "root","qty","limit":"max"|"dailyLoss"|"floor"|"daily"|"ceiling"|"cap","why":"<the refusal's own words>"}
+```
+
+- `max`, `dailyLoss`, `floor`, `daily`: the firm's limits on the bot's, an agent's or the copier's entry (`MachineHold`,
+  "The firm's floor, Remove a follower and the firm's limits on entries (0.6.6)"): the firm's max contracts, the daily loss
+  reached today, past the room to the floor, past the daily room. The page still gets its `riskAlert`.
+- `ceiling`, `cap`: an agent's plan over its size ceiling (the hard ceiling of 4 minis or 40 micros, or its own `maxQty`) or
+  over this PC's own cap (`maxQty.<ROOT>` in config.txt): once per plan, and not while the agent is in shadow (nothing was
+  going to be placed). A group plan names the seat whose size is over, or the group when its `qty` is.
+- The same hold again (the same who, account, root, size, limit and words) folds into its row (`n`, `last`) and moves to the
+  newest place, so a runner asking every second never floods the list. Bounded: at most 50 rows, the newest kept, each for
+  24 hours from its last time. Why 50: the feed goes out up to once a second and a row carries its words (a few hundred
+  bytes), so the list stays under about 25 KB; a hold happens only on a known breach and a repeat folds, so 50 distinct holds
+  is far more than a session of a PC's lanes makes; the Output window and the page's `riskAlert` keep every one in full.
+- Read only: noting a hold never changes what the order path decided.
 
 ### Tape timing and new `/diag` counters
 

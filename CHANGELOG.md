@@ -55,6 +55,50 @@ heartbeat, so a quiet PC and a dead one look different.
   `check/orders.sh`). The harness checks 0.7.2 left behind are brought up to it: the page's fill says `page`
   (`AgentHarness`, `GroupsHarness`), and the 1-minute bars' version check reads 0.8.0 (`BarsHarness`).
 
+### The order path: the early close flat, the runner's expected position and the held list (Bot-Lab plan items 10 to 12)
+
+In plain words: on a day the CME closes early (the day after Thanksgiving and Christmas Eve at 13:15, a holiday halt at 13:00)
+a bot now goes flat 5 minutes before the close and takes no new entry in the minute before that, as the backtests do. A bot's
+runner can tell ChartBridge the position it expects on each account, and Legion shows it beside what the broker shows, so a
+difference is seen; a difference is a flag only and never sends an order. And every entry ChartBridge held back because of a
+limit (the firm's max contracts, the daily loss, the room left, or a bot's size ceiling) goes to Legion as a short list, so
+it can raise a risk alert. `ChartBridgeOrders.cs` is unchanged (the 0.7.2 file); the order path's decisions are the same
+except the early close's earlier times.
+
+- **The early close flat (item 10; Anthony 2026-12-06, "Five minutes early (Recommended)"):** an agent's flat on a session the
+  shared CME calendar closes early is the close less 5 minutes (when earlier than its `flatAt`), and its entries end 1 minute
+  before that flat (when earlier than its `entryUntil`): Bot-Lab's `teststudio/engine.py` `_effective_flat_ms` and
+  `_effective_until_ms`, minute for minute (13:15: entries to 13:09, flat 13:10; 13:00: 12:54 and 12:55; Good Friday 2026's
+  09:15: 09:09 and 09:10). `ChartBridgeAgent.ForSession` cuts a copy for the entry window, the flat hours and the flat time;
+  the rules as set never change. The early sessions are the shared calendar's own rows (`shared/cme_calendar.json`, kinds
+  early and halt), carried in `ChartBridgeCme.SharedEarlyRows` because NinjaTrader compiles only `.cs` files, held to the
+  file row for row by `test/nt8-early-close.test.js`; past the calendar's end (2027-12-31) nothing is cut, as Bot-Lab's
+  engine and runner. The refusal and the flatten's status say the cut; the strip gains `earlyClose` on such a session and
+  `/diag` `agents.<id>.earlyClose` says today's close and the calendar's end.
+- **The runner's expected position (item 11):** a new agent message, `{"type":"expected","account","root","side","qty"}`
+  (side long, short or flat; qty 0 to 1000, 0 exactly when flat), one seat and root each, the latest kept (at most 100),
+  cleared when the runner connects or goes, not counted in the 10 a second. The agent's strip (the pages and Legion's
+  feed) gains `expected`: each with the broker's position, `match`, and `flag` once a mismatch has lasted 5 s (one Output
+  and agent-log line when it starts and when it ends). A flag only: nothing is placed, changed, cancelled or closed.
+  `/diag` counts them (`stated`, `mismatched`, `flagged`). Bot-Lab's runner does not send it yet.
+- **The held list (item 12, Legion checklist 2.13):** the feed gains `held`, every entry held back by a limit: the firm's
+  limits on the bot's, an agent's or the copier's entry (`MachineHold`: `max`, `dailyLoss`, `floor`, `daily`) and an agent's
+  plan over its size ceiling or this PC's cap (`ceiling`, `cap`; once per plan, not in shadow), each with who, the account
+  (or the group), root, size, the limit and the refusal's own words. The same hold folds into its row (`n`, `last`). At
+  most 50 rows, newest kept, 24 hours each (why 50: PROTOCOL.md). `/diag` `legion.held` is the count. Read only.
+- Tests: `nt8/check/OrderPathHarness.cs` (run inside `AgentHarness`, in `check/orders.sh`): the calendar's rows, the cut on
+  every kind of session (an overnight window, rules already earlier, Good Friday), an agent's plan refused at 13:09:30 and
+  placed at 13:08, its flatten at 13:10 and not at 13:09:59; every refusal of `expected`, the strip's rows, the flag after
+  5 s and said once, the match again, nothing sent to NinjaTrader, the feed, the runner gone; the held list's fold, bound,
+  age and feed, an agent's ceiling and cap holds. `GroupsHarness` checks each firm's-limit hold on the list. The 0.5.2
+  review's halt checks (a position held into a holiday halt or an early close is never closed into the halted market, and
+  closes at the open) moved from 2026's sessions to 2028's, past the shared calendar where nothing is cut: on 2026's an agent
+  is now flat 5 minutes before the halt, so a position reaches the halt only when that flatten could not run.
+  `test/nt8-early-close.test.js` pins the calendar's rows, the cut's constants, the message's keys and the list's bound;
+  `test/nt8-record.test.js`'s 0.8.0 pins name `ChartBridgeAgents.cs` and `ChartBridgeGroups.cs` as changed for these items.
+- PROTOCOL.md: "The reset build's order path: the early close flat, the expected position and the held list (0.8.0)", and
+  the feed's `held`.
+
 ### The tick file for more roots, with the bid and ask at each trade (Anthony 2026-12-08, Bot-Lab plan item 13d)
 
 In plain words: the tick file that sends each session's NQ trades to The Desk can now record ES (or any root named) as well,

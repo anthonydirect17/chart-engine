@@ -344,21 +344,28 @@ namespace NinjaTrader.NinjaScript.AddOns
         internal static string MachineHold(string who, string kind, Account a, string root, int opening, int closing, double? entryRisk)
         {
             if (a == null || opening < 1) return null;
-            string why = MachineHoldWhy(a, root, opening, closing, entryRisk);
+            string limit;
+            string why = MachineHoldWhy(a, root, opening, closing, entryRisk, out limit);
             if (why == null) return null;
             string text = (kind == "skipped" ? "Copier: " + a.Name + " skipped this copy: " : "Held: " + who + "'s entry on " + a.Name + ": ") + why;
             ChartBridgeGroups.RiskAlert(kind, a.Name, text);
+            ChartBridgeLegion.NoteHeld(who, a.Name, root, opening, limit, why);   // 0.8.0 (item 12): the held list on Legion's feed (read only)
             return why;
         }
 
-        internal static string MachineHoldWhy(Account a, string root, int opening, int closing, double? entryRisk)
+        internal static string MachineHoldWhy(Account a, string root, int opening, int closing, double? entryRisk) { string ignored; return MachineHoldWhy(a, root, opening, closing, entryRisk, out ignored); }
+        // 0.8.0 (item 12): limit names the limit that held it: "max" (the firm's max contracts), "dailyLoss" (its daily loss reached
+        // today), "floor" (past its room to the floor) or "daily" (past its daily room); null when nothing holds it.
+        internal static string MachineHoldWhy(Account a, string root, int opening, int closing, double? entryRisk, out string limit)
         {
+            limit = "max";
             string max = FirmMaxWhy(a, root, opening, closing);
             if (max != null) return max;
             ChartBridgeGroups.Numbers n;
             try { n = ChartBridgeGroups.Read(a.Name, a, false); }
-            catch (Exception ex) { ChartBridgeServer.Log("limits: the numbers of " + a.Name + " could not be read (" + ex.Message + "): not known, the entry goes"); return null; }
-            if (ChartBridgeGroups.DailyReached(n))
+            catch (Exception ex) { ChartBridgeServer.Log("limits: the numbers of " + a.Name + " could not be read (" + ex.Message + "): not known, the entry goes"); limit = null; return null; }
+            limit = ChartBridgeGroups.DailyReached(n) ? "dailyLoss" : null;   // 0.8.0 (item 12)
+            if (limit != null)
                 return a.Name + " reached its daily loss today: no new entry from the bot, an agent or the copier until the next trading day (18:00 ET)";
             if (!entryRisk.HasValue || !n.Balance.HasValue || n.Balance.Value <= 0) return null;   // a balance of 0: NinjaTrader has not given one yet, so no room is known
             string ignored;
@@ -368,8 +375,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             double openKnown = open.HasValue ? open.Value : 0;
             double total = Math.Round((openKnown + entryRisk.Value) * 100) / 100;
             string words = "its stop risk " + Usd(entryRisk.Value) + (openKnown > 0.004 ? " plus the open stop risk " + Usd(Math.Round(openKnown * 100) / 100) : !open.HasValue ? " alone (the open stop risk not known)" : "");
-            if (n.RoomFloor.HasValue && total > n.RoomFloor.Value + 0.004) return words + " is more than " + a.Name + "'s room to the floor " + Usd(n.RoomFloor.Value);
-            if (n.RoomDaily.HasValue && total > n.RoomDaily.Value + 0.004) return words + " is more than " + a.Name + "'s daily room " + Usd(n.RoomDaily.Value);
+            if (n.RoomFloor.HasValue && total > n.RoomFloor.Value + 0.004) { limit = "floor"; return words + " is more than " + a.Name + "'s room to the floor " + Usd(n.RoomFloor.Value); }
+            if (n.RoomDaily.HasValue && total > n.RoomDaily.Value + 0.004) { limit = "daily"; return words + " is more than " + a.Name + "'s daily room " + Usd(n.RoomDaily.Value); }
             return null;
         }
 

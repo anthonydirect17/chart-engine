@@ -2080,6 +2080,7 @@ public static class GroupsHarness
         Check(Rejection() == "" && Submits(simC) == c0 + 1 && RiskAlertCount() == 0, "LIM daily: Anthony's own entry still goes (no daily room check on his orders): " + Rejection());
         Flat();
         Clear();
+        ChartBridgeLegion.Clear();   // 0.8.0 (item 12): the held list from here
         string held = ChartBridgeOrders.MachineHold("the bot", "held", simC, "NQ", 1, 0, 100);
         Check(held == "SIM-C reached its daily loss today: no new entry from the bot, an agent or the copier until the next trading day (18:00 ET)" &&
               RiskAlerts().Contains("\"kind\":\"held\",\"account\":\"SIM-C\",\"text\":\"Held: the bot's entry on SIM-C: SIM-C reached its daily loss today"), "LIM machine: held after the daily loss, one alert: " + held + " " + RiskAlerts());
@@ -2111,6 +2112,14 @@ public static class GroupsHarness
         held = ChartBridgeOrders.MachineHold("the bot", "held", simB, "NQ", 5, 0, null);
         Check(held != null && held.StartsWith("over SIM-B's max of 4 minis"), "LIM machine: the firm's max holds the machines too: " + held);
         Check(ChartBridgeOrders.MachineHold("the bot", "held", simD, "NQ", 9, 0, 100) == null, "LIM machine: no max and room enough: it goes");
+        // 0.8.0 (Bot-Lab reset build item 12): every hold above is on Legion's held list with the limit that held it; an entry that goes is not
+        string hl = ChartBridgeLegion.HeldJson(ChartBridgeLegion.NowMs());
+        Check(hl.Contains("\"who\":\"the bot\",\"account\":\"SIM-C\",\"root\":\"NQ\",\"qty\":1,\"limit\":\"dailyLoss\",\"why\":\"SIM-C reached its daily loss today") &&
+              hl.Contains("\"who\":\"agent manrae\",\"account\":\"SIM-C\",\"root\":\"NQ\",\"qty\":1,\"limit\":\"dailyLoss\"") &&
+              hl.Contains("\"limit\":\"floor\",\"why\":\"its stop risk $2,000 is more than SIM-B's room to the floor $1,500\"") &&
+              hl.Contains("\"who\":\"the copier\",\"account\":\"SIM-C\",\"root\":\"NQ\",\"qty\":1,\"limit\":\"daily\",\"why\":\"its stop risk $400 is more than SIM-C's daily room $200\"") &&
+              hl.Contains("\"qty\":5,\"limit\":\"max\",\"why\":\"over SIM-B's max of 4 minis"), "LIM held (0.8.0): each hold on Legion's held list with its limit (dailyLoss, floor, daily, max): " + hl);
+        Check(Regex.Matches(hl, "\"who\"").Count == 7, "LIM held (0.8.0): the seven holds, an entry that went is not there: " + Regex.Matches(hl, "\"who\"").Count);
         // through the order path: the bot's entry (PlaceBotEntry) with a 400 tick stop ($2,000) past SIM-B's room is refused, nothing sent
         b0 = Submits(simB);
         Order bo;
@@ -2120,6 +2129,9 @@ public static class GroupsHarness
         botSize.SetValue(null, 1);   // release 1 (1.6b): the bot's size is the Bot tab's (no default: fail closed); 1 here, as Anthony would set it
         string bw = ChartBridgeOrders.PlaceBotEntry("{\"type\":\"order\",\"account\":\"SIM-B\",\"root\":\"NQ\",\"side\":\"buy\",\"kind\":\"market\",\"qty\":1,\"bracket\":{\"stop\":400,\"target\":0}}", out bo);
         Check(bw == "its stop risk $2,000 is more than SIM-B's room to the floor $1,500" && bo == null && Submits(simB) == b0 && RiskAlerts().Contains("Held: the bot's entry on SIM-B"), "LIM bot: the order path holds it, nothing sent, one alert: " + bw);
+        Check(ChartBridgeLegion.HeldJson(ChartBridgeLegion.NowMs()).Contains("\"who\":\"the bot\",\"account\":\"SIM-B\",\"root\":\"NQ\",\"qty\":1,\"limit\":\"floor\",\"why\":\"its stop risk $2,000 is more than SIM-B's room to the floor $1,500\"") &&
+              Regex.IsMatch(ChartBridgeLegion.HeldJson(ChartBridgeLegion.NowMs()), "\"n\":2,\"who\":\"the bot\",\"account\":\"SIM-B\",\"root\":\"NQ\",\"qty\":1,\"limit\":\"floor\""), "LIM held (0.8.0): through the order path the same hold folds into its row (n 2)");
+        ChartBridgeLegion.Clear();
         bw = ChartBridgeOrders.PlaceBotEntry("{\"type\":\"order\",\"account\":\"SIM-B\",\"root\":\"NQ\",\"side\":\"buy\",\"kind\":\"market\",\"qty\":1,\"bracket\":{\"stop\":20,\"target\":40}}", out bo);
         Check(bw == null && bo != null && Submits(simB) == b0 + 1, "LIM bot: within the room it goes: " + bw);
         botSize.SetValue(null, botSizeWas);

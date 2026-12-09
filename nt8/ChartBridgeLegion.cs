@@ -258,8 +258,51 @@ namespace NinjaTrader.NinjaScript.AddOns
             return b.Append('}').ToString();
         }
 
+        // ---------------------------------------------------------- 0.8.0 (Bot-Lab reset build item 12; Legion checklist 2.13): held entries
+        // Every entry ChartBridge held back by a limit, for Legion's risk alerts: the firm's limits on the bot's, an agent's or the
+        // copier's entry (ChartBridgeOrders.MachineHold: the firm's max contracts "max", the daily loss reached "dailyLoss", past the
+        // room to the floor "floor" or the daily room "daily") and an agent's plan over its size ceiling or cap ("ceiling", "cap";
+        // ChartBridgeAgent.Checks, check 4). Read only: noting one never changes what the order path decided. The same hold again (the
+        // same who, account, root, size, limit and words) folds into its row: n counts it, last is its latest time, and it moves to
+        // the newest place, so a runner asking again every second never floods the list.
+        // Bounded: at most MaxHeld rows, the newest kept, each kept HeldKeepMs (24 hours, as the fills). Why 50: the feed goes out up
+        // to once a second and each row carries its words (a few hundred bytes), so the list stays under about 25 KB; holds are rare
+        // (the order path holds an entry only on a KNOWN breach) and a repeat folds into its row, so 50 distinct holds is far more
+        // than a session of the PC's lanes makes; the Output window and the page's riskAlert keep every one in full.
+        public const int MaxHeld = 50;
+        public const double HeldKeepMs = 24 * 3600 * 1000.0;
+        private sealed class HeldRow { public double First, Last; public int N, Qty; public string Who, Account, Root, Limit, Why; }
+        private static readonly List<HeldRow> Held = new List<HeldRow>();
+        public static void NoteHeld(string who, string account, string root, int qty, string limit, string why)
+        {
+            if (string.IsNullOrEmpty(why)) return;
+            double now = NowMs();
+            lock (Held)
+            {
+                HeldRow h = Held.FirstOrDefault(x => x.Who == who && x.Account == account && x.Root == root && x.Qty == qty && x.Limit == limit && x.Why == why);
+                if (h != null) { Held.Remove(h); h.N++; h.Last = now; }
+                else h = new HeldRow { First = now, Last = now, N = 1, Qty = qty, Who = who, Account = account, Root = root, Limit = limit, Why = why };
+                Held.Add(h);
+                if (Held.Count > MaxHeld) Held.RemoveRange(0, Held.Count - MaxHeld);
+            }
+        }
+        // Oldest first (as the fills): {"at":first ms,"last":ms,"n":times,"who":...,"account":...,"root":...,"qty":...,"limit":...,"why":...}.
+        public static string HeldJson(double now)
+        {
+            lock (Held)
+            {
+                Held.RemoveAll(h => now - h.Last > HeldKeepMs);
+                return "[" + string.Join(",", Held.Select(h => "{\"at\":" + h.First.ToString("0", CultureInfo.InvariantCulture) + ",\"last\":" + h.Last.ToString("0", CultureInfo.InvariantCulture) +
+                    ",\"n\":" + h.N.ToString(CultureInfo.InvariantCulture) + ",\"who\":" + CbJson.Str(h.Who ?? "") + ",\"account\":" + CbJson.Str(h.Account ?? "") +
+                    ",\"root\":" + CbJson.Str(h.Root ?? "") + ",\"qty\":" + h.Qty.ToString(CultureInfo.InvariantCulture) + ",\"limit\":" + (h.Limit == null ? "null" : CbJson.Str(h.Limit)) +
+                    ",\"why\":" + CbJson.Str(h.Why) + "}")) + "]";
+            }
+        }
+        public static int HeldCount() { lock (Held) return Held.Count; }
+
         public static void Clear()
         {
+            lock (Held) Held.Clear();
             lock (Fills) Fills.Clear();
             lock (Acks) Acks.Clear();
             lock (RunSet) { RunSet.Clear(); RunIds.Clear(); }
@@ -312,6 +355,7 @@ namespace NinjaTrader.NinjaScript.AddOns
              .Append(",\"fills\":").Append(string.IsNullOrEmpty(fills) ? "[]" : fills)
              .Append(",\"quotes\":").Append(string.IsNullOrEmpty(quotes) ? "{}" : quotes)
              .Append(",\"acks\":").Append(AcksJson())
+             .Append(",\"held\":").Append(HeldJson(NowMs()))   // 0.8.0 (item 12): entries held back by a limit
              .Append(",\"botsOnly\":").Append(BotsOnly ? "true" : "false");
             return b.ToString();
         }
@@ -427,7 +471,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             lock (Sync)
                 return "{\"on\":" + (On ? "true" : "false") + ",\"url\":" + CbJson.Str(Url) + ",\"state\":" + CbJson.Str(state) + ",\"why\":" + (why == null ? "null" : CbJson.Str(why)) +
                        ",\"lastOk\":" + (double.IsNaN(lastOkMs) ? "null" : lastOkMs.ToString("0", CultureInfo.InvariantCulture)) +
-                       ",\"sent\":" + sent.ToString(CultureInfo.InvariantCulture) + ",\"failed\":" + failed.ToString(CultureInfo.InvariantCulture) + "}";
+                       ",\"sent\":" + sent.ToString(CultureInfo.InvariantCulture) + ",\"failed\":" + failed.ToString(CultureInfo.InvariantCulture) + ",\"held\":" + HeldCount().ToString(CultureInfo.InvariantCulture) + "}";
         }
     }
 }

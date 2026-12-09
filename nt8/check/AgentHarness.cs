@@ -19,7 +19,7 @@ using System.Text.RegularExpressions;
 using NinjaTrader.Cbi;
 using NinjaTrader.NinjaScript.AddOns;
 
-public static class AgentHarness
+public static partial class AgentHarness
 {
     static Action<bool, string> Check;
     // 0.6.3 (audit C3): a file broken on purpose, with no last good copy (.bak) to fall back to (the backup cases are their own)
@@ -232,6 +232,7 @@ public static class AgentHarness
             Voice();          // 0.6.22: ChartBridge's own voice calls (answers 30): listen and play only
             PropAccounts();   // prop accounts: Auto through the 17:00 reset and one restore after a restart; the personal account, Sim and a no-setting install as before
             GoLive35();       // plan step 3.5 (0.6.25): one direction per firm, one PC per firm, the GO size is the file's
+            OrderPath080();   // 0.8.0, the reset build items 10 to 12: the early close flat, the runner's expected position, the held list (check/OrderPathHarness.cs)
         }
         catch (Exception ex) { Check(false, "agent harness threw: " + ex); }
         finally
@@ -4435,9 +4436,12 @@ public static class AgentHarness
 
     static void Review052()
     {
-        // 1. a holiday halt (Thanksgiving, 13:00) and an early close (Christmas Eve, 13:15)
-        HaltFlatten("Thanksgiving 13:00", new DateTime(2026, 11, 26, 12, 50, 0), new DateTime(2026, 11, 26, 12, 59, 59), new DateTime(2026, 11, 26, 13, 0, 0), new DateTime(2026, 11, 26, 18, 5, 0));
-        HaltFlatten("Christmas Eve 13:15", new DateTime(2026, 12, 24, 13, 5, 0), new DateTime(2026, 12, 24, 13, 14, 59), new DateTime(2026, 12, 24, 13, 15, 0), new DateTime(2026, 12, 27, 18, 5, 0));
+        // 1. a holiday halt (Thanksgiving, 13:00) and an early close (the day after Thanksgiving, 13:15). 0.8.0 (the reset build item 10):
+        // on a session the shared CME calendar covers, an agent is flat 5 minutes before such a close (check/OrderPathHarness.cs), so a
+        // position is held into the halt only when that flatten could not run; the halt's own guard is proved on 2028's sessions, past
+        // the shared calendar (nothing is cut there), as it was on 2026's before 0.8.0.
+        HaltFlatten("Thanksgiving 13:00", new DateTime(2028, 11, 23, 12, 50, 0), new DateTime(2028, 11, 23, 12, 59, 59), new DateTime(2028, 11, 23, 13, 0, 0), new DateTime(2028, 11, 23, 18, 5, 0));
+        HaltFlatten("the day after Thanksgiving 13:15", new DateTime(2028, 11, 24, 13, 5, 0), new DateTime(2028, 11, 24, 13, 14, 59), new DateTime(2028, 11, 24, 13, 15, 0), new DateTime(2028, 11, 26, 18, 5, 0));
 
         // 2. keepMode: kept only when it names the agent's mode now; else shadow, as until 0.5.1
         Fresh();   // SIM-E, auto
