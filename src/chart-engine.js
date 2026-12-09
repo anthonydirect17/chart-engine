@@ -1800,7 +1800,9 @@ function create(container, options) {
     ctx.font = '600 11px ' + T.fontCond; const hw = ctx.measureText('MOVE PROFILE').width;
     w = Math.ceil(Math.max(w, hw + XS + 12) + PAD * 2);
     const h = PAD * 2 + LH * (rows.length + 1) + 2;
-    const bx = clamp(e.x0, 2, Math.max(2, plotW - w - 2)), by = clamp(yOf(c.high) - h - 10, 2, Math.max(2, plotH - h - 2));
+    /* above the span; where the plot has no room above its high, under its low; else at the plot's top */
+    const above = yOf(c.high) - h - 10, below = yOf(c.low) + 10;
+    const bx = clamp(e.x0, 2, Math.max(2, plotW - w - 2)), by = clamp(above >= 2 ? above : below + h <= plotH - 2 ? below : 2, 2, Math.max(2, plotH - h - 2));
     ctx.fillStyle = MOVE_COLORS.box; ctx.globalAlpha = 0.95; roundRect(bx, by, w, h, 6); ctx.fill(); ctx.globalAlpha = 1;
     ctx.strokeStyle = MOVE_COLORS.boxLine; ctx.lineWidth = 1; roundRect(bx + 0.5, by + 0.5, w - 1, h - 1, 6); ctx.stroke();
     ctx.fillStyle = MOVE_COLORS.value; ctx.fillRect(bx + 6, by + 0.5, w - 12, 1);   // a gold hairline along the top (V2 cards)

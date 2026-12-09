@@ -83,6 +83,38 @@ http://localhost:8765/flow.html), `live/flow.js`, `live/flow.css`, the pure part
   words), `npm run smoke:flow` (the page against the fake bridge: the PIN, the five readouts, the drawing, read only, one
   socket, the chart page's colors, the bars switch; screenshots `flow-15m`, `flow-1h`).
 
+### The Profile tool: measuring a move (the reset build, item 13c; Anthony 2026-12-08)
+
+Anthony, 2026-12-08 (Bot-Lab plan item 13c, the mockup: "yes looks good"): a Profile drawing tool for measuring a move.
+
+- **In the drawing ring** (middle-click a chart: Profile in its top left corner, beside Trend line, Price line and Zone), or
+  `chart.setTool('profile')` on any host. A drag across the move (or a click at each end) picks whole bars; only the time
+  span matters, every price inside it counts.
+- **What it draws** (CHART_STYLE.md, Drawing, "Profile"): the volume at each price as a histogram from the span's left edge
+  (the POC row 45% of the span's width; the POC row bright gold `#E2C687`, the value area rows gold, the rest grey), behind
+  the candles; over them the POC as a solid gold line across the span, the 70% value area's high and low dashed, tags
+  "POC 25,251.75", "VAH ...", "VAL ..." at the span's right edge on a dark pill, and a tag box above the span (under it where
+  there is no room above): MOVE PROFILE, the span's times in New York, the move in points (high to low), the POC and value
+  area, the contracts, EXACT or ESTIMATED, and an x that clears it. Value area: from the POC, the larger neighbouring row a
+  step (a tie up) until 70% of the volume.
+- **Temporary:** one at a time on that chart; Escape, its x or drawing a new one clears it. It is never a drawing: not in
+  `getDrawings()`, never on `'drawings'`, so never saved to The Desk, never on another chart (not part of
+  `live/drawings.js`'s shared drawings), gone on reload. A change of instrument clears it.
+- **Its volume:** ESTIMATED from the chart's 1 minute bars, each minute's volume spread evenly over its high to low in ticks,
+  on any loaded span (else from the chart's own bars, where the 1 minute bars do not reach back that far: a 4 hour, daily or
+  weekly chart's older bars). EXACT through a hook, `setMoveSource({ exact })` (the mount's `moveExact({ root, from, to,
+  tick })`): when it answers `{ whole: true, rows: [[price, volume], ...] }` for the whole span (sync or a Promise), the
+  profile uses it and says EXACT; any other answer keeps the estimate and says ESTIMATED. Nothing provides it yet: it is the
+  seam for ChartBridge 0.8.0's per minute session table (README, "Move profile").
+- **The engine:** `setTool('profile')`, `moveProfile()`, `clearMoveProfile()`, `on('moveProfile')`, `setMoveSource({ minutes,
+  exact })`, `moveProfileBox()` (for tests); the pure parts `util.moveRows` and `util.moveProfile`. Still one dependency-free
+  file. A mounted chart's own toolbar has no Profile button: with it the toolbar wraps at 1920 wide (`npm run
+  smoke:noscroll`), so the tool is in the ring, where the workspace's drawing tools are.
+- Tests: `test/move-profile.test.js` (the spread, the POC and its tie, the value area and its ties, the hook, the tool on a
+  stand-in canvas), `npm run smoke:profile` (the workspace against the fake bridge: the ring, the drag, every contract of the
+  span counted, the gold POC, never a drawing or on the other chart or saved, Escape, the x, a new one, EXACT, a reload;
+  screenshots `profile-estimated`, `profile-exact`, `profile-workspace`).
+
 ## ChartBridge 0.7.2 and chart 1.67.2 (2026-12-04): a page entry's fill says it is Anthony's; the hover says why a fill has no tag
 
 ChartBridge 0.7.2 is copied by the PC updater and needs F5 in NinjaTrader once flat. The page part (the hover) needs no F5.

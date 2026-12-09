@@ -85,6 +85,7 @@
     "smoke:brand": "node test/brand-smoke.mjs",
     "smoke:start-guard": "node test/start-guard-smoke.mjs",
     "smoke:drawings": "node test/drawings-smoke.mjs",
+    "smoke:profile": "node test/profile-smoke.mjs",
     "perf:live": "node test/perf-live.mjs",
     "perf:workspace": "node test/perf-workspace.mjs",
     "perf:bot": "node test/perf-bot.mjs",

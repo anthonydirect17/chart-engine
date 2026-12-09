@@ -1195,7 +1195,6 @@ function markup(p, o) {
     <div class="group" role="group" aria-label="Drawing tools">
       <button type="button" class="btn" id="${p}toolTrend" aria-pressed="false" title="Trend line: click two points or drag">Trend line</button>
       <button type="button" class="btn" id="${p}toolHline" aria-pressed="false" title="Horizontal line: click a price">Price line</button>
-      <button type="button" class="btn" id="${p}toolProfile" aria-pressed="false" title="Profile: drag across a move for its volume at each price, POC and value area (this chart only, never saved; Escape or its x clears it)">Profile</button>
       <button type="button" class="btn" id="${p}clearDraw" title="Remove all drawings on this instrument">Clear</button>
       <button type="button" class="btn" id="${p}levelsBtn" title="My levels: every drawing of this market, its layer, label and style">Levels</button>
     </div>
@@ -1416,7 +1415,8 @@ function mount(container, options) {
     motion: GLIDE[S.glide], clock: etNow, theme: chartIndColors(),
   });
   chart.setStudies(LP.studiesOf(S.options));                     // 1.34.0: the studies' lengths and levels, per pane
-  /* the reset build, item 13c: the Profile tool's volume. ESTIMATED from this instrument's 1 minute bars (whatever the
+  /* the reset build, item 13c: the Profile tool's volume (the tool itself: the workspace's ring, or a host's
+     chart.setTool('profile'); a mounted chart's own toolbar has no room for it on one line at 1920 wide). ESTIMATED from this instrument's 1 minute bars (whatever the
      chart's bars); EXACT only through the host's moveExact, for the instrument shown */
   chart.setMoveSource({
     minutes: () => (D.m1 ? D.m1.bars : null),
@@ -3182,7 +3182,7 @@ function mount(container, options) {
   });
   /* the delta pane's height, dragged or keyed on its divider: saved per pane when the move ends (1.7.0) */
   chart.on('paneResize', e => { if (e && e.done) prefs.setPaneHeight(PANE, 'delta', e.ratio); });
-  chart.on('tool', t => { $('toolTrend').setAttribute('aria-pressed', String(t === 'trend')); $('toolHline').setAttribute('aria-pressed', String(t === 'hline')); $('toolProfile').setAttribute('aria-pressed', String(t === 'profile')); });
+  chart.on('tool', t => { $('toolTrend').setAttribute('aria-pressed', String(t === 'trend')); $('toolHline').setAttribute('aria-pressed', String(t === 'hline')); });
 
   let PR = null;                                         // the preset groups in the Colors panel, below (1.9.0)
   /* onColors (a host's other charts follow): only for a change made here, never for the start or a refreshColors() */
@@ -4052,7 +4052,6 @@ function mount(container, options) {
   $('acctPick').addEventListener('change', e => pickViewAccount(e.target.value));
   $('toolTrend').addEventListener('click', () => chart.setTool(chart.getTool() === 'trend' ? null : 'trend'));
   $('toolHline').addEventListener('click', () => chart.setTool(chart.getTool() === 'hline' ? null : 'hline'));
-  $('toolProfile').addEventListener('click', () => chart.setTool(chart.getTool() === 'profile' ? null : 'profile'));
   $('clearDraw').addEventListener('click', clearDrawings);
   if (DWC && DW) {
     dwPanel = DWC.mountPanel({ doc: document, host: rootEl, chart, store: DW, fmt: p => Number(p).toFixed(precisionOf()),
