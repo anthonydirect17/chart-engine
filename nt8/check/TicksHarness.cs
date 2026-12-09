@@ -15,6 +15,7 @@ using NinjaTrader.NinjaScript.AddOns;
 //   TicksQuotes: the bid and ask the side was judged by, in the raw line (u,p,v,s,m,b,a, empty when not known) and the chunk
 //     (cols u,p,v,s,b,a, null when not known); a raw line of an earlier release still reads; the sides' counts from the method
 //     field, not the last one; the final day's parts carry history's bid and ask the same way (cols u,p,v,s,b,a), never checked.
+//     Review D1: all of that only with tickFileQuotes = on; off (the default) chunks and day parts are 0.7.x's u,p,v,s byte for byte.
 //   TicksPullPerContract: each contract's final pull, one after another through the gate, one a pass; one that fails never holds
 //     the other.
 //   TicksMorningSwitch: tickFileMorning = off: no weekday morning catch-up; the evening window and the weekend stay.
@@ -26,6 +27,12 @@ public static partial class BarsHarness
         ChartBridgeTicks.OnTrade(root, contract, 0.25, Ms(EtToUtc(etWall)), p, v, side, method, bid, ask);
     }
     static int Queued() { return (int)typeof(ChartBridgeTicks).GetField("queued", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null); }
+    // A six-column message (tickFileQuotes = on) as 0.7.x's four: the cols' b and a and each trade's last two values taken out.
+    static string FourCols(string json)
+    {
+        string t = json.Replace(",\"cols\":[\"u\",\"p\",\"v\",\"s\",\"b\",\"a\"],", ",\"cols\":[\"u\",\"p\",\"v\",\"s\"],");
+        return Regex.Replace(t, "\\[(-?\\d+),(-?[0-9.Ee+]+),(\\d+),(-?\\d),(-?[0-9.Ee+]+|null),(-?[0-9.Ee+]+|null)\\]", "[$1,$2,$3,$4]");
+    }
     static string ByRoot(string root) { return Regex.Match(TickDiag(), "\"" + root + "\":\\{\"written\":[^}]*\\}").Value; }
 
     static void TicksRoots(string dir)
@@ -155,9 +162,24 @@ public static partial class BarsHarness
                   "tick quotes: an unreadable bid or ask is not known; the trade still counts");
             Check(!ChartBridgeTicks.ParseLine(u0 + ",6000.25,3,1,2,6000", "ES 12-26", out tr) && !ChartBridgeTicks.ParseLine(u0 + ",6000.25,3,1", "ES 12-26", out tr),
                   "tick quotes: a line of six or four fields is not a trade");
-            // the chunk: cols u,p,v,s,b,a, null when not known; the sides' counts read the method field (the fifth), not the last
+            // review D1: tickFileQuotes off (the default): the chunk is 0.7.x's four columns, byte for byte; the raw keeps b and a
+            Check(!ChartBridgeTicks.Quotes && TickDiag().Contains("\"quotes\":false"), "tick quotes: tickFileQuotes is off by default (/diag says so)");
             Check(ChartBridgeTicks.CutOnce() == 1, "tick quotes: one cut");
+            string c0 = ChartBridgeTicks.ChunkJson("2026-10-06 ES 12-26", 1);
+            string want0 = "\"cols\":[\"u\",\"p\",\"v\",\"s\"],\"ticks\":[[" + u0 + ",6000.25,3,1],[" + (u0 + 1000) + ",6000,1,-1],[" + (u0 + 2000) + ",6000.5,2,1],[" +
+                           (u0 + 3000) + ",6000.5,1,0],[" + (u0 + 4000) + ",6000.75,4,1]]}";
+            Check(c0 != null && c0.EndsWith(want0) && !c0.Contains("null") && !c0.Contains("\"b\"") && File.ReadAllLines(esRaw)[0].EndsWith(",6000,6000.25"),
+                  "tick quotes: off: the chunk's cols are u,p,v,s and each trade four values (0.7.x's form); the raw line keeps b and a: " + c0);
+            foreach (string v in new[] { "on", "true", "1", "ON" })
+            {
+                ChartBridgeTicks.ReadConfig("tickFileQuotes", "off");
+                Check(ChartBridgeTicks.ReadConfig("tickFileQuotes", v) && ChartBridgeTicks.Quotes, "tick quotes: tickFileQuotes = " + v + " turns it on");
+            }
+            ChartBridgeTicks.ReadConfig("tickFileQuotes", "maybe");
+            Check(ChartBridgeTicks.Quotes && TickDiag().Contains("\"quotes\":true"), "tick quotes: a value that is not on or off changes nothing; /diag says on");
+            // on: the chunk: cols u,p,v,s,b,a, null when not known; the sides' counts read the method field (the fifth), not the last
             string c1 = ChartBridgeTicks.ChunkJson("2026-10-06 ES 12-26", 1);
+            Check(c1 != null && FourCols(c1) == c0, "tick quotes: the six-column chunk less b and a is the four-column one byte for byte (the same chunk either way but the quotes)");
             string want = "\"cols\":[\"u\",\"p\",\"v\",\"s\",\"b\",\"a\"],\"ticks\":[[" + u0 + ",6000.25,3,1,6000,6000.25],[" + (u0 + 1000) + ",6000,1,-1,null,null],[" +
                           (u0 + 2000) + ",6000.5,2,1,6000.25,6000.5],[" + (u0 + 3000) + ",6000.5,1,0,null,null],[" + (u0 + 4000) + ",6000.75,4,1,null,null]]}";
             Check(c1 != null && c1.EndsWith(want), "tick quotes: the chunk's cols are u,p,v,s,b,a and each trade its bid and ask or null: " + c1);
@@ -177,6 +199,14 @@ public static partial class BarsHarness
                   "tick quotes: the history check never reads b or a (the same trades with or without quotes: the same check): " + chkQ.Status + " " + chkNoQ.Status);
             TickCheckResult chk = ChartBridgeTicks.FinishDay("2026-10-06 ES 12-26", hist);
             string[] parts = File.ReadAllLines(Path.Combine(TicksDir(dir), "2026-10-06_ES_12-26.day.jsonl"));
+            // review D1: off, the same day's parts are 0.7.x's four columns, byte for byte the six less b and a
+            List<string> on1 = ChartBridgeTicks.DayParts("2026-10-06 ES 12-26", hist, chk, "0123456789ab");
+            ChartBridgeTicks.ReadConfig("tickFileQuotes", "off");
+            List<string> off1 = ChartBridgeTicks.DayParts("2026-10-06 ES 12-26", hist, chk, "0123456789ab");
+            Check(off1.Count == 1 && off1[0].Contains("\"cols\":[\"u\",\"p\",\"v\",\"s\"],\"ticks\":[[" + u0 + ",6000.5,3,1],") && !off1[0].Contains("null]") &&
+                  off1[0].EndsWith("[" + (u0 + 4000) + ",6000.5,4,1]],\"complete\":true}") && FourCols(on1[0]) == off1[0],
+                  "tick quotes: off: the day's parts are 0.7.x's four columns, byte for byte the six less b and a: " + off1[0]);
+            ChartBridgeTicks.ReadConfig("tickFileQuotes", "on");
             Check(chk.Passed && parts.Length == 1 && parts[0].Contains("\"root\":\"ES\",\"contract\":\"ES 12-26\"") &&
                   parts[0].Contains("\"cols\":[\"u\",\"p\",\"v\",\"s\",\"b\",\"a\"],\"ticks\":[[" + u0 + ",6000.5,3,1,6000.25,6000.5],") &&
                   parts[0].Contains("[" + (u0 + 3000) + ",6000.5,1,1,null,null],[" + (u0 + 4000) + ",6000.5,4,1,6000.25,null]],\"complete\":true}"),
@@ -196,6 +226,7 @@ public static partial class BarsHarness
             TickFresh(dir);
             typeof(ChartBridgeTicks).GetMethod("LoadDays", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, null);   // no day done from an earlier case
             ChartBridgeTicks.ReadConfig("tickFileRoots", "NQ, ES");
+            ChartBridgeTicks.ReadConfig("tickFileQuotes", "on");   // the day's bid and ask (review D1: off by default)
             List<DateTime> walls = new List<DateTime>();
             for (int i = 0; i < 40; i++) walls.Add(W(2026, 10, 6, 9, 30).AddSeconds(i * 7).AddMilliseconds(120));
             foreach (DateTime w in walls)

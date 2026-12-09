@@ -1385,10 +1385,17 @@ what it says of NQ holds for every root captured.
 - **The bid and ask at each trade.** Each captured trade carries the bid and ask its side was judged by: the live side rule's own
   quote (`LiveSideTagger`, the quote as of the trade, stamped before it, no older than 60 s), the same one that gave `s`. None when
   that rule had no quote (none seen yet, one side or both stale, after a market data reset). The raw line gains `b,a` after its
-  fields (`u,p,v,s,m,b,a`, each empty when not known); a chunk's `cols` are `["u","p","v","s","b","a"]` and each trade
+  fields (`u,p,v,s,m,b,a`, each empty when not known), always: it stays on this PC. **What goes to The Desk follows
+  `tickFileQuotes`** (review D1), **OFF by default**: off, chunks and day parts are 0.7.x's four `cols` `["u","p","v","s"]` with four
+  values a trade, byte for byte the old form (a Desk that takes only those, and a caretaker before 1.7.0 that reads only those,
+  never refuse them; a refused day would be set aside and stay there). `tickFileQuotes = on` (also `true`, `1`; `off`, `false`, `0`
+  back; any other value changes nothing) sends the six below. **The install card turns it on only once The Desk and the caretaker
+  1.7.0 that read the six are installed.** It applies to what is sent from then on: a chunk is made from the raw at each send, so
+  it follows the switch; a day file already written keeps its form. `/diag` `tickFile.quotes` says which. With it on, a chunk's
+  `cols` are `["u","p","v","s","b","a"]` and each trade
   `[u,p,v,s,b,a]`, `b` and `a` `null` when not known. A raw line of an earlier release (`u,p,v,s,m`, a session that started before
   the update) still reads, with `null` for both. The side counts of a cut read each line's method (its fifth field), not its last.
-  **The final pull's day parts carry them too** (the coordinator for Anthony, 2026-12-09: the bid and ask are for the master days;
+  **With it on, the final pull's day parts carry them too** (the coordinator for Anthony, 2026-12-09: the bid and ask are for the master days;
   the local model trains on them, and the caretaker packs the quote layout when every trade of a day has both): `cols`
   `["u","p","v","s","b","a"]`, each trade's `b` and `a` NinjaTrader's own stored bid and ask at that trade in its history (read in
   the same one pass on NinjaTrader's thread that gives the sides), `null` where history has none (not a price above 0). **The
@@ -1431,7 +1438,8 @@ what it says of NQ holds for every root captured.
    "ticks":[[1796740200123,6000.25,1,1,6000,6000.25],[1796740200456,6000,2,-1,null,null]]}
   ```
 
-  Before 0.8.0 `root` was always `NQ` and `cols` `["u","p","v","s"]` with four values a trade.
+  The example is with `tickFileQuotes = on`; off (the default) `cols` are `["u","p","v","s"]` with four values a trade, as before
+  0.8.0. Before 0.8.0 `root` was always `NQ`.
 
   `lost`: trades dropped (queue or disk) since the chunk before; `gaps`: feed drops while the market was open since the chunk
   before. Both go to the session they fall in (the dropped trade's time, the feed drop's time) and to **every** file of that
@@ -1501,7 +1509,8 @@ what it says of NQ holds for every root captured.
   the next second, so 2 more seconds have history more by 3 (a late stamp moves a trade, it does not remove it). So
   `secondsHistShort` 62 and `ticksHistShort` 67, `secondsLiveMissed` 5 and `ticksLiveMissed` 1,236, `histTicks` is 950,001 plus
   1,236 minus 67, and `coveredHist` is 949,990 minus 64 (the 3 moved trades stay in the span). `detail` lists at most 20 seconds of each kind.
-  Before 0.8.0 a part's `cols` were `["u","p","v","s"]` with four values a trade (no bid or ask); The Desk reads both.
+  The example is with `tickFileQuotes = on`; off (the default), and before 0.8.0, a part's `cols` are `["u","p","v","s"]` with four
+  values a trade (no bid or ask); The Desk reads both.
 - **The day check's rule** (0.6.14, Anthony's decision of 2026-11-03: "the only failure should be very large gaps in the day, or
   days that are unusable for a backtesting purpose, small inconsistency does not matter to me"; "even a 1 minute gap should not fail
   the whole day, that gap just should not be used for testing"). NinjaTrader's history stays the day's record. `TickCheck.Compare`
@@ -1621,7 +1630,8 @@ what it says of NQ holds for every root captured.
   (per contract: the session and seq of the latest chunk taken), `days` (per session and contract: `check`, `stored`, `packed`,
   `rule` from 0.6.14),
   `recheck` (0.6.14: the days failed under the old rule still to be checked again), `packWait` (per session and contract: `lastPart`, `asked`), `rawOld`, `rawOldNote`, `dayState`, `lastDay`, `deskHasNoTicks`,
-  `lastError`. 0.8.0 adds `roots` (the `tickFileRoots` list), `morning` (`tickFileMorning`, true when on) and `byRoot`, one entry
+  `lastError`. 0.8.0 adds `roots` (the `tickFileRoots` list), `morning` (`tickFileMorning`, true when on), `quotes`
+  (`tickFileQuotes`, true when on) and `byRoot`, one entry
   per root of the list and per other root a file or a day of the folder is of: `written` (trades written this run), `files` (raw
   files there), `bytes` (their size), `chunks` and `sent` (cut and taken), `days` (days in `tickdays.txt`) and `packed` (of them
   packed), all counts.

@@ -12,10 +12,11 @@
 // NinjaTrader's name, "ES 12-26" is ES). The final pulls go one contract at a time through the same gate, oldest key first, one a
 // pass of the bars worker. Each captured trade also carries the bid and ask its side was judged by (LiveSideTagger: the quote as
 // of the trade, the same one the side rule used; none when that quote was missing or stale): the raw line "u,p,v,s,m,b,a" (b and
-// a empty when not known) and the chunk's cols "u","p","v","s","b","a" (null when not known). A raw line of an earlier release
-// ("u,p,v,s,m") still reads, with no bid or ask. The final pull's day parts carry history's own bid and ask the same way (cols
-// "u","p","v","s","b","a", null when not known; for the master days); its history check is unchanged: it compares the trades
-// only, b and a are carried, never checked. "tickFileMorning = off" turns off the weekday morning catch-up of the final pull (default on, as before): the evening
+// a empty when not known). A raw line of an earlier release ("u,p,v,s,m") still reads, with no bid or ask. With
+// "tickFileQuotes = on" (OFF by default, review D1: an older Desk or caretaker refuses six columns) the chunk's cols are
+// "u","p","v","s","b","a" (null when not known) and the final pull's day parts carry history's own bid and ask the same way (for
+// the master days); off, both are 0.7.x's four columns "u","p","v","s" byte for byte. The history check is unchanged either way:
+// it compares the trades only, b and a are carried, never checked. "tickFileMorning = off" turns off the weekday morning catch-up of the final pull (default on, as before): the evening
 // window and the weekend stay.
 //
 // 1. Live capture. Every NQ trade ChartBridge already receives (OnMarketData, after the pages, the tape and the other work, in its
@@ -281,7 +282,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         public const string Root = "NQ";
 
         // ---------------------------------------------------------- settings (config.txt)
-        private static bool off, morningOff;
+        private static bool off, morningOff, quotesOn;
         public static long MaxBytes = 2048L * 1024 * 1024;
         // 0.8.0: the roots captured (tickFileRoots), upper case, each once; read on the hot path as one array (replaced whole, never changed).
         private static volatile string[] roots = new string[] { Root };
@@ -289,12 +290,24 @@ namespace NinjaTrader.NinjaScript.AddOns
         public static bool On { get { return ChartBridgeBars.Enabled && !off; } }
         // 0.8.0: the weekday morning catch-up of the final pull (tickFileMorning; on by default, as before).
         public static bool Morning { get { return !morningOff; } }
-        public static void ResetConfig() { off = false; morningOff = false; MaxBytes = 2048L * 1024 * 1024; roots = new string[] { Root }; }
+        // 0.8.0 (review D1): the bid and ask in what goes to The Desk (tickFileQuotes; OFF by default). Off, chunks and day parts are
+        // 0.7.x's four columns u,p,v,s byte for byte, so a Desk (and a caretaker) that takes only those never refuses them; the raw
+        // line keeps b and a on this PC either way. On, the six columns u,p,v,s,b,a. The install card turns it on once The Desk and
+        // the caretaker 1.7.0 that read the six are installed. It applies to what is sent from then on (a chunk or a day file written
+        // before keeps its form; a chunk is made again from the raw at each send, so it follows the switch).
+        public static bool Quotes { get { return quotesOn; } }
+        public static void ResetConfig() { off = false; morningOff = false; quotesOn = false; MaxBytes = 2048L * 1024 * 1024; roots = new string[] { Root }; }
         public static bool ReadConfig(string key, string val)
         {
             string v = (val ?? "").Trim().ToLowerInvariant();
             if (key == "tickFile") { off = v == "off" || v == "false" || v == "0"; return true; }
             if (key == "tickFileRoots") { roots = ParseRoots(val); return true; }
+            if (key == "tickFileQuotes")
+            {
+                if (v == "on" || v == "true" || v == "1") quotesOn = true;
+                else if (v == "off" || v == "false" || v == "0") quotesOn = false;
+                return true;   // any other value leaves it as it is (off unless an earlier line turned it on)
+            }
             if (key == "tickFileMorning")
             {
                 if (v == "off" || v == "false" || v == "0") morningOff = true;
@@ -733,13 +746,17 @@ namespace NinjaTrader.NinjaScript.AddOns
              .Append(",\"last\":").Append(t.Count > 0 ? t[t.Count - 1].U.ToString(Inv) : "null")
              .Append(",\"lost\":").Append(c.Lost.ToString(Inv)).Append(",\"gaps\":").Append(c.Gaps.ToString(Inv))
              .Append(",\"sides\":{\"bidAsk\":").Append(c.BidAsk.ToString(Inv)).Append(",\"tickRule\":").Append(c.TickRule.ToString(Inv)).Append(",\"none\":").Append(c.None.ToString(Inv)).Append('}')
-             .Append(",\"cols\":[\"u\",\"p\",\"v\",\"s\",\"b\",\"a\"],\"ticks\":[");
-            AppendTicks(b, t, 0, t.Count, true);
+             .Append(Quotes ? ColsQuotes : ColsPlain);
+            AppendTicks(b, t, 0, t.Count, Quotes);
             b.Append("]}");
             return b.ToString();
         }
 
-        // [u,p,v,s], and with quotes (0.8.0, the chunks and the day parts) [u,p,v,s,b,a] with null for a bid or ask not known.
+        // The columns: 0.7.x's four, byte for byte (tickFileQuotes off, the default), or with the bid and ask (tickFileQuotes = on).
+        private const string ColsPlain = ",\"cols\":[\"u\",\"p\",\"v\",\"s\"],\"ticks\":[";
+        private const string ColsQuotes = ",\"cols\":[\"u\",\"p\",\"v\",\"s\",\"b\",\"a\"],\"ticks\":[";
+        // [u,p,v,s], and with quotes (0.8.0, tickFileQuotes = on: the chunks and the day parts) [u,p,v,s,b,a] with null for a bid or
+        // ask not known.
         private static void AppendTicks(StringBuilder b, IList<TickRec> t, int i0, int i1, bool quotes)
         {
             for (int i = i0; i < i1; i++)
@@ -1188,6 +1205,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         private static List<string> DayParts(KeyFiles k, TickDayBuild hist, TickCheckResult chk, long liveLost, long liveGaps, string set = null)
         {
             set = set ?? NewId();
+            bool quotes = Quotes;   // read once: every part of a set has the same columns
             List<TickRec> t = hist.Ticks;
             long vol = 0; foreach (TickRec r in t) vol += r.V;
             string method = hist.BidAsk > 0 && hist.TickRule == 0 ? "bidAsk" : hist.BidAsk == 0 && hist.TickRule > 0 ? "tickRule" : hist.BidAsk > 0 ? "mixed" : "none";
@@ -1234,8 +1252,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                  .Append(",\"check\":").Append(c.ToString())
                  .Append(",\"sides\":{\"method\":").Append(CbJson.Str(method)).Append(",\"bidAsk\":").Append(hist.BidAsk.ToString(Inv))
                  .Append(",\"tickRule\":").Append(hist.TickRule.ToString(Inv)).Append(",\"none\":").Append(hist.None.ToString(Inv)).Append('}')
-                 .Append(",\"cols\":[\"u\",\"p\",\"v\",\"s\",\"b\",\"a\"],\"ticks\":[");
-                AppendTicks(b, t, p * per, Math.Min(t.Count, (p + 1) * per), true);   // 0.8.0: history's bid and ask carried (null when not known), never checked
+                 .Append(quotes ? ColsQuotes : ColsPlain);
+                AppendTicks(b, t, p * per, Math.Min(t.Count, (p + 1) * per), quotes);   // 0.8.0: with tickFileQuotes = on, history's bid and ask carried (null when not known), never checked
                 b.Append("],\"complete\":true}");
                 parts.Add(b.ToString());
             }
@@ -1619,7 +1637,8 @@ namespace NinjaTrader.NinjaScript.AddOns
              .Append(",\"feedDrops\":").Append(Interlocked.Read(ref feedDrops))
              .Append(",\"diskMB\":").Append(CbJson.Num(Math.Round(Interlocked.Read(ref diskBytes) / 1048576.0, 1))).Append(",\"maxMB\":").Append(MaxBytes / 1048576)
              .Append(",\"roots\":[").Append(string.Join(",", roots.Select(r => CbJson.Str(r)).ToArray())).Append(']')
-             .Append(",\"morning\":").Append(Morning ? "true" : "false");
+             .Append(",\"morning\":").Append(Morning ? "true" : "false")
+             .Append(",\"quotes\":").Append(Quotes ? "true" : "false");
             List<KeyFiles> keys; lock (Sync) keys = Keys.Values.OrderBy(k => k.Key, StringComparer.Ordinal).ToList();
             // 0.8.0: the counts per root: every root of tickFileRoots, and any other root a file or a day of this folder is of (one
             // left from before the list changed). written: trades written this run; files: raw files known; bytes: their size;

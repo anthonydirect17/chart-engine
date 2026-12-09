@@ -69,22 +69,28 @@ first, then this ChartBridge.
   first, each with its own check and retries.
 - **The bid and ask at each trade:** the side tagger (`LiveSideTagger.Tag`) now also gives the quote it judged the side by
   (none when it had none or it was stale), and the tick file writes it: the raw line is `u,p,v,s,m,b,a` (b and a empty when
-  not known), a chunk's `cols` are `["u","p","v","s","b","a"]` (null when not known). A raw line of an earlier release still
-  reads. A cut's side counts read each line's method field, not its last. The final pull's day parts carry them too (the
+  not known), and with `tickFileQuotes = on` a chunk's `cols` are `["u","p","v","s","b","a"]` (null when not known). A raw line
+  of an earlier release still reads. A cut's side counts read each line's method field, not its last. With the switch on the
+  final pull's day parts carry them too (the
   coordinator for Anthony, 2026-12-09: the bid and ask are for the master days): `cols` `["u","p","v","s","b","a"]`, each trade's
   bid and ask as NinjaTrader's history stored them (`BuildTickDay`), null where it has none. The history check is unchanged: it
   compares the trades only; b and a are carried, never checked. The Desk still reads day parts and chunks with the four old cols
   (earlier releases send them).
+- **`tickFileQuotes = on`** (config.txt; **OFF by default**, review D1): off, chunks and day parts are 0.7.x's four columns
+  `u,p,v,s`, byte for byte, so a Desk or a caretaker that reads only those never refuses them (a refused day is set aside and
+  stays there); the raw line keeps b and a on the PC either way. On, the six columns. The install card turns it on once The
+  Desk and the caretaker 1.7.0 that read the six are installed. `/diag` `tickFile.quotes` says which.
 - **`tickFileMorning = off`** (config.txt; default on): no weekday morning catch-up of the final pull, for a PC whose bots trade
   the overnight session (the server). The evening window and the weekend stay; `dayState` says so; the packed asks keep their
   windows (they never ask NinjaTrader anything).
-- **`/diag` `tickFile`:** `roots`, `morning`, and `byRoot` (per root: trades written this run, files, bytes, chunks, sent, days,
+- **`/diag` `tickFile`:** `roots`, `morning`, `quotes`, and `byRoot` (per root: trades written this run, files, bytes, chunks, sent, days,
   packed). The Output window's lines say "the tick file" instead of "the NQ tick file".
 - **PROTOCOL.md** "The NQ tick file to The Desk" (its name kept) says all of it.
 - Tests: `nt8/check/TicksHarness.cs` (run inside `BarsHarness`, in `check/orders.sh`): the roots list and the capture gate,
   each contract its own files and chunk root, `/diag` per root, the tagger's quote, the raw line and the chunk with and
   without a bid and ask, an old raw line, the side counts, the day parts with history's bid and ask (and the check that never
-  reads them), each contract's final pull through the
+  reads them), `tickFileQuotes` off (chunks and day parts byte for byte the six less b and a, 0.7.x's form) and on, each
+  contract's final pull through the
   gate (one waiting never holding the other), the morning switch (pure, through the pull, and turned off while a pull waits at
   the gate). `BarsHarness` and `test/nt8-ticks.test.js` brought up to the new raw line, chunk and gate.
 

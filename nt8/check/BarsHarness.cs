@@ -1673,7 +1673,7 @@ public static partial class BarsHarness
             string c1 = ChartBridgeTicks.ChunkJson(key, 1), c1b = ChartBridgeTicks.ChunkJson(key, 1), c2 = ChartBridgeTicks.ChunkJson(key, 2);
             Check(cut == 2 && c1 == c1b && Field1s(c1, "count") == "3" && Field1s(c2, "count") == "2" && Field1s(c2, "seq") == "2" && Field1s(c1, "pc") == "\"WORK\"" &&
                   c1.Contains("\"root\":\"NQ\",\"contract\":\"NQ 12-26\",\"tick\":0.25,\"session\":\"2026-10-06\",\"run\":\"") && c1.Contains("\"sides\":{\"bidAsk\":3,\"tickRule\":0,\"none\":0}") &&
-                  c1.Contains("\"cols\":[\"u\",\"p\",\"v\",\"s\",\"b\",\"a\"],\"ticks\":[[" + Ms(EtToUtc(W(2026, 10, 6, 9, 30))) + ",25000,1,1,null,null],"),
+                  c1.Contains("\"cols\":[\"u\",\"p\",\"v\",\"s\"],\"ticks\":[[" + Ms(EtToUtc(W(2026, 10, 6, 9, 30))) + ",25000,1,1],"),   // review D1: tickFileQuotes off by default: 0.7.x's form
                   "tick chunks: 5 trades at 3 a chunk are 2 chunks; a chunk read again is byte for byte the same (its byte range is kept): " + c1.Substring(0, Math.Min(300, c1.Length)));
             Check(ChartBridgeTicks.SendChunks(null) == 2 && desk.AllTicks().Count == 2 && desk.AllTicks()[0].StartsWith("/api/ticks/chunk {") && ChartBridgeTicks.SendChunks(null) == 0,
                   "tick chunks: both posted to /api/ticks/chunk once; nothing sent again");
