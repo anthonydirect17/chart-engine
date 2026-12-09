@@ -1136,6 +1136,7 @@ trades; 0 when NinjaTrader's was kept, -1 when there was none), `ntTailVolume` a
 NinjaTrader's and rebuilt from trades; null when not compared); and `accounts`: one row per watched account with `name`, `connection` (status),
 `executions`, `orders`, `positions` (counts NinjaTrader holds) and `fillEvents`, `orderEvents`,
 `positionEvents` (events seen). Account names are in this local page; never copy them into reports.
+`heartbeat` (0.8.0: the heartbeat file, see The heartbeat file: the path in use, the last write, the last error).
 `copyGate` (0.6.27, plan step 5: what the PC updater, `nt8/update-pc.ps1`, asks before it copies a new ChartBridge into
 AddOns by itself; counts only, never a name; read only): `listed` (the accounts NinjaTrader lists, Backtest and Playback
 never counted), `notKnown` (every account ChartBridge knows as trading that is not listed and Connected now, listed or
@@ -5695,6 +5696,41 @@ A part that could not be read is `null` (`[]` for agents and fills, `{}` for quo
 body over 4 MB is not sent. 401 or 403: refused, the token file is read again 30 s later. Anything else that fails: down, and
 the same state is sent again at the next tick. `/diag` `legion`: `{"on","url","state","why","lastOk","sent","failed","held"}`
 (never the token; `held` is the held list's count).
+
+### The heartbeat file (0.8.0)
+
+For a watcher on the same PC (ServerWatch on the server, Anthony 2026-12-09: an e-mail when NinjaTrader is closed, sits at its
+sign-in window, or a connection drops, after 5 minutes). NinjaTrader needs a sign-in by hand after a crash or a restart, and no
+add-on runs at its sign-in window, so the file is written only while ChartBridge runs inside a signed-in NinjaTrader.
+
+Every 60 s (the first at once when ChartBridge starts), one small JSON file, written whole to `<file>.tmp` in the same folder
+and then put in place with `File.Replace` (`File.Move` the first time), so a reader never sees half a file:
+
+```
+{"format":"chartbridge.heartbeat/1","at":<UTC ms>,"version":"0.8.0",
+ "connections":[{"name":"<the connection's name as set in NinjaTrader>","status":"connected"}]}
+```
+
+- `connections`: every connection in NinjaTrader's list (`Connection.Connections`), sorted by name, at most 50. `name` is
+  the connection's own name (`Connection.Options.Name`, cut to 64 characters; `null` when it cannot be read). Connection
+  names only: never an account, a user name, a password or anything from the account list.
+- `status`: NinjaTrader's connection status in lower case: `connected`, `connecting`, `connectionlost`, `disconnecting` or
+  `disconnected` (`unknown` when it cannot be read). Anything but `connected` is not connected. A connection NinjaTrader has
+  taken out of its list is not in the file at all, so a reader checks the names it expects.
+- `at`: ChartBridge's clock (UTC ms) at the write. A reader judges staleness by `at` (or the file's time).
+
+**Stale means down.** A file older than a few minutes (or missing) means NinjaTrader is not running, sits at its sign-in
+window, or ChartBridge did not start. ChartBridge writes nothing when it stops: the last file stays and goes stale.
+
+**Where.** By default `<NinjaTrader's user data folder>\ChartBridge\heartbeat.json` (NinjaTrader's own
+`NinjaTrader.Core.Globals.UserDataDir`, normally `Documents\NinjaTrader 8\`, beside `config.txt`). config.txt:
+`heartbeatFile = <full path>` moves it (a drive letter or a share; its folder is made when missing; anything else is said in the
+Output window and the default is used); `heartbeatFile = off` turns it off (no timer, one Output line).
+
+**Errors** never stop ChartBridge: a failed write is said once in the Output window, and once more when a write works again;
+the next try is 60 s later. `/diag` `heartbeat`: `{"on","path","everySec","running","lastWrite","lastError","writes","failures"}`
+(`path` the file in use, `null` when off; `lastWrite` UTC ms or `null`; `lastError` `null` after a good write). Read only: no
+order, no order path change; the feed to Legion is unchanged.
 
 ### The reset build's order path: the early close flat, the expected position and the held list (0.8.0)
 

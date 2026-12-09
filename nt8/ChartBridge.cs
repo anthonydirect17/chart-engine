@@ -131,6 +131,9 @@ namespace NinjaTrader.NinjaScript.AddOns
         //                                 (the tick file to The Desk, on with bars = on; see ChartBridgeTicks.cs)
         //   tickFileRoots = NQ, ES        (0.8.0: the roots whose trades the tick file captures, each contract its own file; default NQ)
         //   tickFileMorning = off         (0.8.0: no weekday morning catch-up of the tick file's final pull; default on)
+        //   heartbeatFile = off           (0.8.0: the heartbeat file a watcher on this PC reads, written every 60 s while ChartBridge
+        //                                  runs; default ChartBridge\heartbeat.json in this folder; a full path moves it; see
+        //                                  ChartBridgeHeartbeat below)
         //   bars1s, bars1sRoots           (0.6.9 to 0.6.14: the 1 second pull; retired in 0.6.15, the NQ tick file is the one source:
         //                                  such a line does nothing, one Output line per such config line; see ChartBridgeBars.cs)
         //   bot = off, botRoot, botLibrary (0.4.0: the bot channel, on by default, on the account chosen on the Bot tab; see ChartBridgeBot.cs)
@@ -151,6 +154,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             ChartBridgeStops.ResetConfig();   // 0.6.6: the stop record follows postFills unless config.txt has postStops
             ChartBridgeOrderRecord.ResetConfig();   // 0.6.9: the order record follows postFills unless config.txt has postOrders
             ChartBridgeLegion.ResetConfig();   // 0.8.0: the feed to Legion, off unless config.txt names legion
+            ChartBridgeHeartbeat.ResetConfig();   // 0.8.0: the heartbeat file, on at its default path unless config.txt says otherwise
             ChartBridgeSwitches.Reset();   // 0.4.0 accounts: the v3 switches, all ON unless config.txt turns one off (Anthony 2026-10-07)
             ChartBridgeCopier.ResetConfig();   // 0.4.0 copier:
             ChartBridgeBot.ResetConfig();   // 0.4.0 bot: on by default
@@ -178,6 +182,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 else if (key.StartsWith("contract.")) ContractOverride[key.Substring(9).Trim().ToUpperInvariant()] = val;
                 else if (ChartBridgeStops.ReadConfig(key, val)) { }   // 0.6.6: postStops = true|false (ChartBridgeStops.cs)
                 else if (ChartBridgeOrderRecord.ReadConfig(key, val)) { }   // 0.6.9: postOrders = true|false (ChartBridgeOrderRecord.cs)
+                else if (ChartBridgeHeartbeat.ReadConfig(key, val)) { }   // 0.8.0: heartbeatFile = <full path> | off
                 else if (ChartBridgeLegion.ReadConfig(key, val)) { }   // 0.8.0: legion = http://<server>:8861, legionTokenFile (ChartBridgeLegion.cs)
                 else if (ChartBridgeVoice.ReadConfig(key, val)) { }   // 0.6.22: voice = on|off (off by default), voiceFolder
                 else if (key == "postFills") PostFills = val.Equals("true", StringComparison.OrdinalIgnoreCase) || val == "1";
@@ -2725,6 +2730,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     StartListening(cts.Token, 0);
                     ChartBridgeBars.Start();   // daily bars to The Desk, when bars = on (its own low-priority thread)
                     ChartBridgeTicks.Start();  // the NQ tick file, when bars = on and not tickFile = off (two low-priority threads of its own)
+                    ChartBridgeHeartbeat.Start();   // 0.8.0: the heartbeat file, now and every 60 s on a pool thread (heartbeatFile = off: nothing)
                     if (!ChartBridgeLegion.BotsOnly) ChartBridgeCopier.Start();   // 0.4.0 copier: when copier = on (its own thread and 1 s timer); starts stood down. 0.8.0: never on a botsOnly PC (the review: its off message is refused there, so it never starts)
                     try { ChartBridgeBranches.Poll(); } catch (Exception ex) { Log("daily reset error: " + ex.Message); }   // 0.6.3 (audit C1): a 17:00 ET reset missed while off runs now, once every branch is loaded
                     ChartBridgeClock.Start();    // 0.5.6: this PC's clock against a time server, every 5 minutes on its own thread (measures only)
@@ -2737,6 +2743,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     try { if (pollTimer != null) pollTimer.Dispose(); } catch (Exception) { }
                     try { if (htfTimer != null) htfTimer.Dispose(); } catch (Exception) { }
                     accountTimer = null; pollTimer = null; htfTimer = null;
+                    ChartBridgeHeartbeat.Stop();   // 0.8.0
                     ChartBridgeAccounts.Stop();   // 0.4.0 accounts
                     ChartBridgeCopier.Stop();   // 0.4.0 copier:
                     Unwatch();
@@ -2757,6 +2764,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 ChartBridgeTicks.Stop();    // the NQ tick file: capture off, its threads end, a post in flight aborted
                 ChartBridgeCopier.Stop();   // 0.4.0 copier:
                 ChartBridgeClock.Stop();    // 0.5.6: the time check
+                ChartBridgeHeartbeat.Stop();   // 0.8.0: no more writes; the file goes stale, as it should
                 try { if (accountTimer != null) accountTimer.Dispose(); } catch (Exception) { }
                 accountTimer = null;
                 try { if (pollTimer != null) pollTimer.Dispose(); } catch (Exception) { }
@@ -6754,6 +6762,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             b.Append(",\"stops\":").Append(ChartBridgeStops.DiagJson());   // 0.6.6: the stop record to The Desk
             b.Append(",\"orderRecord\":").Append(ChartBridgeOrderRecord.DiagJson());   // 0.6.9: the order record to The Desk, and the decision ids
             b.Append(",\"legion\":").Append(ChartBridgeLegion.DiagJson());   // 0.8.0: the feed to Legion (its state, never the token)
+            b.Append(",\"heartbeat\":").Append(ChartBridgeHeartbeat.DiagJson());   // 0.8.0: the heartbeat file (the path in use, the last write, the last error)
             b.Append(",\"bars\":").Append(ChartBridgeBars.DiagJson());   // 0.3.6: daily 1-minute bars to The Desk
             b.Append(",\"tickFile\":").Append(ChartBridgeTicks.DiagJson());   // the NQ tick file to The Desk (ChartBridgeTicks.cs)
             b.Append(",\"seams\":").Append(SeamsJson());   // 0.3.3: where each load's backfill met the live trades
@@ -7280,6 +7289,191 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (!done) ChartBridgeServer.Log("voice: " + call + " did not finish within " + (PlayTimeoutMs / 1000) + " s: dropped");
         }
     }
+
+    // ------------------------------------------------------------------ 0.8.0: the heartbeat file
+    // NinjaTrader on the server needs a sign-in by hand after a crash or a restart, and at its sign-in window no add-on runs. So
+    // while ChartBridge is loaded (NinjaTrader is signed in), every 60 s, it writes a small file a watcher on the same PC reads
+    // (ServerWatch: an e-mail when it goes stale or a connection is not connected; Anthony 2026-12-09). A stale file means
+    // NinjaTrader is not running, sits at its sign-in window, or ChartBridge did not start.
+    //   {"format":"chartbridge.heartbeat/1","at":<UTC ms>,"version":"0.8.0",
+    //    "connections":[{"name":"<the connection's name in NinjaTrader>","status":"connected"}]}
+    // status is NinjaTrader's ConnectionStatus in lower case: connected, connecting, connectionlost, disconnecting, disconnected
+    // ("unknown" when it cannot be read). Connection names only (NinjaTrader's Connection.Options.Name, read by name): never an
+    // account, a user name, a password or anything from the account list. Sorted by name, at most MaxConnections.
+    // Written whole to <file>.tmp beside it, then put in place with File.Replace (File.Move the first time), so a reader never
+    // sees half a file. config.txt: heartbeatFile = <full path> or off; the default is <NinjaTrader's user data folder>\ChartBridge\
+    // heartbeat.json (NinjaTrader.Core.Globals.UserDataDir). A failed write is said once in the Output window (and once more
+    // when a write works again), never thrown: ChartBridge carries on. Never an order, never the order path.
+    public static class ChartBridgeHeartbeat
+    {
+        public const string Format = "chartbridge.heartbeat/1", FileName = "heartbeat.json";
+        public const int EveryMs = 60000, MaxConnections = 50, MaxNameLength = 64;
+        public static Func<double> NowMs = ChartBridgeTime.NowUtcMs;
+        private static readonly object Sync = new object();
+        private static System.Threading.Timer timer;
+        private static int writing;
+        private static string configured;   // null: the default path; "": off; else the full path config.txt named
+        private static double lastWriteMs = double.NaN;
+        private static string lastError;     // the last write's error; null after a good one
+        private static long writes, failures;
+
+        // ---------------------------------------------------------- config.txt: heartbeatFile = <full path> | off
+        public static void ResetConfig() { lock (Sync) configured = null; }
+        public static bool ReadConfig(string key, string val)
+        {
+            if (key != "heartbeatFile") return false;
+            string v = (val ?? "").Trim().Trim('"').Trim();
+            string chosen;
+            if (v.Equals("off", StringComparison.OrdinalIgnoreCase)) chosen = "";
+            else if (v.Length == 0) chosen = null;
+            else if (FullFilePath(v)) chosen = v;
+            else
+            {
+                chosen = null;
+                ChartBridgeServer.Log("config.txt: heartbeatFile must be a full path to a file, or off; the default " + DefaultPath + " is used");
+            }
+            lock (Sync) configured = chosen;
+            return true;
+        }
+
+        private static bool FullFilePath(string v)
+        {
+            try
+            {
+                if (!Path.IsPathRooted(v) || v.EndsWith("\\") || v.EndsWith("/")) return false;
+                if (v.IndexOfAny(Path.GetInvalidPathChars()) >= 0) return false;
+                string full = Path.GetFullPath(v), name = Path.GetFileName(full), dir = Path.GetDirectoryName(full);
+                if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(dir)) return false;
+                if (Path.DirectorySeparatorChar == '\\' && !(v.Length > 2 && char.IsLetter(v[0]) && v[1] == ':' && (v[2] == '\\' || v[2] == '/')) && !v.StartsWith("\\\\")) return false;   // Windows: a drive letter or a share, never "\x"
+                return true;
+            }
+            catch (Exception) { return false; }
+        }
+
+        public static string DefaultPath { get { return Path.Combine(ChartBridgeConfig.Folder, FileName); } }
+        // The file in use; null when heartbeatFile = off.
+        public static string FilePath { get { string c; lock (Sync) c = configured; return c == null ? DefaultPath : c.Length == 0 ? null : c; } }
+        public static bool On { get { return FilePath != null; } }
+
+        // ---------------------------------------------------------- start and stop (ChartBridgeServer.Start and Stop)
+        public static void Start()
+        {
+            Stop();
+            lock (Sync) { lastWriteMs = double.NaN; lastError = null; writes = 0; failures = 0; }
+            if (!On) { ChartBridgeServer.Log("heartbeat file is off (heartbeatFile = off in config.txt)"); return; }
+            lock (Sync) timer = new System.Threading.Timer(delegate { try { WriteNow(); } catch (Exception) { } }, null, 0, EveryMs);   // the first write at once, on a pool thread, then every 60 s
+        }
+
+        public static void Stop()
+        {
+            System.Threading.Timer t;
+            lock (Sync) { t = timer; timer = null; }
+            try { if (t != null) t.Dispose(); } catch (Exception) { }
+        }
+
+        public static bool Running { get { lock (Sync) return timer != null; } }
+
+        // ---------------------------------------------------------- one write
+        // True when the file was written. Never throws. One write at a time: a tick that finds one running does nothing.
+        public static bool WriteNow()
+        {
+            if (Interlocked.CompareExchange(ref writing, 1, 0) != 0) return false;
+            try
+            {
+                string file = FilePath;
+                if (file == null) return false;
+                string error = null;
+                double at = double.NaN;
+                try
+                {
+                    at = Math.Floor(NowMs());
+                    string json = Json(at, ChartBridgeServer.Version, Connections());
+                    string dir = Path.GetDirectoryName(Path.GetFullPath(file));
+                    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                    string tmp = file + ".tmp";
+                    File.WriteAllText(tmp, json, new UTF8Encoding(false));
+                    if (File.Exists(file)) File.Replace(tmp, file, null);
+                    else File.Move(tmp, file);
+                }
+                catch (Exception ex) { error = ex.GetType().Name + ": " + ex.Message; }
+                bool sayFail = false, sayBack = false;
+                lock (Sync)
+                {
+                    if (error == null) { sayBack = lastError != null; lastError = null; lastWriteMs = at; writes++; }
+                    else { sayFail = lastError == null; lastError = error; failures++; }
+                }
+                if (sayFail) ChartBridgeServer.Log("heartbeat file could not be written (" + error + "); ChartBridge carries on and tries again every " + (EveryMs / 1000) + " s, said once");
+                if (sayBack) ChartBridgeServer.Log("heartbeat file written again");
+                return error == null;
+            }
+            catch (Exception) { return false; }
+            finally { Interlocked.Exchange(ref writing, 0); }
+        }
+
+        // NinjaTrader's connections: { name, status } each, sorted by name. A connection whose name cannot be read has a null name.
+        public static List<string[]> Connections()
+        {
+            List<string[]> list = new List<string[]>();
+            try
+            {
+                lock (Connection.Connections)
+                    foreach (Connection c in Connection.Connections)
+                    {
+                        if (c == null) continue;
+                        list.Add(new[] { NameOf(c), StatusOf(c) });
+                        if (list.Count >= MaxConnections) break;
+                    }
+            }
+            catch (Exception) { }
+            return list.OrderBy(x => x[0] ?? "", StringComparer.Ordinal).ToList();
+        }
+
+        // Connection.Options.Name, read by name (so a NinjaTrader without it still compiles); nothing else of Options is read.
+        private static string NameOf(Connection c)
+        {
+            try
+            {
+                PropertyInfo op = c.GetType().GetProperty("Options");
+                object o = op != null ? op.GetValue(c, null) : null;
+                PropertyInfo np = o != null ? o.GetType().GetProperty("Name") : null;
+                string n = np != null ? np.GetValue(o, null) as string : null;
+                if (n == null) return null;
+                n = n.Trim();
+                return n.Length > MaxNameLength ? n.Substring(0, MaxNameLength) : n;
+            }
+            catch (Exception) { return null; }
+        }
+
+        private static string StatusOf(Connection c)
+        {
+            try { return c.Status.ToString().ToLowerInvariant(); } catch (Exception) { return "unknown"; }
+        }
+
+        public static string Json(double at, string version, List<string[]> connections)
+        {
+            StringBuilder b = new StringBuilder("{\"format\":");
+            b.Append(CbJson.Str(Format)).Append(",\"at\":").Append(at.ToString("0", CultureInfo.InvariantCulture));
+            b.Append(",\"version\":").Append(CbJson.Str(version)).Append(",\"connections\":[");
+            for (int i = 0; i < connections.Count; i++)
+            {
+                if (i > 0) b.Append(',');
+                b.Append("{\"name\":").Append(CbJson.Str(connections[i][0])).Append(",\"status\":").Append(CbJson.Str(connections[i][1])).Append('}');
+            }
+            return b.Append("]}").ToString();
+        }
+
+        // /diag heartbeat: on, the file in use, the last good write (UTC ms), the last error, counts since this start.
+        public static string DiagJson()
+        {
+            string file = FilePath;
+            lock (Sync)
+                return "{\"on\":" + (file != null ? "true" : "false") + ",\"path\":" + CbJson.Str(file) + ",\"everySec\":" + (EveryMs / 1000).ToString(CultureInfo.InvariantCulture) +
+                       ",\"running\":" + (timer != null ? "true" : "false") +
+                       ",\"lastWrite\":" + (double.IsNaN(lastWriteMs) ? "null" : lastWriteMs.ToString("0", CultureInfo.InvariantCulture)) +
+                       ",\"lastError\":" + CbJson.Str(lastError) + ",\"writes\":" + writes.ToString(CultureInfo.InvariantCulture) + ",\"failures\":" + failures.ToString(CultureInfo.InvariantCulture) + "}";
+        }
+    }
+    // ------------------------------------------------------------------ end of the heartbeat file
 
     // ------------------------------------------------------------------ 0.5.6: this PC's clock against a time server (build list #77)
     // The page's feed delay is ChartBridge's receipt of a trade (rx, this PC's clock through ChartBridgeTime.NowUtcMs) minus the
