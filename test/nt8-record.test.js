@@ -425,7 +425,7 @@ test('0.8.0: the feed to Legion and its commands: every add-on file but ChartBri
     // the reset build's items 10 to 12 (bc9a0ae8... before them): the early close flat (ForSession), the runner's expected
     // position (a flag only) and an agent's ceiling and cap holds on Legion's held list (nt8/check/OrderPathHarness.cs,
     // test/nt8-early-close.test.js). Nothing else changed in them.
-    'ChartBridgeAgents.cs': 'c6abf8e254d81f969a7e6cf7851bcb54c86ea032bf75393c04d6f26ecdf3363a',
+    'ChartBridgeAgents.cs': '7c59244492401de60117038d675644fcc7e13ffa191b7d05e421f2527cbcec0d',   // 2026-12-09: the size0 comment only (review C3)
     'ChartBridgeBars.cs': '7a9de59769499d804767461f67f8442c7a44a04b8b8bfae8cf6f4879b5186664',
     'ChartBridgeBot.cs': '22cf279f67321db64029c8b647c913674cfc208809aac48f5b96911998d8777b',   // 0.8.0: HardCeiling read as BotCeiling (the same 2 and 20), nothing else
     'ChartBridgeCopier.cs': '72e1782b10e6689de51cd2f39535c0791347ec363ffbca6dcf0d6fd83fe00412',
