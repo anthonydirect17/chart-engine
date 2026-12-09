@@ -301,6 +301,6 @@ test('1.66.0: a chart panel keeps its own drawing layers in the layout (cleaned)
   const js = fs.readFileSync(path.join(__dirname, '..', 'live/workspace.js'), 'utf8');
   assert.match(js, /else if \(b\.dataset\.do === 'levels' && v\.pane\.openLevels\) v\.pane\.openLevels\(\);/);
   assert.match(js, /drawLayers: p\.drawLayers, onDrawLayers: dl => \{ if \(dl\) p\.drawLayers = dl; else delete p\.drawLayers; save\(\); \}/);
-  assert.deepStrictEqual(html.match(/data-ring="[a-z]+"/g), ['data-ring="trend"', 'data-ring="hline"', 'data-ring="clear"', 'data-ring="zone"', 'data-ring="sets"'], 'the ring keeps its four tools; 1.66.1: Sets in its middle');
+  assert.deepStrictEqual(html.match(/data-ring="[a-z]+"/g), ['data-ring="trend"', 'data-ring="hline"', 'data-ring="clear"', 'data-ring="zone"', 'data-ring="profile"', 'data-ring="sets"'], 'the ring keeps its four tools; 1.66.1: Sets in its middle; the reset build, item 13c: Profile at its top left');
   assert.match(js, /if \(what === 'sets'\) \{ if \(r\.v\.pane\.openSets\) r\.v\.pane\.openSets\(\); return; \}/);
 });

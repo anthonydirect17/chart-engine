@@ -569,6 +569,23 @@ countdown 400 10px). IBM Plex Sans Condensed 600 10px for level names. Legend te
   selected or being drawn) with a crisp 1 device pixel edge at 85%, above the grid and the profile, behind the volume bars,
   levels and candles; its four corners get the drawings' handles when selected. A corner resizes it, an edge moves it (the
   inside only once it is selected, so a pan over a big zone stays a pan); Delete removes it; saved with the chart's drawings.
+- **Profile, the move profile (the reset build, item 13c; Anthony 2026-12-08, the mockup approved):** a drag across a move
+  (or a click at each end) picks whole bars; only the time span counts, every price inside it does. Drawn on that chart only:
+  the volume at each price as a histogram from the span's left edge, the POC row `MOVE_WIDTH` (45%) of the span's width, one
+  row a tick (rows under a pixel share it as in the volume profile, `profileRects`), behind the candles: the POC row bright
+  gold `#E2C687` at 85%, the value area rows gold `#C9A55C` at 55%, the rest grey `#6B665C` at 50%. Over the candles: the
+  POC a solid 1.5 px `#E2C687` line across the span; the 70% value area's high and low 1 px `#C9A55C` lines dashed 5/4 at
+  90%; tags "POC 25,251.75", "VAH ...", "VAL ..." (mono 500 10px) at the span's right edge on a 15 px dark pill (`#111114`
+  at 92%, the POC's border and text gold, the others a `#3C321E` border and `#ECE9E2` text), pushed apart where they meet.
+  The tag box above the span (under its low where the plot has no room above; at the left of the span): `#111114` at 95%,
+  radius 6, a `#3C321E` border and a gold hairline along its top, "MOVE PROFILE" (Plex Sans Condensed 600 11px, `#E2C687`),
+  then in mono 500 10.5px the span's times in New York ("Tue 8 Dec 09:30 to 11:45 ET", `#A6A196`), "Move 80.00 pts, high
+  ..., low ...", "POC ...   VA ... to ...", "87,196 contracts" with EXACT (`#E2C687`) or ESTIMATED (`#E8B85C`) at its right,
+  and an x at the top right (`#A6A196`, gold under the mouse) that clears it. Value area: from the POC, the larger of the two
+  neighbouring rows a row a step, a tie up, to 70% of the volume (`util.moveProfile`). One at a time; Escape, its x or a new
+  one clears it; never a drawing, never saved, never on another chart, gone on reload. ESTIMATED: the 1 minute bars, each
+  minute's volume spread evenly over its high to low in ticks (`util.moveRows`); EXACT only from the page's answer for the
+  whole span (`setMoveSource`'s `exact`).
 - **Day labels (1.15.0, a host's charts):** a session's day label closer than 70 px to the last one drawn keeps its divider
   and leaves out its text (4h and 1h bars no longer print days over each other).
 
@@ -643,7 +660,8 @@ countdown 400 10px). IBM Plex Sans Condensed 600 10px for level names. Legend te
 - **The drawing ring (1.15.0, the workspace, Anthony):** a middle-click (no modifier) on a chart's plot opens four 32 px round
   tools 40 px around the pointer, on the menus' ground and border (`#0F141C`, `#3B2A6B`, the accent tint and `#7B5CFF` border
   on hover): Trend line (top), Price line (right), Clear this chart (bottom), Zone (left), and a 6 px accent dot at the
-  centre. Moved in to stay inside the plot; fixed, never scrolling. A tool arms on that chart, draws one drawing and goes
+  centre. The reset build, item 13c: Profile (the move profile) in the top left corner of the ring, clear of Trend line and
+  Zone. Moved in to stay inside the plot; fixed, never scrolling. A tool arms on that chart, draws one drawing and goes
   off; Escape takes back the ring, an armed tool or a drawing half made; a click outside closes it; the focus goes back to
   the page. The middle button never places, moves or cancels an order, and its press is kept from the browser over the
   charts (no auto-scroll). While a tool is armed a Shift or Ctrl click is an order click as with none. The small menu (⋯)

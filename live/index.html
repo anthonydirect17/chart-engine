@@ -81,6 +81,8 @@
     <span class="pr-tabs" id="wsPrGroup" role="group" aria-label="Bot">
       <span class="ws-tabslot" id="wsTabSlot"></span>
     </span>
+    <!-- the reset build, item 13b: the Flow panel (flow.html), read only, in its own window -->
+    <a class="ws-btn" id="wsFlow" href="flow.html" target="flow" title="Flow: value areas, naked POCs, who is in control and where size traded, on a live chart in its own window">Flow</a>
   </span>
   <!-- 1.34.0 (Anthony 2026-10-20): Save these screens / Open my screens (live/screens.js) -->
   <button type="button" class="ws-btn ws-gear ws-scrbtn" id="wsScreens" aria-label="Screens" title="Screens" aria-haspopup="dialog" aria-expanded="false" aria-controls="wsScreensPop"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><rect x="1.5" y="2.5" width="9" height="6.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="5.5" y="6.5" width="9" height="6.5" rx="1" fill="var(--ws-field)" stroke="currentColor" stroke-width="1.3"/></svg></button>
@@ -156,6 +158,8 @@
   <button type="button" role="menuitem" class="ring-right" data-ring="hline" title="Price line: click a price" aria-label="Price line"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M14 7.5 17 10l-3 2.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg></button>
   <button type="button" role="menuitem" class="ring-bottom" data-ring="clear" title="Clear this chart's drawings" aria-label="Clear this chart's drawings"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5.5 6.5h9M8 6.5V5h4v1.5M7 6.5l.7 9h4.6l.7-9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button>
   <button type="button" role="menuitem" class="ring-left" data-ring="zone" title="Zone: click two corners or drag" aria-label="Zone"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="6" width="12" height="8" rx="1" fill="currentColor" fill-opacity=".22" stroke="currentColor" stroke-width="1.4"/></svg></button>
+  <!-- the reset build, item 13c: Profile, a move's volume at each price (top left, between Trend line and Zone) -->
+  <button type="button" role="menuitem" class="ring-tl" data-ring="profile" title="Profile: drag across a move for its volume at each price, POC and value area" aria-label="Profile"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3v14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><rect x="4.5" y="4.5" width="5" height="2.2" rx=".5" fill="currentColor" fill-opacity=".55"/><rect x="4.5" y="7.9" width="9" height="2.2" rx=".5" fill="currentColor"/><rect x="4.5" y="11.3" width="6.5" height="2.2" rx=".5" fill="currentColor" fill-opacity=".55"/><rect x="4.5" y="14.5" width="3" height="1.8" rx=".5" fill="currentColor" fill-opacity=".4"/></svg></button>
   <!-- 1.66.0: the middle of the ring: My levels for THIS chart (the market's drawings, their style, this chart's layers) -->
   <button type="button" role="menuitem" class="ring-mid" data-ring="sets" title="Sets: which sets of drawings this chart shows" aria-label="Sets"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 6h10M5 10h10M5 14h6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
 </div>

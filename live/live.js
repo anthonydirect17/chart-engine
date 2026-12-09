@@ -1267,6 +1267,11 @@ function prefixedStorage(storage, prefix) {
  *   onColors       called after the Colors panel or an indicator gear changed a color (the host refreshes its other charts).
  *   compact        true: for a small panel. The legend is at most 2 lines (no source line, no LIVE pill, no bar time; the
  *                  prices by importance) and the status line shows only while it carries a note (no delays, fps, ticks).
+ *   moveExact      the reset build, item 13c (the Profile tool): fn({ root, from, to, tick }) -> { whole: true, rows:
+ *                  [[price, volume], ...] } or a Promise of it, the volume at each price for the span [from, to) (bar time)
+ *                  when the page can answer for the whole span (ChartBridge's per minute session table); the profile then
+ *                  says EXACT. Left out, or any other answer: ESTIMATED from the chart's 1 minute bars (the engine's
+ *                  setMoveSource, README "Move profile").
  * The returned object then also has setView(view), view(), refreshSettings() (Glide and Range style read again from
  * storage), refreshColors() (the colors read again from storage), `indicators` and `colors` (the Indicators and Colors
  * elements, for a host to place).
@@ -1410,6 +1415,13 @@ function mount(container, options) {
     motion: GLIDE[S.glide], clock: etNow, theme: chartIndColors(),
   });
   chart.setStudies(LP.studiesOf(S.options));                     // 1.34.0: the studies' lengths and levels, per pane
+  /* the reset build, item 13c: the Profile tool's volume (the tool itself: the workspace's ring, or a host's
+     chart.setTool('profile'); a mounted chart's own toolbar has no room for it on one line at 1920 wide). ESTIMATED from this instrument's 1 minute bars (whatever the
+     chart's bars); EXACT only through the host's moveExact, for the instrument shown */
+  chart.setMoveSource({
+    minutes: () => (D.m1 ? D.m1.bars : null),
+    exact: typeof opt.moveExact === 'function' ? span => { const root = D.root; return root ? opt.moveExact(Object.assign({ root }, span)) : null; } : null,
+  });
   { const raw = chart.setLayers; chart.setLayers = partial => raw(maskLayers(partial)); }   // every change goes through the mask
   /* the layers as the indicators say, through the mask (a change of bars) */
   const remask = () => chart.setLayers({ volume: !!S.layers.volume, vwap: !!S.layers.vwap, levels: !!S.layers.levels, ib: !!S.layers.levels, vp: !!S.layers.vp, delta: !!S.layers.delta,
@@ -1479,6 +1491,7 @@ function mount(container, options) {
      bars, levels, profile, delta and order lines stay drawn until the new history is in, then rebuild swaps them in one
      frame; nothing blanks */
   function resetData(root, keep) {
+    if (D.root !== root) chart.clearMoveProfile();             // the reset build, item 13c: a move profile belongs to its market
     D.root = root; D.name = root; D.ready = false; D.hist = []; D.ticks = new BB.TickStore(); D.m1 = null; D.cur = null; D.day = null; D.trimmed = false;
     D.lv = []; D.lvSrc = null; D.ib = null; D.ibKey = ''; D.on = null; D.onKey = ''; ibNote(null);
     D.vp = null; D.liveFrom = null; if (!keep) chart.setProfile(null); vpNote();

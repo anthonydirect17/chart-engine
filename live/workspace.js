@@ -3209,14 +3209,16 @@ $('wsMore').addEventListener('click', e => {
 });
 
 /* ---------------- the drawing ring (1.15.0, Anthony): a middle-click (no modifier) on a chart's plot opens four tools around
-   the pointer: Trend line (top), Price line (right), Clear this chart (bottom), Zone (left); 1.66.0: My levels in the middle
+   the pointer: Trend line (top), Price line (right), Clear this chart (bottom), Zone (left); 1.66.0: My levels in the middle;
+   the reset build, item 13c: Profile (top left), a move's volume at each price, never a drawing
    (this chart's list, styles and own layer switches). A click arms the tool on THAT
    chart; the armed tool draws one drawing, then is off. A click outside or Escape closes the ring; Escape also takes back
    an armed tool or a drawing half made, on any chart. The middle button never places, moves or cancels an order, and its
    press is kept from the browser over the charts (no Windows auto-scroll). The ring is fixed, never scrolls, stays inside
    the chart (moved in from an edge), and gives the focus back to the page so the hotkeys work at once. */
 const RING_R = 40, RING_BTN = 32, RING_HALF = RING_R + RING_BTN / 2 + 2;
-const RING_NAMES = { trend: 'Trend line: click two points or drag', hline: 'Price line: click a price', zone: 'Zone: click two corners or drag' };
+const RING_NAMES = { trend: 'Trend line: click two points or drag', hline: 'Price line: click a price', zone: 'Zone: click two corners or drag',
+  profile: 'Profile: drag across a move (this chart only, never saved; Escape or its x clears it)' };   // the reset build, item 13c
 let ring = null;                                         // { v } while the ring is open
 const chartOf = el => { const p = el && el.closest ? el.closest('.ws-panel.chart') : null, v = p ? views.get(p.dataset.id) : null; return v && v.pane ? v : null; };
 function plotRect(v) {

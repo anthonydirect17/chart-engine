@@ -174,6 +174,66 @@ first, then this ChartBridge.
   NQ's never; `TicksOtherLane`), each contract's final pull through the gate (one waiting never holding the other), the morning switch (pure, through the pull, and turned off while a pull waits at
   the gate). `BarsHarness` and `test/nt8-ticks.test.js` brought up to the new raw line, chunk and gate.
 
+### The Flow panel (the reset build, item 13b; Anthony 2026-12-08)
+
+Anthony, 2026-12-08: "map flows a little bit better": its own panel on the chart page, live, a 15 minute chart by default
+(5 minutes, 1 hour and 4 hours one click away), full sessions. `live/flow.html` (the workspace's new **Flow** link, or
+http://localhost:8765/flow.html), `live/flow.js`, `live/flow.css`, the pure part `live/flow-core.js`.
+
+- **On the chart,** over the candles: each full session's (18:00 to 17:00 ET) value area (70% of its volume) and POC; the
+  naked POCs (a finished session's POC no later session has traded at) dashed to the right edge with their price; where size
+  traded this session (each half hour's heaviest price, as circles by volume); the 60 and 240 minute boxes.
+- **Beside it,** five readouts: value migration (each session's value against the one before: higher, lower, overlap higher
+  or lower, inside, outside), who is in control (buying less selling over the last 15 minutes, the last hour and the session,
+  and the last change of hands), the naked POCs with their distance from the last price, where size traded (and the session's
+  largest single trades), and the boxes (above, below or inside, and where in them).
+- **Its data is ChartBridge's own, exact:** the session table (0.3.5) and its live trades, the last 5 sessions' tables
+  (`weekProfile`, 0.3.7, never a NinjaTrader request), the delta table (0.6.25) and the 1 minute bars. A session ChartBridge
+  holds no table for says "no table", a partial one says so, and a naked POC behind either is "could not tell", never guessed.
+  Who is in control is this session's only: ChartBridge keeps buying and selling for the running session.
+- **Read only:** the shared feed (`live/feed.js`) lets a panel send `weekProfile` (its own keys only, `weekProfileOf`) beside
+  subscribe, ping and htf; the panel sends it on the instrument's one socket. A chart (`live/live.js`) still sends only
+  subscribe, ping and htf.
+- **The chart page's colors** (Anthony 2026-12-08: the same as the rest): the Flow chart reads the chart page's saved candle
+  colors, background and indicator colors (the workspace's storage keys; its own pane for indicators and drawings), and a
+  change made in another window reaches it at once.
+- **The engine:** `plotBox()`, the plot's size as last drawn (read only), so the panel draws inside the candles' area.
+- Tests: `test/flow.test.js` (the value area, the sessions, migration, naked POCs, control, size, the boxes, read only, the
+  words), `npm run smoke:flow` (the page against the fake bridge: the PIN, the five readouts, the drawing, read only, one
+  socket, the chart page's colors, the bars switch; screenshots `flow-15m`, `flow-1h`).
+
+### The Profile tool: measuring a move (the reset build, item 13c; Anthony 2026-12-08)
+
+Anthony, 2026-12-08 (Bot-Lab plan item 13c, the mockup: "yes looks good"): a Profile drawing tool for measuring a move.
+
+- **In the drawing ring** (middle-click a chart: Profile in its top left corner, beside Trend line, Price line and Zone), or
+  `chart.setTool('profile')` on any host. A drag across the move (or a click at each end) picks whole bars; only the time
+  span matters, every price inside it counts.
+- **What it draws** (CHART_STYLE.md, Drawing, "Profile"): the volume at each price as a histogram from the span's left edge
+  (the POC row 45% of the span's width; the POC row bright gold `#E2C687`, the value area rows gold, the rest grey), behind
+  the candles; over them the POC as a solid gold line across the span, the 70% value area's high and low dashed, tags
+  "POC 25,251.75", "VAH ...", "VAL ..." at the span's right edge on a dark pill, and a tag box above the span (under it where
+  there is no room above): MOVE PROFILE, the span's times in New York, the move in points (high to low), the POC and value
+  area, the contracts, EXACT or ESTIMATED, and an x that clears it. Value area: from the POC, the larger neighbouring row a
+  step (a tie up) until 70% of the volume.
+- **Temporary:** one at a time on that chart; Escape, its x or drawing a new one clears it. It is never a drawing: not in
+  `getDrawings()`, never on `'drawings'`, so never saved to The Desk, never on another chart (not part of
+  `live/drawings.js`'s shared drawings), gone on reload. A change of instrument clears it.
+- **Its volume:** ESTIMATED from the chart's 1 minute bars, each minute's volume spread evenly over its high to low in ticks,
+  on any loaded span (else from the chart's own bars, where the 1 minute bars do not reach back that far: a 4 hour, daily or
+  weekly chart's older bars). EXACT through a hook, `setMoveSource({ exact })` (the mount's `moveExact({ root, from, to,
+  tick })`): when it answers `{ whole: true, rows: [[price, volume], ...] }` for the whole span (sync or a Promise), the
+  profile uses it and says EXACT; any other answer keeps the estimate and says ESTIMATED. Nothing provides it yet: it is the
+  seam for ChartBridge 0.8.0's per minute session table (README, "Move profile").
+- **The engine:** `setTool('profile')`, `moveProfile()`, `clearMoveProfile()`, `on('moveProfile')`, `setMoveSource({ minutes,
+  exact })`, `moveProfileBox()` (for tests); the pure parts `util.moveRows` and `util.moveProfile`. Still one dependency-free
+  file. A mounted chart's own toolbar has no Profile button: with it the toolbar wraps at 1920 wide (`npm run
+  smoke:noscroll`), so the tool is in the ring, where the workspace's drawing tools are.
+- Tests: `test/move-profile.test.js` (the spread, the POC and its tie, the value area and its ties, the hook, the tool on a
+  stand-in canvas), `npm run smoke:profile` (the workspace against the fake bridge: the ring, the drag, every contract of the
+  span counted, the gold POC, never a drawing or on the other chart or saved, Escape, the x, a new one, EXACT, a reload;
+  screenshots `profile-estimated`, `profile-exact`, `profile-workspace`).
+
 ## ChartBridge 0.7.2 and chart 1.67.2 (2026-12-04): a page entry's fill says it is Anthony's; the hover says why a fill has no tag
 
 ChartBridge 0.7.2 is copied by the PC updater and needs F5 in NinjaTrader once flat. The page part (the hover) needs no F5.

@@ -873,6 +873,23 @@ trades (`add(t, price, v)`) into rows with a POC and value area, per 18:00 ET se
 (`setLayers({ vp: true })`, off by default) as bars from the right edge of the plot behind the candles; the chart
 redraws on its own when the profile changes.
 
+Move profile (the reset build, item 13c, the Profile tool): `setTool('profile')`, then a drag across a move (or a click at
+each end) picks whole bars and draws the volume at each price over that span, its POC and its 70% value area, with a tag box
+(the span in New York, the move in points, the contracts, EXACT or ESTIMATED, an x). One at a time on the chart; Escape, its
+x, a new one or `clearMoveProfile()` clears it. It is never a drawing: not in `getDrawings()`, never on `'drawings'`, never
+saved. `moveProfile()` is the one shown (`{ from, to, exact, poc, vah, val, high, low, points, total, vaVolume, rows }`, or
+null) and `on('moveProfile', fn)` tells each change. Its volume comes from `setMoveSource({ minutes, exact })`:
+- `minutes(from, to)`: the page's 1 minute bars `[{ t, h, l, v }]` (the whole list will do). The ESTIMATE spreads each
+  minute's volume evenly over its high to low, in ticks; used when the first bar is at or before the span's start, else the
+  chart's own bars in the span are spread the same way. The live page passes its 1 minute bars.
+- `exact({ from, to, tick })`, the EXACT hook: the volume at each price for the span `[from, to)` (bar time, New York wall
+  clock seconds), for ChartBridge's per minute session table. Return `{ whole: true, rows: [[price, volume], ...] }` (prices
+  in points) when the answer covers the whole span, or a Promise of it. It is asked once, when a profile is made; only an
+  answer with `whole: true` and rows, for the profile still shown, is used and the tag says EXACT. Anything else (null, no
+  `whole`, a throw, a rejected Promise) keeps the ESTIMATE and the tag says ESTIMATED. A mounted live chart takes it as the
+  mount's `moveExact({ root, from, to, tick })` option (live/live.js), for the instrument shown.
+The pure parts are `util.moveRows(bars, { tick, from, to, barSeconds })` and `util.moveProfile(rows, { tick, share })`.
+
 Chart signals (1.12.1): `new ChartEngine.Absorption({ settings, floorAt, tick })`, `new ChartEngine.LargePrints({ floorAt,
 auto, tick })` and `new ChartEngine.DeltaDivergence({ settings })`, fed by the page (`add(...)`, `update(bars, valueAt)`);
 `setSignals({ absorption, bubbles, divergence, version })` hands them to the chart, drawn while the `absorption`,
