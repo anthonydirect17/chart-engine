@@ -131,6 +131,7 @@ public static partial class BarsHarness
             TicksQuotes(dir);            // 0.8.0: the bid and ask of each captured trade in the raw line and the chunk; old raw lines still read
             TicksPullPerContract(dir);   // 0.8.0: each contract's final pull, one after another through the gate
             TicksMorningSwitch(dir);     // 0.8.0: tickFileMorning = off: no weekday morning catch-up; the evening window and the weekend stay
+            TicksOtherLane(dir);         // 0.8.0 review D7: the other roots' own queue, budget and drops; their refused or old files pruned; NQ never
         }
         catch (Exception ex) { Check(false, "bars harness threw: " + ex); }
         finally
@@ -1673,7 +1674,7 @@ public static partial class BarsHarness
             string c1 = ChartBridgeTicks.ChunkJson(key, 1), c1b = ChartBridgeTicks.ChunkJson(key, 1), c2 = ChartBridgeTicks.ChunkJson(key, 2);
             Check(cut == 2 && c1 == c1b && Field1s(c1, "count") == "3" && Field1s(c2, "count") == "2" && Field1s(c2, "seq") == "2" && Field1s(c1, "pc") == "\"WORK\"" &&
                   c1.Contains("\"root\":\"NQ\",\"contract\":\"NQ 12-26\",\"tick\":0.25,\"session\":\"2026-10-06\",\"run\":\"") && c1.Contains("\"sides\":{\"bidAsk\":3,\"tickRule\":0,\"none\":0}") &&
-                  c1.Contains("\"cols\":[\"u\",\"p\",\"v\",\"s\",\"b\",\"a\"],\"ticks\":[[" + Ms(EtToUtc(W(2026, 10, 6, 9, 30))) + ",25000,1,1,null,null],"),
+                  c1.Contains("\"cols\":[\"u\",\"p\",\"v\",\"s\"],\"ticks\":[[" + Ms(EtToUtc(W(2026, 10, 6, 9, 30))) + ",25000,1,1],"),   // review D1: tickFileQuotes off by default: 0.7.x's form
                   "tick chunks: 5 trades at 3 a chunk are 2 chunks; a chunk read again is byte for byte the same (its byte range is kept): " + c1.Substring(0, Math.Min(300, c1.Length)));
             Check(ChartBridgeTicks.SendChunks(null) == 2 && desk.AllTicks().Count == 2 && desk.AllTicks()[0].StartsWith("/api/ticks/chunk {") && ChartBridgeTicks.SendChunks(null) == 0,
                   "tick chunks: both posted to /api/ticks/chunk once; nothing sent again");

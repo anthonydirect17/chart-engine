@@ -1378,6 +1378,24 @@ what it says of NQ holds for every root captured.
   (`"ES 12-26"` is `ES`). A root taken out of the list later is no longer captured; its files stay and go on as before (chunks,
   final pull, deletion). A root The Desk does not take is refused there (`400`), its chunks and day set aside and its raw kept, as
   for any refusal: list only roots The Desk takes.
+- **ES never costs NQ data** (review D7). The roots other than NQ (ES, and any other listed) are one lane of their own:
+  - **The queue:** they queue on their own count, up to 100,000 trades (`OtherQueueMax`); NQ's 200,000 (`QueueMax`) is NQ's own,
+    so a burst of ES never fills the queue NQ needs. A full lane drops and counts only its own trades.
+  - **The disk:** `tickFileOtherMB` (default 512, at least 16, at most half of `tickFileMaxMB`) is their budget inside
+    `tickFileMaxMB`. While another root is listed or has files in the folder, NQ's files may use `tickFileMaxMB` less that budget
+    and the other roots' files that budget; each lane over its own drops only its own trades (`droppedDisk` counts both,
+    `droppedDiskOther` theirs). With NQ only and no other root's files NQ has the whole of `tickFileMaxMB`, as before. A file's
+    root is read from its name (`<session>_<root>_...`).
+  - **The drops:** an other root's lost trades go to that lane's session drops, never to NQ's files, so an ES drop is never an
+    NQ `lost` or gap (a feed drop, which hits every root, still flags every file of its session).
+  - **Pruned:** a root other than NQ keeps no day The Desk refused (`<same>.day.jsonl.refused`: an older Desk that does not take
+    the root; it is never sent again without a hand fix) and no file of a session more than 14 New York days old
+    (`OtherKeepDays`: twice `rawOld`'s 7 days; by then every final pull try and a week of daily packed asks are past and `/diag`
+    has listed the raw in `rawOld` for a week, so a day still not packed will not be without a hand fix and only takes room NQ may
+    need). Every file of that session and contract goes (raw, state, day files, last part), the key is forgotten, and the Output
+    window says so with why (`the tick file for <key>: its files are deleted (...)`); `tickdays.txt` keeps its record. At every
+    cut (3 minutes), and at once after an other root's day is set aside as refused. **NQ is never pruned**: its raw is the record
+    behind its master day, and a refused NQ day keeps its raw until Anthony rules, as before.
 - Each contract's **final pull** runs on its own, one after another through the same gate: one request a pass of the bars worker,
   oldest `<session contract>` key first (`2026-12-08 ES 12-26` before `2026-12-08 NQ 12-26`), each with its own check against its
   own live capture, its own 15 minute / 3 times retry (one contract waiting never holds another) and its own day file. The windows
@@ -1385,10 +1403,17 @@ what it says of NQ holds for every root captured.
 - **The bid and ask at each trade.** Each captured trade carries the bid and ask its side was judged by: the live side rule's own
   quote (`LiveSideTagger`, the quote as of the trade, stamped before it, no older than 60 s), the same one that gave `s`. None when
   that rule had no quote (none seen yet, one side or both stale, after a market data reset). The raw line gains `b,a` after its
-  fields (`u,p,v,s,m,b,a`, each empty when not known); a chunk's `cols` are `["u","p","v","s","b","a"]` and each trade
+  fields (`u,p,v,s,m,b,a`, each empty when not known), always: it stays on this PC. **What goes to The Desk follows
+  `tickFileQuotes`** (review D1), **OFF by default**: off, chunks and day parts are 0.7.x's four `cols` `["u","p","v","s"]` with four
+  values a trade, byte for byte the old form (a Desk that takes only those, and a caretaker before 1.7.0 that reads only those,
+  never refuse them; a refused day would be set aside and stay there). `tickFileQuotes = on` (also `true`, `1`; `off`, `false`, `0`
+  back; any other value changes nothing) sends the six below. **The install card turns it on only once The Desk and the caretaker
+  1.7.0 that read the six are installed.** It applies to what is sent from then on: a chunk is made from the raw at each send, so
+  it follows the switch; a day file already written keeps its form. `/diag` `tickFile.quotes` says which. With it on, a chunk's
+  `cols` are `["u","p","v","s","b","a"]` and each trade
   `[u,p,v,s,b,a]`, `b` and `a` `null` when not known. A raw line of an earlier release (`u,p,v,s,m`, a session that started before
   the update) still reads, with `null` for both. The side counts of a cut read each line's method (its fifth field), not its last.
-  **The final pull's day parts carry them too** (the coordinator for Anthony, 2026-12-09: the bid and ask are for the master days;
+  **With it on, the final pull's day parts carry them too** (the coordinator for Anthony, 2026-12-09: the bid and ask are for the master days;
   the local model trains on them, and the caretaker packs the quote layout when every trade of a day has both): `cols`
   `["u","p","v","s","b","a"]`, each trade's `b` and `a` NinjaTrader's own stored bid and ask at that trade in its history (read in
   the same one pass on NinjaTrader's thread that gives the sides), `null` where history has none (not a price above 0). **The
@@ -1431,7 +1456,8 @@ what it says of NQ holds for every root captured.
    "ticks":[[1796740200123,6000.25,1,1,6000,6000.25],[1796740200456,6000,2,-1,null,null]]}
   ```
 
-  Before 0.8.0 `root` was always `NQ` and `cols` `["u","p","v","s"]` with four values a trade.
+  The example is with `tickFileQuotes = on`; off (the default) `cols` are `["u","p","v","s"]` with four values a trade, as before
+  0.8.0. Before 0.8.0 `root` was always `NQ`.
 
   `lost`: trades dropped (queue or disk) since the chunk before; `gaps`: feed drops while the market was open since the chunk
   before. Both go to the session they fall in (the dropped trade's time, the feed drop's time) and to **every** file of that
@@ -1501,7 +1527,8 @@ what it says of NQ holds for every root captured.
   the next second, so 2 more seconds have history more by 3 (a late stamp moves a trade, it does not remove it). So
   `secondsHistShort` 62 and `ticksHistShort` 67, `secondsLiveMissed` 5 and `ticksLiveMissed` 1,236, `histTicks` is 950,001 plus
   1,236 minus 67, and `coveredHist` is 949,990 minus 64 (the 3 moved trades stay in the span). `detail` lists at most 20 seconds of each kind.
-  Before 0.8.0 a part's `cols` were `["u","p","v","s"]` with four values a trade (no bid or ask); The Desk reads both.
+  The example is with `tickFileQuotes = on`; off (the default), and before 0.8.0, a part's `cols` are `["u","p","v","s"]` with four
+  values a trade (no bid or ask); The Desk reads both.
 - **The day check's rule** (0.6.14, Anthony's decision of 2026-11-03: "the only failure should be very large gaps in the day, or
   days that are unusable for a backtesting purpose, small inconsistency does not matter to me"; "even a 1 minute gap should not fail
   the whole day, that gap just should not be used for testing"). NinjaTrader's history stays the day's record. `TickCheck.Compare`
@@ -1621,7 +1648,10 @@ what it says of NQ holds for every root captured.
   (per contract: the session and seq of the latest chunk taken), `days` (per session and contract: `check`, `stored`, `packed`,
   `rule` from 0.6.14),
   `recheck` (0.6.14: the days failed under the old rule still to be checked again), `packWait` (per session and contract: `lastPart`, `asked`), `rawOld`, `rawOldNote`, `dayState`, `lastDay`, `deskHasNoTicks`,
-  `lastError`. 0.8.0 adds `roots` (the `tickFileRoots` list), `morning` (`tickFileMorning`, true when on) and `byRoot`, one entry
+  `lastError`. 0.8.0 adds `roots` (the `tickFileRoots` list), `morning` (`tickFileMorning`, true when on), `quotes`
+  (`tickFileQuotes`, true when on), the other roots' lane (review D7: `queueOther`, `queueOtherMax`, `droppedQueueOther`,
+  `droppedDiskOther`, `otherMB`, `otherMaxMB`, `otherKeepDays`, `pruned` this run; `queue`, `droppedQueue` and `droppedDisk` count
+  both lanes) and `byRoot`, one entry
   per root of the list and per other root a file or a day of the folder is of: `written` (trades written this run), `files` (raw
   files there), `bytes` (their size), `chunks` and `sent` (cut and taken), `days` (days in `tickdays.txt`) and `packed` (of them
   packed), all counts.

@@ -225,7 +225,7 @@ test('tick file (0.8.0, Bot-Lab plan item 13d): a list of roots, NQ by default; 
   assert.equal((plan.match(/ChartBridgeServer\.GateBars\(/g) || []).length, 1);
 });
 
-test('tick file (0.8.0): the bid and ask the side used, in the raw line (u,p,v,s,m,b,a) and the chunk (cols u,p,v,s,b,a); the day carries history\'s, never checked', () => {
+test('tick file (0.8.0): the bid and ask the side used, in the raw line (u,p,v,s,m,b,a), and with tickFileQuotes = on in the chunk and the day (cols u,p,v,s,b,a), never checked', () => {
   const md = between(main, 'private static void OnMarketData(', '// ---------------------------------------------------------- history backfill');
   assert.match(md, /int side = SideTagger\(root\)\.Tag\(e\.Price, e\.Time, e\.Bid, e\.Ask, out method, out cat, out qBid, out qAsk\);/);
   assert.match(md, /ChartBridgeTicks\.OnTrade\([^;]*side, method, qBid, qAsk\); \}/);
@@ -235,9 +235,16 @@ test('tick file (0.8.0): the bid and ask the side used, in the raw line (u,p,v,s
   assert.match(write, /if \(QuoteKnown\(r\.A\)\) b\.Append\(r\.A\.ToString\("R", Inv\)\);/);
   assert.match(between(ticks, 'public static bool ParseLine(', 'public static List<TickRec> ReadAllLive('), /if \(f\.Length != 5 && f\.Length != 7\) return false;/, 'an earlier release\'s line still reads');
   assert.match(between(ticks, 'private static int CutLocked()', 'private static string CutLine('), /while \(j < i && commas < 4\)/, 'the side counts read the method field, not the last one');
-  assert.match(between(ticks, 'public static string ChunkJson(', 'private static void AppendTicks('), /\\"cols\\":\[\\"u\\",\\"p\\",\\"v\\",\\"s\\",\\"b\\",\\"a\\"\],\\"ticks\\":\["\);\s*AppendTicks\(b, t, 0, t\.Count, true\);/);
+  // review D1: tickFileQuotes (off by default) picks the columns; off is 0.7.x's four, byte for byte
+  assert.match(ticks, /private const string ColsPlain = ",\\"cols\\":\[\\"u\\",\\"p\\",\\"v\\",\\"s\\"\],\\"ticks\\":\[";/);
+  assert.match(ticks, /private const string ColsQuotes = ",\\"cols\\":\[\\"u\\",\\"p\\",\\"v\\",\\"s\\",\\"b\\",\\"a\\"\],\\"ticks\\":\[";/);
+  assert.match(between(ticks, 'public static string ChunkJson(', 'private const string ColsPlain'), /\.Append\(Quotes \? ColsQuotes : ColsPlain\);\s*AppendTicks\(b, t, 0, t\.Count, Quotes\);/);
   const parts = between(ticks, 'private static List<string> DayParts(KeyFiles k', 'private static readonly Regex StoredRx');
-  assert.match(parts, /\\"cols\\":\[\\"u\\",\\"p\\",\\"v\\",\\"s\\",\\"b\\",\\"a\\"\],\\"ticks\\":\["\);\s*AppendTicks\(b, t, p \* per, Math\.Min\(t\.Count, \(p \+ 1\) \* per\), true\);/);
+  assert.match(parts, /bool quotes = Quotes;/);
+  assert.match(parts, /\.Append\(quotes \? ColsQuotes : ColsPlain\);\s*AppendTicks\(b, t, p \* per, Math\.Min\(t\.Count, \(p \+ 1\) \* per\), quotes\);/);
+  assert.match(between(ticks, 'public static void ResetConfig()', 'public static bool ReadConfig('), /quotesOn = false;/, 'off by default, and after a reload');
+  assert.match(between(ticks, 'private static void AppendTicks(', '// ---------------------------------------------------------- sending'), /if \(quotes\)\s*\{/, 'four values a trade unless quotes');
+  assert.match(read('nt8', 'ChartBridge.cs'), /tickFileQuotes = on/, 'config.txt documented');
   // history's own stored bid and ask at each trade, from BuildTickDay; the check (TickCheck) never reads B or A
   assert.match(between(ticks, 'public static object BuildTickDay(', 'public static List<string> DaysToPull('), /B = QuoteKnown\(bid\) \? bid : double\.NaN, A = QuoteKnown\(ask\) \? ask : double\.NaN/);
   assert.ok(!/\.B\b|\.A\b/.test(between(ticks, 'public static class TickCheck', 'public class TickDayBuild')), 'the check never reads b or a');
@@ -251,4 +258,24 @@ test('tick file (0.8.0): tickFileMorning = off turns off the weekday morning cat
   assert.match(read('nt8', 'ChartBridge.cs'), /tickFileMorning = off/, 'config.txt documented');
   assert.match(read('nt8', 'check', 'BarsHarness.cs'), /TicksMorningSwitch\(dir\);/);
   assert.match(read('nt8', 'check', 'orders.sh'), /check\/TicksHarness\.cs/);
+});
+
+test('tick file (0.8.0 review D7): ES never costs NQ data: the other roots\' own queue count, budget and drops; their refused or old files pruned, NQ never', () => {
+  const hot = between(ticks, 'public static void OnTrade(string root, string contract, double tick, double utcMs, double price, long volume, int side, int method, double bid, double ask)', 'public static void NoteFeedDrop(');
+  assert.match(hot, /bool other = root != Root;/);
+  assert.match(hot, /if \(Interlocked\.Increment\(ref queuedOther\) > OtherQueueMax\)/, 'the other roots queue on their own count');
+  assert.ok(hot.indexOf('ref queuedOther') < hot.indexOf('ref queued)'), 'NQ\'s count is never taken by another root');
+  const write = between(ticks, 'private static int WriteBatch()', '// ---------------------------------------------------------- 2. chunks');
+  assert.match(write, /bool nqFull = total - oth > MaxBytes - \(OtherLane\(\) \? budget : 0\);/);
+  assert.match(write, /bool otherFull = oth > budget \|\| total > MaxBytes;/);
+  assert.match(ticks, /public static long OtherBudget \{ get \{ return Math\.Min\(OtherMaxBytes, MaxBytes \/ 2\); \} \}/);
+  assert.match(ticks, /string key = other \? session \+ " other" : session;/, 'drops per session and lane');
+  assert.match(ticks, /DropsOf\(s, false\)\[1\]\+\+; DropsOf\(s, true\)\[1\]\+\+;/, 'a feed drop flags both lanes');
+  const prune = between(ticks, 'public static int PruneOthers()', 'private static readonly HashSet<string> PrunedSaid');
+  assert.match(prune, /if \(!m\.Success \|\| m\.Groups\[2\]\.Value\.ToUpperInvariant\(\) == Root\) continue;/, 'NQ is never pruned');
+  assert.match(prune, /\.day\.jsonl\.refused/);
+  assert.match(prune, /age > OtherKeepDays/);
+  assert.match(ticks, /public static int OtherKeepDays = 14;/);
+  assert.match(between(ticks, 'private static void SenderLoop(', '// ----'), /ScanFolder\(\); PruneOthers\(\); CutOnce\(gen\);/);
+  assert.match(read('nt8', 'check', 'BarsHarness.cs'), /TicksOtherLane\(dir\);/);
 });
