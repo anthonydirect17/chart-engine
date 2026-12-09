@@ -230,7 +230,7 @@ test('1.66.0: My levels is reachable from every chart: the Indicators menu (ever
   const live = read('live/live.js');
   assert.match(live, /<button type="button" class="btn ind-levels" id="\$\{p\}indLevels"[^>]*hidden>My levels<\/button>/);
   assert.match(live, /if \(opt\.levels !== false\) \{\n      \$\('indLevels'\)\.hidden = false;/);
-  for (const f of ['live/bot.js', 'live/agent.js', 'live/legion-tabs.js', 'live/workspace.js']) {
+  for (const f of ['live/bot.js', 'live/agent.js', 'live/workspace.js']) {
     assert.match(read(f), /ChartLive\.mount\(/, f);
     assert.doesNotMatch(read(f), /levels: false/, f + ' keeps My levels');
   }

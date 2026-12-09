@@ -2,6 +2,9 @@
 
 ## ChartBridge 0.8.0 and chart 1.68.0 (2026-12-09): the reset build: the feed to Legion, the order path, ES and the bid and ask, the heartbeat, Flow and Profile
 
+- **The old Legion page and the shadow league are retired** (PR 135): Legion is its own app in Bot-Lab now, and the chart
+  page's agent strip has no shadow league button. Their smoke scripts are gone with them.
+
 ChartBridge 0.8.0 is the ChartBridge side of the reset build (Bot-Lab's Legion, Anthony 2026-12-05: one build, nothing left
 out). `ChartBridgeOrders.cs` is the 0.7.2 file: Legion's controls reach the order path only through the page's own handlers
 and their checks. Two of Anthony's rulings of 2026-12-05 (Bot-Lab law 2.43, item 185) change an agent's limits, below. It is copied by the PC updater and needs F5 in NinjaTrader once
