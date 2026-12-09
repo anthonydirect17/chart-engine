@@ -14,7 +14,7 @@ using NinjaTrader.NinjaScript.AddOns;
 //     contract its own raw file, cuts and chunks, the chunk's root from its contract, /diag counts per root.
 //   TicksQuotes: the bid and ask the side was judged by, in the raw line (u,p,v,s,m,b,a, empty when not known) and the chunk
 //     (cols u,p,v,s,b,a, null when not known); a raw line of an earlier release still reads; the sides' counts from the method
-//     field, not the last one; the final day's parts keep u,p,v,s.
+//     field, not the last one; the final day's parts carry history's bid and ask the same way (cols u,p,v,s,b,a), never checked.
 //   TicksPullPerContract: each contract's final pull, one after another through the gate, one a pass; one that fails never holds
 //     the other.
 //   TicksMorningSwitch: tickFileMorning = off: no weekday morning catch-up; the evening window and the weekend stay.
@@ -164,15 +164,23 @@ public static partial class BarsHarness
             Check(c1 != null && c1.Contains("\"count\":5,\"volume\":11,") && c1.Contains("\"sides\":{\"bidAsk\":2,\"tickRule\":2,\"none\":1}"),
                   "tick quotes: the chunk's side counts come from each line's method, with the bid and ask after it (and from an old line too): " + c1);
             Check(c1 == ChartBridgeTicks.ChunkJson("2026-10-06 ES 12-26", 1), "tick quotes: the chunk read again is the same");
-            // the final day keeps its parts as they were: u,p,v,s from NinjaTrader's history, the root from the contract
+            // the final day's parts carry history's bid and ask (null when not known), their root from the contract; the check never
+            // reads b or a: the same trades with other quotes, or none, give the same check
             TickDayBuild hist = new TickDayBuild();
-            foreach (long du in new long[] { 0, 1000, 2000, 3000, 4000 }) hist.Ticks.Add(new TickRec { U = u0 + du, P = 6000.5, V = du == 0 ? 3 : du == 2000 ? 2 : du == 4000 ? 4 : 1, S = 1, M = ChartBridgeSides.BidAsk, B = 6000.25, A = 6000.5, Contract = "ES 12-26" });
+            foreach (long du in new long[] { 0, 1000, 2000, 3000, 4000 })
+                hist.Ticks.Add(new TickRec { U = u0 + du, P = 6000.5, V = du == 0 ? 3 : du == 2000 ? 2 : du == 4000 ? 4 : 1, S = 1, M = ChartBridgeSides.BidAsk,
+                                             B = du == 3000 ? double.NaN : 6000.25, A = du == 3000 ? double.NaN : du == 4000 ? 0 : 6000.5, Contract = "ES 12-26" });
             hist.BidAsk = 5;
+            List<TickRec> liveEs = ChartBridgeTicks.ReadAllLive("2026-10-06 ES 12-26");
+            TickCheckResult chkQ = TickCheck.Compare(liveEs, hist.Ticks), chkNoQ = TickCheck.Compare(liveEs, hist.Ticks.Select(x => { x.B = double.NaN; x.A = double.NaN; return x; }).ToList());
+            Check(chkQ.Status == chkNoQ.Status && chkQ.HistTicks == chkNoQ.HistTicks && chkQ.SecondsHistShort == chkNoQ.SecondsHistShort && chkQ.SecondsLiveMissed == chkNoQ.SecondsLiveMissed,
+                  "tick quotes: the history check never reads b or a (the same trades with or without quotes: the same check): " + chkQ.Status + " " + chkNoQ.Status);
             TickCheckResult chk = ChartBridgeTicks.FinishDay("2026-10-06 ES 12-26", hist);
             string[] parts = File.ReadAllLines(Path.Combine(TicksDir(dir), "2026-10-06_ES_12-26.day.jsonl"));
-            Check(chk.Passed && parts.Length == 1 && parts[0].Contains("\"root\":\"ES\",\"contract\":\"ES 12-26\"") && parts[0].Contains("\"cols\":[\"u\",\"p\",\"v\",\"s\"],\"ticks\":[[" + u0 + ",6000.5,3,1],") &&
-                  !parts[0].Contains("\"b\""),
-                  "tick quotes: the final day's parts keep u,p,v,s (the history check unchanged), their root from the contract: " + chk.Status + " " + (parts.Length > 0 ? parts[0].Substring(0, Math.Min(240, parts[0].Length)) : ""));
+            Check(chk.Passed && parts.Length == 1 && parts[0].Contains("\"root\":\"ES\",\"contract\":\"ES 12-26\"") &&
+                  parts[0].Contains("\"cols\":[\"u\",\"p\",\"v\",\"s\",\"b\",\"a\"],\"ticks\":[[" + u0 + ",6000.5,3,1,6000.25,6000.5],") &&
+                  parts[0].Contains("[" + (u0 + 3000) + ",6000.5,1,1,null,null],[" + (u0 + 4000) + ",6000.5,4,1,6000.25,null]],\"complete\":true}"),
+                  "tick quotes: the final day's parts carry history's bid and ask (cols u,p,v,s,b,a, null when not known), their root from the contract: " + chk.Status + " " + (parts.Length > 0 ? parts[0] : ""));
             Check(ByRoot("ES").Contains("\"days\":1,\"packed\":0}"), "tick quotes: /diag byRoot counts the ES day: " + ByRoot("ES"));
         }
         finally { ChartBridgeTicks.ResetConfig(); typeof(ChartBridgeTicks).GetField("capturing", BindingFlags.NonPublic | BindingFlags.Static).SetValue(null, false); }
@@ -202,7 +210,7 @@ public static partial class BarsHarness
                 bool es = r.Instrument.FullName.StartsWith("ES");
                 Bars b = new Bars();
                 if (es && esEmpty) return b;
-                foreach (DateTime w in walls) { b.Add(NtOf(w), es ? 6000 : 25000, es ? 6000 : 25000, es ? 6000 : 25000, es ? 6000 : 25000, es ? 2 : 1); b.Bids.Add(es ? 5999.75 : 24999.75); b.Asks.Add(es ? 6000 : 25000); }
+                foreach (DateTime w in walls) { b.Add(NtOf(w), es ? 6000 : 25000, es ? 6000 : 25000, es ? 6000 : 25000, es ? 6000 : 25000, es ? 2 : 1); b.Bids.Add(es && w == walls[1] ? 0 : es ? 5999.75 : 24999.75); b.Asks.Add(es ? 6000 : 25000); }
                 return b;
             };
             Check(ChartBridgeTicks.DaysToPull(now).SequenceEqual(new[] { "2026-10-06 ES 12-26", "2026-10-06 NQ 12-26" }), "tick pull per contract: both contracts' closed sessions are due, oldest key first");
@@ -229,6 +237,9 @@ public static partial class BarsHarness
             string nqDay = File.ReadAllText(Path.Combine(TicksDir(dir), "2026-10-06_NQ_12-26.day.jsonl"));
             Check(esDay.Contains("\"root\":\"ES\",\"contract\":\"ES 12-26\"") && esDay.Contains("\"setTicks\":40,\"setVolume\":80,") && nqDay.Contains("\"root\":\"NQ\",\"contract\":\"NQ 12-26\"") && nqDay.Contains("\"setVolume\":40,"),
                   "tick pull per contract: each day file its own contract, root and trades");
+            Check(esDay.Contains("\"cols\":[\"u\",\"p\",\"v\",\"s\",\"b\",\"a\"],\"ticks\":[[" + Ms(EtToUtc(walls[0])) + ",6000,2,1,5999.75,6000],[" + Ms(EtToUtc(walls[1])) + ",6000,2,") &&
+                  Regex.IsMatch(esDay, "\\[" + Ms(EtToUtc(walls[1])) + ",6000,2,-?[01],null,6000\\]") && nqDay.Contains(",25000,1,1,24999.75,25000]"),
+                  "tick pull per contract: the day carries NinjaTrader's stored bid and ask of each trade from BuildTickDay (null for a bid not stored)");
             m0 = MadeCount();
             Check(!ChartBridgeTicks.PlanDay(null) && TicksMade(m0).Count == 0 && DayStateNow() == "\"idle\"", "tick pull per contract: both done, nothing more asked");
             // the day parts go to The Desk in the evening window, each its own

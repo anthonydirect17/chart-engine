@@ -13,8 +13,9 @@
 // pass of the bars worker. Each captured trade also carries the bid and ask its side was judged by (LiveSideTagger: the quote as
 // of the trade, the same one the side rule used; none when that quote was missing or stale): the raw line "u,p,v,s,m,b,a" (b and
 // a empty when not known) and the chunk's cols "u","p","v","s","b","a" (null when not known). A raw line of an earlier release
-// ("u,p,v,s,m") still reads, with no bid or ask. The final pull's day parts and its history check are unchanged (cols "u","p","v",
-// "s"). "tickFileMorning = off" turns off the weekday morning catch-up of the final pull (default on, as before): the evening
+// ("u,p,v,s,m") still reads, with no bid or ask. The final pull's day parts carry history's own bid and ask the same way (cols
+// "u","p","v","s","b","a", null when not known; for the master days); its history check is unchanged: it compares the trades
+// only, b and a are carried, never checked. "tickFileMorning = off" turns off the weekday morning catch-up of the final pull (default on, as before): the evening
 // window and the weekend stay.
 //
 // 1. Live capture. Every NQ trade ChartBridge already receives (OnMarketData, after the pages, the tape and the other work, in its
@@ -65,7 +66,8 @@ using NinjaTrader.Data;
 namespace NinjaTrader.NinjaScript.AddOns
 {
     // One trade: U its time in UTC ms, P price, V volume, S side (1 buy, -1 sell, 0 none), M the side's method (ChartBridgeSides).
-    // 0.8.0: B and A, the bid and ask the side was judged by (live capture only); not known when NaN or not above 0
+    // 0.8.0: B and A, the bid and ask: live, the quote the side was judged by; history, NinjaTrader's stored quote at the trade
+    // (never read by the check); not known when NaN or not above 0
     // (ChartBridgeTicks.QuoteKnown), so a TickRec made without them has none.
     public struct TickRec
     {
@@ -737,7 +739,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             return b.ToString();
         }
 
-        // [u,p,v,s], and with quotes (0.8.0, the chunks) [u,p,v,s,b,a] with null for a bid or ask not known.
+        // [u,p,v,s], and with quotes (0.8.0, the chunks and the day parts) [u,p,v,s,b,a] with null for a bid or ask not known.
         private static void AppendTicks(StringBuilder b, IList<TickRec> t, int i0, int i1, bool quotes)
         {
             for (int i = i0; i < i1; i++)
@@ -974,7 +976,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                 int side = ChartBridgeSides.Classify(price, bid, ask, hasPrev, prevPrice, prevSide, out method);
                 if (method == ChartBridgeSides.BidAsk) d.BidAsk++; else if (method == ChartBridgeSides.TickRule) d.TickRule++; else d.None++;
                 hasPrev = true; prevPrice = price; prevSide = side;
-                d.Ticks.Add(new TickRec { U = ms, P = price, V = bars.GetVolume(i), S = side, M = method, Contract = contract });
+                // 0.8.0: history's own bid and ask at the trade, carried into the day parts (each NaN when not a usable price); the check
+                // never reads them
+                d.Ticks.Add(new TickRec { U = ms, P = price, V = bars.GetVolume(i), S = side, M = method, B = QuoteKnown(bid) ? bid : double.NaN, A = QuoteKnown(ask) ? ask : double.NaN, Contract = contract });
             }
             return d;
         }
@@ -1230,8 +1234,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                  .Append(",\"check\":").Append(c.ToString())
                  .Append(",\"sides\":{\"method\":").Append(CbJson.Str(method)).Append(",\"bidAsk\":").Append(hist.BidAsk.ToString(Inv))
                  .Append(",\"tickRule\":").Append(hist.TickRule.ToString(Inv)).Append(",\"none\":").Append(hist.None.ToString(Inv)).Append('}')
-                 .Append(",\"cols\":[\"u\",\"p\",\"v\",\"s\"],\"ticks\":[");
-                AppendTicks(b, t, p * per, Math.Min(t.Count, (p + 1) * per), false);   // the day keeps u,p,v,s (0.8.0 unchanged)
+                 .Append(",\"cols\":[\"u\",\"p\",\"v\",\"s\",\"b\",\"a\"],\"ticks\":[");
+                AppendTicks(b, t, p * per, Math.Min(t.Count, (p + 1) * per), true);   // 0.8.0: history's bid and ask carried (null when not known), never checked
                 b.Append("],\"complete\":true}");
                 parts.Add(b.ToString());
             }

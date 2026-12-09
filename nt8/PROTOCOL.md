@@ -1388,7 +1388,13 @@ what it says of NQ holds for every root captured.
   fields (`u,p,v,s,m,b,a`, each empty when not known); a chunk's `cols` are `["u","p","v","s","b","a"]` and each trade
   `[u,p,v,s,b,a]`, `b` and `a` `null` when not known. A raw line of an earlier release (`u,p,v,s,m`, a session that started before
   the update) still reads, with `null` for both. The side counts of a cut read each line's method (its fifth field), not its last.
-  **The final pull's day parts are unchanged** (`cols` `["u","p","v","s"]`, NinjaTrader's history; the check as before).
+  **The final pull's day parts carry them too** (the coordinator for Anthony, 2026-12-09: the bid and ask are for the master days;
+  the local model trains on them, and the caretaker packs the quote layout when every trade of a day has both): `cols`
+  `["u","p","v","s","b","a"]`, each trade's `b` and `a` NinjaTrader's own stored bid and ask at that trade in its history (read in
+  the same one pass on NinjaTrader's thread that gives the sides), `null` where history has none (not a price above 0). **The
+  history check is exactly as before**: it compares the trades (time, count, volume) only; `b` and `a` are carried, never checked,
+  and never make a day fail. **The Desk must still read a day part (and a chunk) with the four `cols` `["u","p","v","s"]`**: a PC on
+  an earlier release, and a day set aside before the update and sent again, send them that way; such a day simply has no quotes.
 - `tickFileMorning = off` turns off the weekday **morning catch-up** of the final pull (below); default on, as before. With it off a
   final pull starts only in the evening window and on the weekend, a morning pull waiting at the gate when it is turned off never
   goes out (the gate asks as it sends), and `dayState` says `waiting: the final pull goes 16:15 to 17:50 ET on weekdays and on the
@@ -1486,7 +1492,7 @@ what it says of NQ holds for every root captured.
             "holes":[{"from":1793420999874,"to":1793421075118,"live":64,"inGap":false}],
             "detail":[{"t":1793420000000,"live":0,"hist":12},{"t":1793420500000,"live":2,"hist":1}]},
    "sides":{"method":"mixed","bidAsk":800000,"tickRule":151170,"none":0},
-   "cols":["u","p","v","s"],"ticks":[[1793397600001,25000.25,1,1]],"complete":true}
+   "cols":["u","p","v","s","b","a"],"ticks":[[1793397600001,25000.25,1,1,25000,25000.25]],"complete":true}
   ```
 
   The example's numbers agree with each other: a capture gap of 120 seconds (`liveGaps` 1) held 11 live trades and 3 seconds live
@@ -1495,6 +1501,7 @@ what it says of NQ holds for every root captured.
   the next second, so 2 more seconds have history more by 3 (a late stamp moves a trade, it does not remove it). So
   `secondsHistShort` 62 and `ticksHistShort` 67, `secondsLiveMissed` 5 and `ticksLiveMissed` 1,236, `histTicks` is 950,001 plus
   1,236 minus 67, and `coveredHist` is 949,990 minus 64 (the 3 moved trades stay in the span). `detail` lists at most 20 seconds of each kind.
+  Before 0.8.0 a part's `cols` were `["u","p","v","s"]` with four values a trade (no bid or ask); The Desk reads both.
 - **The day check's rule** (0.6.14, Anthony's decision of 2026-11-03: "the only failure should be very large gaps in the day, or
   days that are unusable for a backtesting purpose, small inconsistency does not matter to me"; "even a 1 minute gap should not fail
   the whole day, that gap just should not be used for testing"). NinjaTrader's history stays the day's record. `TickCheck.Compare`

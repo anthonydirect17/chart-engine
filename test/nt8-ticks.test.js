@@ -225,7 +225,7 @@ test('tick file (0.8.0, Bot-Lab plan item 13d): a list of roots, NQ by default; 
   assert.equal((plan.match(/ChartBridgeServer\.GateBars\(/g) || []).length, 1);
 });
 
-test('tick file (0.8.0): the bid and ask the side used, in the raw line (u,p,v,s,m,b,a) and the chunk (cols u,p,v,s,b,a); the day keeps u,p,v,s', () => {
+test('tick file (0.8.0): the bid and ask the side used, in the raw line (u,p,v,s,m,b,a) and the chunk (cols u,p,v,s,b,a); the day carries history\'s, never checked', () => {
   const md = between(main, 'private static void OnMarketData(', '// ---------------------------------------------------------- history backfill');
   assert.match(md, /int side = SideTagger\(root\)\.Tag\(e\.Price, e\.Time, e\.Bid, e\.Ask, out method, out cat, out qBid, out qAsk\);/);
   assert.match(md, /ChartBridgeTicks\.OnTrade\([^;]*side, method, qBid, qAsk\); \}/);
@@ -237,7 +237,10 @@ test('tick file (0.8.0): the bid and ask the side used, in the raw line (u,p,v,s
   assert.match(between(ticks, 'private static int CutLocked()', 'private static string CutLine('), /while \(j < i && commas < 4\)/, 'the side counts read the method field, not the last one');
   assert.match(between(ticks, 'public static string ChunkJson(', 'private static void AppendTicks('), /\\"cols\\":\[\\"u\\",\\"p\\",\\"v\\",\\"s\\",\\"b\\",\\"a\\"\],\\"ticks\\":\["\);\s*AppendTicks\(b, t, 0, t\.Count, true\);/);
   const parts = between(ticks, 'private static List<string> DayParts(KeyFiles k', 'private static readonly Regex StoredRx');
-  assert.match(parts, /\\"cols\\":\[\\"u\\",\\"p\\",\\"v\\",\\"s\\"\],\\"ticks\\":\["\);\s*AppendTicks\(b, t, p \* per, Math\.Min\(t\.Count, \(p \+ 1\) \* per\), false\);/);
+  assert.match(parts, /\\"cols\\":\[\\"u\\",\\"p\\",\\"v\\",\\"s\\",\\"b\\",\\"a\\"\],\\"ticks\\":\["\);\s*AppendTicks\(b, t, p \* per, Math\.Min\(t\.Count, \(p \+ 1\) \* per\), true\);/);
+  // history's own stored bid and ask at each trade, from BuildTickDay; the check (TickCheck) never reads B or A
+  assert.match(between(ticks, 'public static object BuildTickDay(', 'public static List<string> DaysToPull('), /B = QuoteKnown\(bid\) \? bid : double\.NaN, A = QuoteKnown\(ask\) \? ask : double\.NaN/);
+  assert.ok(!/\.B\b|\.A\b/.test(between(ticks, 'public static class TickCheck', 'public class TickDayBuild')), 'the check never reads b or a');
   assert.match(between(ticks, 'private static void AppendTicks(', '// ---------------------------------------------------------- sending'), /QuoteKnown\(t\[i\]\.B\) \? CbJson\.Num\(t\[i\]\.B\) : "null"/);
 });
 
