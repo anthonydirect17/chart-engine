@@ -4242,7 +4242,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 // 0.6.7: a benched seat sits out whatever size it was sent (read fresh too: a bench since the plan was sized)
                 HashSet<string> benchFresh = ChartBridgeGroups.BenchedOf(gid);
                 for (int i = 0; i < seats.Count; i++) outs[i] = benchNow.Contains(seats[i]) || benchFresh.Contains(seats[i]) ? "benched" : p.Sizes[i] == 0 ? "its size is 0 (no room for 1 contract)" : AccountProblemFor(seats[i], true);
-                for (int i = 0; i < seats.Count; i++) if (p.Sizes[i] == 0 && outs[i] == "its size is 0 (no room for 1 contract)") outWords[i] = "size0";   // 0.8.0 (item 12): the runner sized it out (no room)
+                for (int i = 0; i < seats.Count; i++) if (p.Sizes[i] == 0 && outs[i] == "its size is 0 (no room for 1 contract)") outWords[i] = "size0";   // 0.8.0 (item 12): the runner sized it 0 (its own reason: no room, a target, a type)
                 // plan step 3.2 (item 113): a seat Stop all automation took sits out until 18:00 ET; the group's other seats trade as before
                 string stopDay = SessionOf(NowEt());
                 for (int i = 0; i < seats.Count; i++) if (outs[i] == null && ChartBridgeAgents.DayReachedWords(stopDay, ChartBridgeAgents.StopKey(seats[i])) != null) outs[i] = "taken off by Stop all automation until 18:00 ET";

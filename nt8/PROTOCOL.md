@@ -5765,7 +5765,8 @@ daily loss hit, goes on the feed's `held`:
   holding against it, its positions not readable). From an agent's plan check (each seat of a group that sits out for it), and
   from the real order attempt of the bot, an agent or the copier. Anthony's own ticket is never on the list.
 - `dayStop`, `dayLoss`: an agent's plan refused because the day's profit or loss stop is reached on its account (or a seat).
-- `size0`: a group seat the runner sized 0 (no room for 1 contract), so it sits the plan out (`qty` 0).
+- `size0`: a group seat the runner sized 0 (no room for 1 contract, an eval seat at its target, or a seat of another
+  account type: the runner's own reason, not ChartBridge's), so it sits the plan out (`qty` 0).
 - `dailyLossHit`: an account reached its daily loss (the page's `riskAlert` kind `dailyLoss`), once a trading day; `who` is
   `"the account"`, `root` `""`, `qty` 0.
 - An agent's own holds (`ceiling`, `cap`, the firm words at its plan check, `dayStop`, `dayLoss`, `size0`) are noted once per
