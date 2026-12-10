@@ -6838,8 +6838,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             b.Append(",\"stops\":").Append(ChartBridgeStops.DiagJson());   // 0.6.6: the stop record to The Desk
             b.Append(",\"orderRecord\":").Append(ChartBridgeOrderRecord.DiagJson());   // 0.6.9: the order record to The Desk, and the decision ids
             b.Append(",\"legion\":").Append(ChartBridgeLegion.DiagJson());   // 0.8.0: the feed to Legion (its state, never the token)
-            b.Append(",\"heartbeat\":").Append(ChartBridgeHeartbeat.DiagJson());
-            b.Append(",\"roll\":").Append(ChartBridgeRoll.DiagJson());   // 0.8.1: the liquidity roll: both contracts' daily volume, the crossover, what is due, pending or held   // 0.8.0: the heartbeat file (the path in use, the last write, the last error)
+            b.Append(",\"heartbeat\":").Append(ChartBridgeHeartbeat.DiagJson());   // 0.8.0: the heartbeat file (the path in use, the last write, the last error)
+            b.Append(",\"roll\":").Append(ChartBridgeRoll.DiagJson());   // 0.8.1: the liquidity roll: both contracts' daily volume, the crossover, what is due, pending or held
             b.Append(",\"bars\":").Append(ChartBridgeBars.DiagJson());   // 0.3.6: daily 1-minute bars to The Desk
             b.Append(",\"tickFile\":").Append(ChartBridgeTicks.DiagJson());   // the NQ tick file to The Desk (ChartBridgeTicks.cs)
             b.Append(",\"seams\":").Append(SeamsJson());   // 0.3.3: where each load's backfill met the live trades
