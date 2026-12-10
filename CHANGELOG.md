@@ -72,6 +72,11 @@ now; with this release the pins can come out.
   with nothing done on the PC. Until the ledger is read nothing is prop, and a saved Auto waits for it instead of being
   dropped. A personal pick, if one is made there, decides as on every PC; every other PC is unchanged. The accounts message
   gains `propBy` (`personal`, `ledger` or null). Harness checks in `nt8/check/AgentHarness.cs`; 5881 pass.
+- **You fill the lanes** (Anthony 2026-12-10, "You fill the lanes (Recommended)", over the lane rule of 2026-11-13):
+  `laneRule = leave` in `config.txt` keeps the rule's once-a-minute read of The Desk (so new and promoted evals show as
+  prop, and a bots-only PC's ledger works) and its leave moves (blown, passed, archived, the other lane's kind), and never
+  joins an account to a lane by itself: Anthony adds accounts in Legion. `laneRule = on` (the default) and `off` are as
+  before. The groups message's `laneRule` state stays `on` (The Desk is read) and its `why` says `leave only`. Harness check in `nt8/check/GroupsHarness.cs`.
 - Tests: `nt8/check/RollHarness.cs` (in `npm run check:orders`): a replay of 2026-12-01 to 2026-12-18, a crossover that
   reverses, holds for a position, a working order and Auto, pins, restarts, the backstop, two PCs, per session, the switch.
 

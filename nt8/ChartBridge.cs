@@ -73,6 +73,9 @@ namespace NinjaTrader.NinjaScript.AddOns
         public static bool PostFills = false;                       // send fills to The Desk
         public static string DeskUrl = "http://localhost:8800";
         public static bool LaneRule = true;                         // 0.6.22: the lanes run themselves (laneRule = off stops it; ChartBridgeGroups LanePoll)
+        // 0.8.1 (Anthony 2026-12-10, "You fill the lanes (Recommended)"): laneRule = leave keeps the rule's read of The Desk and its
+        // LEAVE moves (blown, passed, archived, the other lane's kind) and never JOINS an account: Anthony fills the lanes in Legion
+        public static bool LaneJoin = true;
         public static List<string> AllowOrigins = new List<string>();   // web pages besides ChartBridge's own that may open the read-only WebSocket
         // 0.4.0: markets served for the Quote board only (ChartBridgeTape.cs, ChartBridgeMarkets): every order for them is refused.
         // A root in both roots and quoteRoots is quote only.
@@ -191,7 +194,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 else if (ChartBridgeVoice.ReadConfig(key, val)) { }   // 0.6.22: voice = on|off (off by default), voiceFolder
                 else if (key == "postFills") PostFills = val.Equals("true", StringComparison.OrdinalIgnoreCase) || val == "1";
                 else if (key == "deskUrl") DeskUrl = val.TrimEnd('/');
-                else if (key == "laneRule") LaneRule = !val.Equals("off", StringComparison.OrdinalIgnoreCase);   // 0.6.22
+                else if (key == "laneRule") { LaneRule = !val.Equals("off", StringComparison.OrdinalIgnoreCase); LaneJoin = LaneRule && !val.Equals("leave", StringComparison.OrdinalIgnoreCase); }   // 0.6.22; 0.8.1: leave
                 else if (key == "allowOrigins") AllowOrigins = ChartBridgeAccess.ParseOrigins(val);
                 else if (ChartBridgeCopier.ReadConfig(key, val)) { }   // 0.4.0 copier: copier = off turns it off (on by default; ChartBridgeCopier.cs)
                 else if (ChartBridgeBot.ReadConfig(key, val)) { }    // 0.4.0 bot: bot, botRoot, botLibrary (ChartBridgeBot.cs)

@@ -4256,6 +4256,7 @@ Anthony 2026-11-13: "If I make a move, that's the move". Built in `ChartBridgeGr
   `handOut` type null: taken out of a group of his own (no Type). `outside` (the page's Unassigned row): every account The
   Desk's last rows type eval or funded (no outcome, not archived) that is in no lane now, with the group of his it is in,
   what the copier has it as (its own words: a follower, on or off, or the leader) and whether it is kept out by hand; null until The Desk's rows have been read.
+  0.8.1: with `laneRule = leave` the state stays `on` (The Desk is read) and `why` says `leave only (...)`.
   `off`: `config.txt` has `laneRule = off`, or no `deskUrl`. `error`: The Desk's lane-accounts cannot be read,
   `lane-hand.txt` does not read, or it could not be saved (the list then holds in memory only, so a restart would forget it).
 - **No race with a hand move** (the review of 0.6.23): the rule's join and leave take ChangeGate (which every hand move holds
@@ -4355,6 +4356,10 @@ Built in `ChartBridgeGroups.cs` (the rule) and `ChartBridgeAccounts.cs` (the res
   (Auto still ends with the trading day, as since 0.6.18), said once: "Daily reset (17:00 ET): agent X stays on its
   lane, ... (a lane keeps its trader; Auto is off until you arm it)".
 - **`config.txt`**: `laneRule = off` stops the rule (default on). With no `deskUrl` it never asks.
+  0.8.1 (Anthony 2026-12-10, "You fill the lanes (Recommended)"): `laneRule = leave` keeps the once-a-minute read of The
+  Desk (new and promoted evals show as prop; a bots-only PC's ledger works) and every leave move (blown, passed,
+  archived, the other lane's kind), and never joins an account to a lane by itself: Anthony adds accounts in Legion.
+  `off` stops the read and both kinds of move. Checked in `check/GroupsHarness.cs`.
 
 Checked in `check/AgentHarness.cs` (`PropAccounts`, the lane rule part) and `test/nt8-agents.test.js`.
 
