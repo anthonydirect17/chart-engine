@@ -876,7 +876,8 @@ redraws on its own when the profile changes.
 Move profile (the reset build, item 13c, the Profile tool): `setTool('profile')`, then a drag across a move (or a click at
 each end) picks whole bars and draws the volume at each price over that span, its POC and its 70% value area, with a tag box
 (the span in New York, the move in points, the contracts, EXACT or ESTIMATED, an x). One at a time on the chart; Escape, its
-x, a new one or `clearMoveProfile()` clears it. It is never a drawing: not in `getDrawings()`, never on `'drawings'`, never
+x, a new one or `clearMoveProfile()` clears it. 1.69.0: drag an edge to widen or narrow the span, or the histogram or the tag
+box to slide it (whole bars); on release it is measured again, `'moveProfile'` tells the new one and EXACT is asked again. It is never a drawing: not in `getDrawings()`, never on `'drawings'`, never
 saved. `moveProfile()` is the one shown (`{ from, to, exact, poc, vah, val, high, low, points, total, vaVolume, rows }`, or
 null) and `on('moveProfile', fn)` tells each change. Its volume comes from `setMoveSource({ minutes, exact })`:
 - `minutes(from, to)`: the page's 1 minute bars `[{ t, h, l, v }]` (the whole list will do). The ESTIMATE spreads each

@@ -135,7 +135,12 @@ function stubChart() {
     press(chart.barToX(i0), y); cv.handlers.pointermove(ev(chart.barToX(i1), y)); cv.handlers.pointerup(ev(chart.barToX(i1), y)); frame();
   };
   const key = k => host.handlers.keydown({ key: k, preventDefault() {} });
-  return { E, chart, ops, bars, frame, press, dragAcross, key };
+  /* 1.69.0: a press, its moves and its release (or a cancel), then a frame */
+  const drag = (x0, y0, x1, y1, extra) => {
+    cv.handlers.pointerdown(ev(x0, y0, extra)); cv.handlers.pointermove(ev((x0 + x1) / 2, y1, extra)); cv.handlers.pointermove(ev(x1, y1, extra));
+    (extra && extra.cancel ? cv.handlers.pointercancel : cv.handlers.pointerup)(ev(x1, y1, Object.assign({}, extra, extra && extra.cancel ? { type: 'pointercancel' } : {}))); frame();
+  };
+  return { E, chart, ops, bars, frame, press, dragAcross, key, drag, cv, ev };
 }
 
 test('the tool: a drag across bars makes one move profile of those whole bars, never a drawing, and the tool goes off', () => {
@@ -240,4 +245,95 @@ test('the EXACT hook: a whole answer, sync or a Promise, says EXACT; anything el
   chart.setMoveSource({ exact: () => Promise.reject(new Error('made up')) });
   chart.setTool('profile'); dragAcross(20, 29); await new Promise(r => setImmediate(r));
   assert.equal(chart.moveProfile().exact, false, 'a rejected answer');
+});
+
+/* ---- 1.69.0: click and drag (Anthony 2026-12-10: "the ability to click and drag expand shrink and move it"; what changes:
+   "Its measured span", measured again over the new span) */
+function made(i0, i1, src) {
+  const t = stubChart();
+  if (src) t.chart.setMoveSource(src);
+  t.chart.setTool('profile'); t.dragAcross(i0, i1); t.frame();
+  const sp = t.chart.barToX(1) - t.chart.barToX(0), m = t.chart.moveProfile();
+  return Object.assign(t, { sp, m, yMid: t.chart.priceToY((m.low + m.high) / 2), left: t.chart.barToX(i0) - sp / 2, right: t.chart.barToX(i1) + sp / 2 });
+}
+
+test('drag: the right edge widens or narrows the span, in whole bars, measured again', () => {
+  const { chart, bars, drag, sp, yMid, right } = made(60, 79);
+  const seen = []; chart.on('moveProfile', m => seen.push(m));
+  drag(right, yMid, right + sp * 5, yMid);
+  let m = chart.moveProfile();
+  assert.deepEqual([m.from, m.to], [bars[60].t, bars[84].t + 60], 'five bars more');
+  assert.equal(m.total, 25 * 10, 'every contract of the 25 bars');
+  assert.equal(m.high, bars[84].h);
+  assert.equal(seen.length, 1, 'told once, on the release');
+  const r2 = chart.barToX(84) + sp / 2;
+  drag(r2, yMid, r2 - sp * 10, yMid);
+  m = chart.moveProfile();
+  assert.deepEqual([m.from, m.to, m.total], [bars[60].t, bars[74].t + 60, 15 * 10], 'ten bars fewer');
+  assert.deepEqual(chart.getDrawings(), [], 'still never a drawing');
+});
+
+test('drag: the left edge, never past the right one (one bar at least)', () => {
+  const { chart, bars, drag, sp, yMid, left } = made(60, 79);
+  drag(left, yMid, left - sp * 4, yMid);
+  let m = chart.moveProfile();
+  assert.deepEqual([m.from, m.to, m.total], [bars[56].t, bars[79].t + 60, 24 * 10], 'four bars earlier');
+  const l2 = chart.barToX(56) - sp / 2;
+  drag(l2, yMid, l2 + sp * 60, yMid);
+  m = chart.moveProfile();
+  assert.deepEqual([m.from, m.to, m.total], [bars[79].t, bars[79].t + 60, 10], 'dragged past the right edge: its last bar alone');
+});
+
+test('drag: the histogram or the tag box slides the span, the same width, never past the first or last bar', () => {
+  const { chart, bars, drag, sp, yMid, left } = made(60, 79);
+  const inRows = left + sp * 3;
+  drag(inRows, yMid, inRows - sp * 10, yMid);
+  let m = chart.moveProfile();
+  assert.deepEqual([m.from, m.to, m.total], [bars[50].t, bars[69].t + 60, 200], 'ten bars earlier, 20 bars still');
+  const b = chart.moveProfileBox().box, bx = b.x + 12, by = b.y + b.h - 6;
+  drag(bx, by, bx + sp * 500, by);
+  m = chart.moveProfile();
+  assert.deepEqual([m.from, m.to], [bars[100].t, bars[119].t + 30], 'held at the last bar (the forming bar counts up to now)');
+});
+
+test('drag: a press elsewhere pans as before; Shift never grabs it; a cancelled drag leaves it as it was', () => {
+  const { chart, drag, sp, yMid, right, left } = made(60, 79);
+  const before = chart.moveProfile();
+  drag(left + (right - left) * 0.8, yMid, left + (right - left) * 0.8 + 40, yMid);
+  assert.deepEqual(chart.moveProfile(), before, 'a press inside the span but off the histogram pans');
+  const r = chart.barToX(79) + sp / 2, y = chart.priceToY((before.low + before.high) / 2);
+  drag(r, y, r + sp * 5, y, { shiftKey: true });
+  assert.deepEqual(chart.moveProfile(), before, 'Shift is for orders');
+  const r2 = chart.barToX(79) + sp / 2;
+  drag(r2, y, r2 + sp * 5, y, { cancel: true });
+  assert.deepEqual(chart.moveProfile(), before, 'cancelled');
+});
+
+test('drag: EXACT is asked again for the new span; a drag back to where it was keeps the answer it had', () => {
+  const asked = [];
+  const { chart, bars, drag, sp, yMid, right } = made(20, 29, { exact: span => { asked.push(span.from + '-' + span.to); return { whole: true, rows: [[105, 7], [105.25, 3]] }; } });
+  assert.equal(asked.length, 1);
+  assert.equal(chart.moveProfile().exact, true);
+  drag(right, yMid, right + sp * 3, yMid);
+  assert.deepEqual(asked, [bars[20].t + '-' + (bars[29].t + 60), bars[20].t + '-' + (bars[32].t + 60)], 'asked for the new span');
+  assert.equal(chart.moveProfile().exact, true);
+  const r2 = chart.barToX(32) + sp / 2;
+  drag(r2, yMid, r2 + sp * 0.2, yMid);
+  assert.equal(asked.length, 2, 'not moved a whole bar: nothing asked');
+  assert.equal(chart.moveProfile().to, bars[32].t + 60);
+});
+
+test('drag: its edges and grips show only under the mouse, so the look is as it was', () => {
+  const { E, chart, ops, cv, ev, frame, sp, yMid, right } = made(60, 79);
+  const C = E.util.MOVE_COLORS;
+  const strokes = () => ops.filter(o => o.op === 'stroke').length;
+  const off = ev(right - sp * 15, chart.priceToY(chart.moveProfile().low) + 200);
+  cv.handlers.pointermove(off); frame();
+  const plain = strokes();
+  assert.ok(plain > 0, 'a frame was drawn');
+  cv.handlers.pointermove(ev(right, yMid)); frame();
+  assert.equal(strokes(), plain + 4, 'two edge lines and two grips under the mouse (' + plain + ' then ' + strokes() + ')');
+  assert.equal(cv.style.cursor, 'ew-resize');
+  cv.handlers.pointermove(off); frame();
+  assert.equal(strokes(), plain, 'gone off it');
 });
