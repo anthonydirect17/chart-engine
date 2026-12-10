@@ -34,7 +34,7 @@ test('0.5.0 agents: the new file ships, is compile-checked and harnessed', () =>
   for (const f of ['check.sh', 'orders.sh']) assert.match(read(path.join('check', f)), /ChartBridgeBot\.cs ChartBridgeAgents\.cs ChartBridgeStrategies\.cs/);
   assert.match(read(path.join('check', 'orders.sh')), /check\/AgentHarness\.cs/);
   assert.match(read(path.join('check', 'OrdersHarness.cs')), /Section\("agents \(0\.5\.0\)", AgentHarness\.Run\);/);
-  assert.match(main, /public const string Version = "0\.(5\.[0-8]|6\.([0-9]|1[0-9]|2[0-8])|7\.[0-2]|8\.0)";/);   // 0.7.1: the engine's bars for the four roots (agents unchanged); 0.6.28: the copy gate on WORK (agents unchanged); 0.6.27: ChartBridge copies itself (agents unchanged but ArmedForCopy, read only); 0.6.26: after a cold start (agents unchanged); 0.6.25: the combined release (agentStopAll, agentFlattenOff, the go-live guards); 0.6.24: release 1 (the personal bot, Cut half); 0.6.21: the pick, profitToday, the roster reader tightened; 0.6.20: the roster served; 0.6.19: the day's profit stop; 0.6.18: entry rules per trader (market entry, no target); 0.6.17: Kill all for the prop accounts; 0.6.16: prop accounts (Auto kept through the reset and one restore after a restart, prop only); 0.6.15: the 1 second pull retired; 0.6.14: the tick day check rule; 0.6.13: the tick day's morning catch-up, the raw deleted once packed; 0.6.12: the bar trail follow-ups; 0.6.10: the account lifecycle (remove-only for an account NinjaTrader no longer lists, Hide leaves the group); 0.6.9: the stats suite's Phase 2 (1 second bars, the order record, decision ids; recording only); 0.6.8: the minute book (the history path only); 0.6.7: the bench, no hedging always on, a group's own rules optional; 0.6.6: the firm's limits on entries, riskAlert, firmMinimum, copierFollowerRemove; 0.6.5: each member's own rules and the risk percent; 0.6.4: no false no-trade-record alarm, the alarm cleared, Merge on an off follower; 0.6.3: the audit fixes (a missed reset caught up, closes not seen, files that survive a power cut, the kill switch kept); 0.6.2: group stand-downs and league seats; 0.6.1: a group's type and default hero; 0.6.0: group trading (seats); 0.5.8: groups and accountState; 0.5.7: the plan id, the TradeLost hold, None and the daily reset; 0.5.1: the accounts follow NinjaTrader, on top of 0.5.0; 0.5.3: the agents' MNQ cap; 0.5.4: the window while exposed; 0.5.5: the accounts line and unknown keys; 0.5.6: the time check
+  assert.match(main, /public const string Version = "0\.(5\.[0-8]|6\.([0-9]|1[0-9]|2[0-8])|7\.[0-2]|8\.[01])";/);   // 0.8.1: the liquidity roll (these lines unchanged); 0.7.1: the engine's bars for the four roots (agents unchanged); 0.6.28: the copy gate on WORK (agents unchanged); 0.6.27: ChartBridge copies itself (agents unchanged but ArmedForCopy, read only); 0.6.26: after a cold start (agents unchanged); 0.6.25: the combined release (agentStopAll, agentFlattenOff, the go-live guards); 0.6.24: release 1 (the personal bot, Cut half); 0.6.21: the pick, profitToday, the roster reader tightened; 0.6.20: the roster served; 0.6.19: the day's profit stop; 0.6.18: entry rules per trader (market entry, no target); 0.6.17: Kill all for the prop accounts; 0.6.16: prop accounts (Auto kept through the reset and one restore after a restart, prop only); 0.6.15: the 1 second pull retired; 0.6.14: the tick day check rule; 0.6.13: the tick day's morning catch-up, the raw deleted once packed; 0.6.12: the bar trail follow-ups; 0.6.10: the account lifecycle (remove-only for an account NinjaTrader no longer lists, Hide leaves the group); 0.6.9: the stats suite's Phase 2 (1 second bars, the order record, decision ids; recording only); 0.6.8: the minute book (the history path only); 0.6.7: the bench, no hedging always on, a group's own rules optional; 0.6.6: the firm's limits on entries, riskAlert, firmMinimum, copierFollowerRemove; 0.6.5: each member's own rules and the risk percent; 0.6.4: no false no-trade-record alarm, the alarm cleared, Merge on an off follower; 0.6.3: the audit fixes (a missed reset caught up, closes not seen, files that survive a power cut, the kill switch kept); 0.6.2: group stand-downs and league seats; 0.6.1: a group's type and default hero; 0.6.0: group trading (seats); 0.5.8: groups and accountState; 0.5.7: the plan id, the TradeLost hold, None and the daily reset; 0.5.1: the accounts follow NinjaTrader, on top of 0.5.0; 0.5.3: the agents' MNQ cap; 0.5.4: the window while exposed; 0.5.5: the accounts line and unknown keys; 0.5.6: the time check
   assert.ok(!/(^|[\s(=,+:?])\$"/m.test(acode) && !/\?\.\w/.test(acode) && !/\bnameof\(/.test(acode), 'C# 5');
 });
 
@@ -192,7 +192,7 @@ test('0.5.7 None and the daily reset (DECISION 2026-10-14e): ChartBridge runs it
   assert.match(acc, /public const string None = "-";/);
   // 0.6.16: the one place now holds its one exception: an agent whose every seat is prop and whose saved Auto names this account
   const keep = bodies(acc, 'KeepThroughReset');
-  assert.match(keep, /if \(!PersonalNamed \|\| branch == null \|\| !branch\.StartsWith\("agent:", StringComparison\.Ordinal\)\) return false;/, 'no personalAccount line, the bot and the copier: never');
+  assert.match(keep, /if \(!(?:PersonalNamed|PropKnown) \|\| branch == null \|\| !branch\.StartsWith\("agent:", StringComparison\.Ordinal\)\) return false;/, 'no personalAccount line, the bot and the copier: never');
   assert.match(keep, /return seats\.Count > 0 && seats\.All\(x => IsProp\(x\)\) && ag\.SavedAutoOn\(account\);/, 'only every seat prop, and only from the saved file');
   assert.equal((acode.match(/KeepThroughReset\(/g) || []).length, 1, 'asked in one place, the agent\'s reset');
   // Anthony 2026-11-11: Auto ends with the trading day. The reset switches it off and removes the saved Auto BEFORE it asks, so
@@ -227,7 +227,7 @@ test('0.6.16 prop accounts: every new branch passes through IsProp; nothing is p
   const acc = strip(read('ChartBridgeAccounts.cs'));
   // the one predicate: no pick, the personal account itself, Backtest or Playback, Sim, or not listed: not prop
   const isProp = bodies(acc, 'IsProp');
-  assert.match(isProp, /string p = personal;\s*if \(p == null \|\| string\.IsNullOrEmpty\(name\) \|\| IsNone\(name\)\) return false;/, 'no pick: nothing is prop');
+  assert.match(isProp, /string p = personal;\s*(?:if \(p == null \|\| string\.IsNullOrEmpty\(name\) \|\| IsNone\(name\)\) return false;|if \(string\.IsNullOrEmpty\(name\) \|\| IsNone\(name\)\) return false;\s*if \(p == null\) \{ if \(!ChartBridgeLegion\.BotsOnly \|\| !ChartBridgeGroups\.InLedger\(name\)\) return false; \})/, 'no pick: nothing is prop (0.8.1: but on a bots-only PC, The Desk\'s eval and funded accounts)');
   assert.match(isProp, /if \(string\.Equals\(name, p, StringComparison\.OrdinalIgnoreCase\)\) return false;/, 'the personal account is never prop');
   assert.match(isProp, /if \(ChartBridgeOrders\.IsNeverTradable\(name\)\) return false;/, 'Backtest and Playback are never prop');
   assert.match(isProp, /if \(same\.Count == 0\) return false;\s*return same\.All\(a => !ChartBridgeBot\.IsSim\(a\) && !ChartBridgeAccounts\.IsSim\(a\)\);/, 'not listed, or Sim by either test: not prop');
@@ -254,13 +254,13 @@ test('0.6.16 prop accounts: every new branch passes through IsProp; nothing is p
   // the agent: the file is written only behind PersonalNamed and AllSeatsProp (IsProp for every seat)
   assert.match(bodies(acode, 'AllSeatsProp'), /return seats\.Count > 0 && seats\.All\(x => ChartBridgeBranches\.IsProp\(x\)\);/);
   assert.equal((acode.match(/ChartBridgeFiles\.SaveAutoIntent\(/g) || []).length, 1, 'one place writes the file');
-  assert.match(bodies(acode, 'SyncAutoIntent'), /if \(m == "auto" && ChartBridgeBranches\.PersonalNamed && AllSeatsProp\(\)\)\s*\{\s*string err = ChartBridgeFiles\.SaveAutoIntent\(AutoFile, "agent " \+ Id, KeyNow\(\)\);/);
+  assert.match(bodies(acode, 'SyncAutoIntent'), /if \(m == "auto" && ChartBridgeBranches\.(?:PersonalNamed|PropKnown) && AllSeatsProp\(\)\)\s*\{\s*string err = ChartBridgeFiles\.SaveAutoIntent\(AutoFile, "agent " \+ Id, KeyNow\(\)\);/);
   // the start: the file is read only with the line; the mode is still Shadow first
-  assert.match(bodies(acode, 'Start'), /mode = "shadow";[\s\S]*string intent = ChartBridgeBranches\.PersonalNamed \? ChartBridgeFiles\.AutoIntent\(AutoFile\) : null;\s*lock \(Sync\) autoRestorePending = intent != null;/);
+  assert.match(bodies(acode, 'Start'), /mode = "shadow";[\s\S]*string intent = ChartBridgeBranches\.PersonalNamed (?:\|\| ChartBridgeBranches\.LedgerDecides )?\? ChartBridgeFiles\.AutoIntent\(AutoFile\) : null;\s*lock \(Sync\) autoRestorePending = intent != null;/);
   // the one restore: under PlaceGate; no line, the kill switch, another account, a seat not known (waits), not prop, not flat: no Auto
   const tr = bodies(acode, 'TryRestoreAuto');
   assert.match(tr, /lock \(PlaceGate\)/);
-  assert.match(tr, /if \(!ChartBridgeBranches\.PersonalNamed\) no = [^\n]*\n\s*else if \(k\) no = "the kill switch is on";/);
+  assert.match(tr, /if \(!ChartBridgeBranches\.(?:PersonalNamed|PropKnown)\) no = [^\n]*\n\s*else if \(k\) no = "the kill switch is on";/);
   assert.match(tr, /else if \(string\.IsNullOrEmpty\(intent\) \|\| intent != key\) no = /);
   assert.match(tr, /if \(seats\.Any\(x => ChartBridgeBranches\.UnknownWhy\(FindAccount\(x\), x\) != null\)\) return;/, 'a seat not known yet: this pass does not decide');
   assert.match(tr, /List<string> notProp = seats\.Where\(x => !ChartBridgeBranches\.IsProp\(x\)\)\.ToList\(\);/);
@@ -290,7 +290,7 @@ test('0.6.16 prop accounts: every new branch passes through IsProp; nothing is p
 test('0.6.17 Kill all for the prop accounts: only agents whose every account is prop; the kill switch and Shadow first, then its own flatten', () => {
   assert.match(acode, /\{ "agentKillAllProp", new\[\] \{ "type", "cid" \} \},/, 'no agent key: it is every agent on prop accounts');
   const all = bodies(acode, 'PageKillAllProp');
-  assert.match(all, /if \(!ChartBridgeBranches\.PersonalNamed\) return "Kill all acts on prop accounts only/, 'no personal account picked: refused, nothing done');
+  assert.match(all, /if \(!ChartBridgeBranches\.(?:PersonalNamed|PropKnown)\) return "Kill all acts on prop accounts only/, 'no personal account picked: refused, nothing done');
   assert.match(all, /foreach \(ChartBridgeAgent a in All\(\)\)\s*\{[^\n]*\n\s*try\s*\{\s*string words = a\.KillProp\(\);[\s\S]*?\}\s*catch \(Exception ex\) \{ failed\.Add\(a\.Id\);/, 'one agent that throws never stops the others (the review\'s N3)');
   assert.match(all, /else if \(a\.KillMixed\(\)\) mixed\.Add\(a\.Id\);/, 'an agent on the personal account and prop accounts is named, loudly (N1)');
   assert.match(all, /Only the traders' own orders were cancelled: an order placed by hand, the bot's or the copier's stays and can still fill/, 'the status line says a hand order stays (F2)');
@@ -311,7 +311,7 @@ test('0.6.17 Kill all for the prop accounts: only agents whose every account is 
   assert.ok(killIn.indexOf('KillLocked(true)') > 0 && killIn.indexOf('KillLocked(true)') < killIn.indexOf('StartFlatten('), 'N1: in that order');
   // the review of 0.6.17: F1 (scope for a kill: an unlisted account is in), F2 (own orders only), N2 (never the action rate)
   const scope = bodies(acode, 'KillScope');
-  assert.match(scope, /if \(!ChartBridgeBranches\.PersonalNamed \|\| ChartBridgeBranches\.IsPersonal\(name\)\) return false;/);
+  assert.match(scope, /if \(!ChartBridgeBranches\.(?:PersonalNamed|PropKnown) \|\| ChartBridgeBranches\.IsPersonal\(name\)\) return false;/);
   assert.match(scope, /if \(ChartBridgeOrders\.IsNeverTradable\(name\)\) return false;/);
   assert.match(scope, /Account listed = FindAccount\(name\);\s*return listed == null \|\| !\(ChartBridgeBot\.IsSim\(listed\) \|\| ChartBridgeAccounts\.IsSim\(listed\)\);/, 'not listed: in scope');
   assert.match(acode, /List<Order> others = may\.Where\(o => o != j\.Close && \(j\.Owned \? \(!j\.OwnOnly \|\| IsMine\(o\)\) : \(IsMine\(o\) && !\(IsReStop\(o\) && \(p1 != 0 \|\| p2 != 0\)\)\)\)\)\.ToList\(\);/, 'own orders only when the job says so; every other flatten as before');

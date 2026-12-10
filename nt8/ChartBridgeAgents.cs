@@ -1116,7 +1116,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         // agentKill (one agent, no flatten) is unchanged.
         private static string PageKillAllProp(string cid)
         {
-            if (!ChartBridgeBranches.PersonalNamed) return "Kill all acts on prop accounts only, and no personal account is picked (the Accounts tab), so no account is prop: nothing was done";
+            if (!ChartBridgeBranches.PropKnown) return "Kill all acts on prop accounts only, and no personal account is picked (the Accounts tab)" + (ChartBridgeBranches.LedgerDecides ? " and The Desk's account ledger has not been read yet" : "") + ", so no account is prop: nothing was done";
             List<string> did = new List<string>(), left = new List<string>(), mixed = new List<string>(), failed = new List<string>();
             foreach (ChartBridgeAgent a in All())
             {
@@ -2636,7 +2636,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             string m;
             lock (Sync) { m = mode; autoRestorePending = false; }
-            if (m == "auto" && ChartBridgeBranches.PersonalNamed && AllSeatsProp())
+            if (m == "auto" && ChartBridgeBranches.PropKnown && AllSeatsProp())   // 0.8.1: or the ledger decides (a bots-only PC)
             {
                 string err = ChartBridgeFiles.SaveAutoIntent(AutoFile, "agent " + Id, KeyNow());
                 // the trading day it was set in (the reset's own day rule): a restore counts only inside that day
@@ -2747,7 +2747,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (!pend) return;
                 string key = KeyNow(), intent = ChartBridgeFiles.AutoIntent(AutoFile), no = null;
                 List<string> seats = SeatNames();
-                if (!ChartBridgeBranches.PersonalNamed) no = "no personal account is picked";
+                if (ChartBridgeBranches.LedgerDecides && !ChartBridgeGroups.LedgerKnown) return;   // 0.8.1: The Desk's ledger not read yet since the start: this pass does not decide
+                if (!ChartBridgeBranches.PropKnown) no = "no personal account is picked";
                 else if (k) no = "the kill switch is on";
                 else if (m != "shadow") no = "its mode is " + m;
                 else if (string.IsNullOrEmpty(intent) || intent != key) no = "its saved Auto was set on another account";
@@ -2800,7 +2801,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (kill == -1) Log("agent " + Id + ": agent-" + Id + "-kill.txt is there but could not be read yet (held open): the kill switch is on; ChartBridge reads it again");
             if (kill.HasValue) Log("agent " + Id + ": its kill switch is still on (" + KilledWords(kill.Value) + "; kept through the restart): every agent order is refused until it is released on the page");
             // prop accounts: a saved Auto intent is looked for only when a personal account is picked (no pick: as 0.6.15)
-            string intent = ChartBridgeBranches.PersonalNamed ? ChartBridgeFiles.AutoIntent(AutoFile) : null;
+            string intent = ChartBridgeBranches.PersonalNamed || ChartBridgeBranches.LedgerDecides ? ChartBridgeFiles.AutoIntent(AutoFile) : null;   // 0.8.1: or a bots-only PC (the ledger decides)
             lock (Sync) autoRestorePending = intent != null;
             if (intent != null) Log("agent " + Id + ": a saved Auto is there (agent-" + Id + "-auto.txt): Auto comes back once, only if its account is the same, prop, known, flat and idle, and the kill switch is off");
             Log("agent channel ON for " + Id + ": it may connect at ws://localhost:" + ChartBridgeConfig.Port + "/agent/" + Id + " (account " + AccountWords() + " (" + AcctMark() + ")" + (League ? ", a league seat" : "") + ", starting in shadow)");
@@ -5627,7 +5628,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         internal static bool KillScope(string name)
         {
             if (string.IsNullOrEmpty(name) || ChartBridgeBranches.IsNone(name)) return false;
-            if (!ChartBridgeBranches.PersonalNamed || ChartBridgeBranches.IsPersonal(name)) return false;
+            if (!ChartBridgeBranches.PropKnown || ChartBridgeBranches.IsPersonal(name)) return false;   // 0.8.1: or the ledger decides
             if (ChartBridgeOrders.IsNeverTradable(name)) return false;   // Backtest, Playback
             Account listed = FindAccount(name);
             return listed == null || !(ChartBridgeBot.IsSim(listed) || ChartBridgeAccounts.IsSim(listed));   // a known Sim account: out; not listed: in

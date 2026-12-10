@@ -1,5 +1,5 @@
 /*
- * FlowCore: the pure part of the Flow panel (live/flow.html, live/flow.js; the reset build, item 13b, Anthony 2026-12-08:
+ * FlowCore: the pure part of the Flow panel (live/flow.js on the chart grid; the reset build, item 13b, Anthony 2026-12-08:
  * "map flows a little bit better", its own panel on the chart page, a 15 minute chart by default, full sessions). No DOM:
  * Node tests require it (test/flow.test.js); a plain <script> sets window.FlowCore. live/flow.js draws it.
  *

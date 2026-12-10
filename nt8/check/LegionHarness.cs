@@ -110,6 +110,32 @@ public static class LegionHarness
             p = Last();
             check(p != null && p[1] == "made-up-token-2" && ChartBridgeLegion.DiagJson().Contains("\"state\":\"sent\""), "legion: the token file read again, sent");
 
+            // 0.8.1: a token file put in place after the start (missing, then empty, then written) works with no F5 and no Clear
+            string lateFile = tokenFile + ".late";
+            try { File.Delete(lateFile); } catch (Exception) { }
+            check(ChartBridgeLegion.ReadConfig("legionTokenFile", lateFile), "legion (0.8.1): legionTokenFile names a file that is not there yet");
+            ChartBridgeLegion.Clear();
+            int lateBefore = Count();
+            clock += 1000;
+            ChartBridgeLegion.MaybeSend(core.Replace("\"n\":1", "\"n\":51"));
+            Idle();
+            check(Count() == lateBefore && ChartBridgeLegion.DiagJson().Contains("legionTokenFile is missing or empty"), "legion (0.8.1): the file missing: nothing sent, refused with why");
+            File.WriteAllText(lateFile, "\n");
+            clock += 1000;
+            ChartBridgeLegion.MaybeSend(core.Replace("\"n\":1", "\"n\":52"));
+            Idle();
+            check(Count() == lateBefore && ChartBridgeLegion.DiagJson().Contains("legionTokenFile is missing or empty"), "legion (0.8.1): the file empty: still nothing sent");
+            File.WriteAllText(lateFile, "made-up-token-late\n");
+            clock += 1000;
+            check(ChartBridgeLegion.MaybeSend(core.Replace("\"n\":1", "\"n\":53")) && WaitFor(() => Count() == lateBefore + 1, 3000) && Idle(), "legion (0.8.1): the file written: the next try reads it and sends (no F5)");
+            p = Last();
+            check(p != null && p[1] == "made-up-token-late" && ChartBridgeLegion.DiagJson().Contains("\"state\":\"sent\"") && !ChartBridgeLegion.DiagJson().Contains("made-up-token-late"),
+                  "legion (0.8.1): the late file's token in the header only; /diag says sent and never carries it");
+            bool logged; lock (NinjaTrader.Code.Output.Lines) logged = NinjaTrader.Code.Output.Lines.Any(l => l.Contains("made-up-token-late"));
+            check(!logged, "legion (0.8.1): the token never reaches the Output window");
+            check(ChartBridgeLegion.ReadConfig("legionTokenFile", tokenFile), "legion: back to the first token file");
+            try { File.Delete(lateFile); } catch (Exception) { }
+
             // a slow Legion: down, said with why; the next change is sent again (nothing is lost but a moment)
             delayMs = 2500;
             clock += 1000;

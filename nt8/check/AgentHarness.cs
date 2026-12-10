@@ -7111,12 +7111,42 @@ public static partial class AgentHarness
             PropStart("PROP-1", false);
             Check(!ChartBridgeBranches.PersonalNamed && !ChartBridgeBranches.IsProp("PROP-1") && !ChartBridgeBranches.IsProp("MINE-1") && !ChartBridgeBranches.IsProp("SIM-E"),
                   "prop: no personal account picked: nothing is prop");
+            // 0.8.1 (Anthony 2026-12-09: new and promoted evals "automatically accepted" on the server): a bots-only PC with no
+            // personal pick takes its prop accounts from The Desk's ledger, with the same NinjaTrader tests; elsewhere nothing changes
+            ChartBridgeGroups.LedgerForCheck(new[] { "PROP-1", "SIM-E", "NOT-LISTED" });
+            Check(!ChartBridgeBranches.IsProp("PROP-1") && !ChartBridgeBranches.PropKnown && !ChartBridgeBranches.LedgerDecides,
+                  "prop: the ledger read on a PC that is not bots-only: still nothing is prop with no pick");
+            ChartBridgeLegion.BotsOnly = true;
+            try
+            {
+                ChartBridgeGroups.LedgerForCheck(null);
+                Check(ChartBridgeBranches.LedgerDecides && !ChartBridgeBranches.PropKnown && !ChartBridgeBranches.IsProp("PROP-1"),
+                      "prop: bots-only, the ledger not read yet: nothing is prop and prop cannot be told yet");
+                ChartBridgeGroups.LedgerForCheck(new[] { "PROP-1", "SIM-E", "NOT-LISTED" });
+                Check(ChartBridgeBranches.PropKnown && ChartBridgeBranches.IsProp("PROP-1") && ChartBridgeBranches.IsProp("prop-1") && !ChartBridgeBranches.IsProp("PROP-2") &&
+                      !ChartBridgeBranches.IsProp("MINE-1") && !ChartBridgeBranches.IsProp("SIM-E") && !ChartBridgeBranches.IsProp("NOT-LISTED") && !ChartBridgeBranches.IsProp(null),
+                      "prop: bots-only, no pick: The Desk's eval and funded accounts are prop (NinjaTrader lists them, never Sim); every other account is not");
+                Check(ChartBridgeAccounts.AccountsJson(Account.All.ToList(), 0).Contains("\"propBy\":\"ledger\""), "prop: the accounts message says the ledger decides");
+                ChartBridgeGroups.LedgerForCheck(new[] { "PROP-1", "PROP-2" });
+                Check(ChartBridgeBranches.IsProp("PROP-2"), "prop: bots-only: an eval The Desk types later is prop at its next read, with nothing done on this PC");
+            }
+            finally { ChartBridgeLegion.BotsOnly = false; ChartBridgeGroups.LedgerForCheck(null); }
+            Check(!ChartBridgeBranches.IsProp("PROP-1") && !ChartBridgeBranches.PropKnown, "prop: bots-only off again: as before");
             PropStart("PROP-1", true);
             Check(ChartBridgeBranches.PersonalNamed && ChartBridgeBranches.IsProp("PROP-1") && ChartBridgeBranches.IsProp("prop-2") && !ChartBridgeBranches.IsProp("MINE-1") && !ChartBridgeBranches.IsProp("mine-1") &&
                   !ChartBridgeBranches.IsProp("SIM-E") && !ChartBridgeBranches.IsProp("Sim101") && !ChartBridgeBranches.IsProp("Playback101") && !ChartBridgeBranches.IsProp("Backtest") &&
                   !ChartBridgeBranches.IsProp("NOT-LISTED") && !ChartBridgeBranches.IsProp("-") && !ChartBridgeBranches.IsProp(null),
                   "prop: with the line: every account but the personal one, Sim, Playback, Backtest, None and one NinjaTrader does not list");
             Check(!NinjaTrader.Code.Output.Lines.Any(x => x.Contains("personal account") && x.Contains("MINE-1")), "prop: the personal account's name is never in the Output window");
+            ChartBridgeLegion.BotsOnly = true;
+            try
+            {
+                ChartBridgeGroups.LedgerForCheck(new[] { "PROP-2" });
+                Check(ChartBridgeBranches.PropKnown && !ChartBridgeBranches.LedgerDecides && ChartBridgeBranches.IsProp("PROP-1") && !ChartBridgeBranches.IsProp("MINE-1") &&
+                      ChartBridgeAccounts.AccountsJson(Account.All.ToList(), 0).Contains("\"propBy\":\"personal\""),
+                      "prop: bots-only with a personal pick: the pick decides, as on every other PC");
+            }
+            finally { ChartBridgeLegion.BotsOnly = false; ChartBridgeGroups.LedgerForCheck(null); }
             string aj = ChartBridgeAccounts.AccountsJson(Account.All.ToList(), 0);
             // each account's own marks: the first personal and prop after its name
             Func<string, string> marks = n => { int i = aj.IndexOf("\"name\":\"" + n + "\""); Match mm = i < 0 ? Match.Empty : Regex.Match(aj.Substring(i), "\"personal\":(true|false),\"prop\":(true|false)"); return mm.Success ? mm.Groups[1].Value + "," + mm.Groups[2].Value : "?"; };

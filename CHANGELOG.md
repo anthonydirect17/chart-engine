@@ -1,5 +1,95 @@
 # Changelog
 
+## ChartBridge 0.8.1 and chart 1.69.0 (2026-12-10): the liquidity roll, Flow on the chart grid, the move profile drags
+
+ChartBridge 0.8.1 is copied by the PC updater and needs F5 in NinjaTrader once flat. The page (1.69.0) works with any
+ChartBridge from 0.6.2: `live/COMPAT.json` `minChartBridge` stays 0.6.2.
+
+### The page (chart 1.69.0)
+
+- **Flow is a panel on the chart grid** (Anthony 2026-12-10: "it was supposed to be build as I intended, as an actual panel
+  we can just add to the chart grid"): + Add panel offers Flow; it mounts in the workspace (`live/workspace.js` mountFlow)
+  on the page's own shared feed, its instrument, bars and indicator menu in the panel's header, the chart and its five
+  readouts in the body, each Flow panel its own instrument and bars, saved with the layout. The Flow window (`flow.html`)
+  and its top bar button are gone. The Flow files (`flow-core.js`, `flow.js`, `flow.css`) are on the PC install list
+  (`nt8/install-files.json`) at last: they never were, which is why the Flow window did not open on WORK.
+- **The move profile drags** (Anthony 2026-12-10: "the ability to click and drag expand shrink and move it"; what changes:
+  "Its measured span"; the colours stay as they are): drag an edge to widen or narrow the span, or the histogram or the tag
+  box to slide it, in whole bars; while dragged it is drawn ESTIMATED, on release it is measured again and EXACT asked
+  again. Its edges and grips show only under the mouse; a press elsewhere on the span still pans; Shift and Ctrl never
+  grab it; a cancelled drag leaves it as it was (`test/move-profile.test.js`, `npm run smoke:profile`).
+- **The Agents panel is a view into Legion** (Anthony, structure review 2026-12-09, item 11: "I would like to maintain a panel
+  in my chart page that is a view into legion. Whats running, days performance, position, p&l. Just so at a glance from my
+  trading, I can also see the bots positions"; 2026-12-10: plain cards, not the drone sky): + Add panel, Agents shows one small
+  card per running bot on every trading PC (its name, PC and lane, account chips by their real names, Auto, Copilot, Shadow or
+  Off, each account's position: side, size and average, and the day's P&L) and a total line (today's P&L of every account
+  Legion knows, each PC's feed age). Read only, no button that acts: "Open Legion" is a plain link (a new window), the controls
+  stay in Legion. Its source is Legion's new `GET /api/glance` (Bot-Lab `legion/glance.py`, branch `claude/legion-glance`),
+  read every 2 s, one read a page, only while the panel is shown, with no credentials; Legion's address is ChartBridge's own
+  (`legion` in config.txt), read from `/diag` `legion.url` (ChartBridge 0.8.0: no ChartBridge change). Plain words when Legion
+  is not set on this PC's ChartBridge, when the server cannot be reached (the last answer kept, greyed) and when nothing runs;
+  a number Legion does not know says "not known". New `live/legion-glance.js` and `live/legion-glance.css` (installed); the
+  panel no longer mounts the Drone sky: `agents-sky.js` and `agents-strip.css` are no longer loaded and are kept, installed,
+  until their removal is proven (`agents-strip.js` stays loaded: the quote line uses its `cleanBar`). Tests:
+  `test/legion-glance.test.js`, `npm run smoke:agents` (`test/legion-glance-smoke.mjs`, a made-up Legion labelled SAMPLE DATA;
+  the fake bridge's new `--legion-url`; screenshots `test/out/legion-glance-*.png`); `npm run smoke:agents-strip` is retired
+  with the sky.
+
+### ChartBridge 0.8.1
+
+On 2026-12-10 a trading PC restarted and rolled NQ, MNQ, ES and MES to 03-27 by the old rule (8 days before expiry) while the
+12-26 contracts (expiry Friday 2026-12-18) still held the liquidity; 03-27 barely traded on that feed, so every chart was
+choppy. Anthony: "We should not be auto rolling this early as a rule of thumb, usually 3 days before or so is where I will
+roll." and "Its not always a firm day here or there, I follow the liquidity." Both PCs are pinned to 12-26 in config.txt for
+now; with this release the pins can come out.
+
+- **Watch both contracts** (`nt8/ChartBridgeRoll.cs`): from 14 days before expiry ChartBridge also reads the next contract's
+  daily volume (and open interest, for `/diag` only), quietly, from its own timer.
+- **Roll when the liquidity has moved:** the next contract's daily volume above the current one's at every look (once a
+  minute) through one full session, 18:00 to 17:00 New York. One odd hour never flips it. MNQ follows NQ, MES follows ES: a
+  pair never splits.
+- **Only in the session break, and only when nothing is open:** no position and no working order in the pair on any
+  account, no agent in Auto, the personal bot in Shadow on the pair. Otherwise it waits and says why on the page, in the
+  Output window and in `/diag`.
+- **The backstop:** at the latest 2 trading days before expiry (for 12-26: from the session of 2026-12-16), still only when
+  safe; held past it, it says so loudly (an error on the page).
+- **contract.<ROOT> still wins** for that root. With every served root of a pair pinned, nothing is watched.
+- **One line when it rolls,** on the page and in the Output window: `Rolled NQ and MNQ to 03-27: daily volume 03-27 412k vs
+  12-26 388k`. The switch reconnects every page, as a restart would.
+- **The same on every PC** (only the feed's numbers and the CME calendar decide), and **kept** in `contract-roll.txt`: a
+  restart keeps the contract it had and never rolls early; a decision for an expired contract is cleared.
+- **Bars per session:** the 1-minute bars to The Desk use the old contract for a session before the roll and the new one from
+  it on; the tick file already keys each session by the contract it traded.
+- `/diag` `roll`: both contracts' daily volume, the crossover time, what is due, pending or held (counts, never an account).
+- Nothing in the order path changes for the roll (`ChartBridgeOrders.cs` and every other add-on file but `ChartBridge.cs`,
+  one line of `ChartBridgeBars.cs`, the token file read in `ChartBridgeLegion.cs` and the prop rule below in
+  `ChartBridgeAccounts.cs` and `ChartBridgeAgents.cs` are the 0.8.0 files, `test/nt8-record.test.js`). YM and RTY keep the index date rule.
+- **The server takes new and promoted evals by itself** (Anthony 2026-12-09: "I would almost never pull the charting page up
+  on HOMESERVER, as we dont trade from there, so new eval accounts or evals that promote to funded should be automatically
+  accepted there"): on a bots-only PC (`botsOnly = true`) with no personal account picked, an account is prop when The
+  Desk's account ledger types it eval or funded (the list ChartBridge already reads once a minute with the lane rule), with
+  the same NinjaTrader tests (listed, never Sim, Backtest or Playback). A new or promoted eval is prop at the next read,
+  with nothing done on the PC. Until the ledger is read nothing is prop, and a saved Auto waits for it instead of being
+  dropped. A personal pick, if one is made there, decides as on every PC; every other PC is unchanged. The accounts message
+  gains `propBy` (`personal`, `ledger` or null). Harness checks in `nt8/check/AgentHarness.cs`; 5881 pass.
+- **You fill the lanes** (Anthony 2026-12-10, "You fill the lanes (Recommended)", over the lane rule of 2026-11-13):
+  `laneRule = leave` in `config.txt` keeps the rule's once-a-minute read of The Desk (so new and promoted evals show as
+  prop, and a bots-only PC's ledger works) and its leave moves (blown, passed, archived, the other lane's kind), and never
+  joins an account to a lane by itself: Anthony adds accounts in Legion. `laneRule = on` (the default) and `off` are as
+  before. The groups message's `laneRule` state stays `on` (The Desk is read) and its `why` says `leave only`. Harness check in `nt8/check/GroupsHarness.cs`.
+- **The review of 0.8.1:** a position or a working order in the contract the pair rolls TO no longer holds the roll (only
+  the old contract's can be left behind by a switch); once the old contract's expiry session has ended, the roll is made
+  at the next break whatever holds it, said as an error (nothing can still trade in an expired contract); a roll's hold
+  names the personal account as "the personal account", never by its name; `contract.<ROOT>` pins and `laneRule` are
+  reset on every read of `config.txt`, so a line taken out goes. Harness checks in `nt8/check/RollHarness.cs`.
+- Tests: `nt8/check/RollHarness.cs` (in `npm run check:orders`): a replay of 2026-12-01 to 2026-12-18, a crossover that
+  reverses, holds for a position, a working order and Auto, pins, restarts, the backstop, two PCs, per session, the switch.
+
+Also in 0.8.1, the feed to Legion's token file (`nt8/ChartBridgeLegion.cs`): a `legionTokenFile` that was missing or empty at
+the start used to stay empty until the next F5. Now only a token that reads is kept, and a missing or empty file is read
+again at every try (a refused token was already read again after 30 s), so a token file put in place after ChartBridge
+started works with no F5. The token is still never logged, shown on `/diag` or put in a message (`nt8/check/LegionHarness.cs`).
+
 ## ChartBridge 0.8.0 and chart 1.68.0 (2026-12-09): the reset build: the feed to Legion, the order path, ES and the bid and ask, the heartbeat, Flow and Profile
 
 - **The old Legion page and the shadow league are retired** (PR 135): Legion is its own app in Bot-Lab now, and the chart

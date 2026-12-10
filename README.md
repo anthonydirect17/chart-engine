@@ -619,7 +619,33 @@ trading PC). The page reads `GET /api/chart-league?date=YYYY-MM-DD` from The Des
 - It shows that day's paper trades (on the NQ 1 min chart, when its 5-day history reaches the day: drag back to it) and its
   decisions. The live status (positions, flags, the spend) is today's, never that day's, so it is not shown for a past day.
 - A day with no paper trade and no decision says "No league record for YYYY-MM-DD ... Not enough data to show that day."
-- A past day is never drawn as the faint league marks on the live charts, nor read by the Agents strip.
+- A past day is never drawn as the faint league marks on the live charts, nor read by the Agents panel.
+
+## The Agents panel: a view into Legion (1.69.0)
+
+Anthony, structure review 2026-12-09, item 11: "I would like to maintain a panel in my chart page that is a view into legion.
+Whats running, days performance, position, p&l. Just so at a glance from my trading, I can also see the bots positions."
+**+ Add panel > Agents** (one a layout) shows every running bot on every trading PC as Legion sees it, in plain cards (his
+choice of 2026-12-10; the Drone sky of 1.38.0 is no longer mounted). Read only: there is no button that acts; the controls stay
+in Legion, which **Open Legion** opens in a new window.
+
+- **A card a running bot:** its name and its mode (**Auto**, **Copilot**, **Shadow** or **Off**), its PC and lane (the group
+  and its Eval, Funded or Live stage, "one account" or "personal bot"), each account as a chip by its real name (Sim marked),
+  with its position under it (side, size and average price, or Flat) and its day, then the card's **Day**. A bot placed nowhere
+  and not running is not shown (Legion counts it as idle). On the personal account, where you trade too, a card shows the
+  bot's own share and its own closed trades while it is flat.
+- **The total line:** today's P&L of every account Legion knows (each account once), how many are not known, the bots and how
+  many are in Auto, and each PC's feed age (a PC that stopped sending in amber; its cards greyed, with how long).
+- A number Legion does not know says **not known**, never a guess.
+- **Where it reads:** Legion's address is ChartBridge's own: the `legion` line in this PC's `config.txt` (ChartBridge 0.8.0),
+  read from ChartBridge's `/diag` (`legion.url`), again each minute while the panel shows. Then Legion's `GET /api/glance`
+  (Bot-Lab `legion/glance.py`) every 2 seconds, one read for the whole page, only while the panel is shown (not while the
+  window is in the background, a view covers the layout or another panel is maximized over it), with no credentials. Legion
+  answers it to this page's own origin only (`http://localhost:<port>`).
+- **Plain words:** "Legion is not set on this PC's ChartBridge" (no `legion` line), "Cannot reach the server" (the last
+  answer kept, greyed, with its age), "Nothing runs" when no bot is placed or connected.
+- Tests: `test/legion-glance.test.js` (`npm test`) and `npm run smoke:agents` (`test/legion-glance-smoke.mjs`: the fake bridge
+  and a made-up Legion, labelled SAMPLE DATA; screenshots `test/out/legion-glance-*.png`).
 
 ## The Bot tab (1.16.0)
 
@@ -876,7 +902,8 @@ redraws on its own when the profile changes.
 Move profile (the reset build, item 13c, the Profile tool): `setTool('profile')`, then a drag across a move (or a click at
 each end) picks whole bars and draws the volume at each price over that span, its POC and its 70% value area, with a tag box
 (the span in New York, the move in points, the contracts, EXACT or ESTIMATED, an x). One at a time on the chart; Escape, its
-x, a new one or `clearMoveProfile()` clears it. It is never a drawing: not in `getDrawings()`, never on `'drawings'`, never
+x, a new one or `clearMoveProfile()` clears it. 1.69.0: drag an edge to widen or narrow the span, or the histogram or the tag
+box to slide it (whole bars); on release it is measured again, `'moveProfile'` tells the new one and EXACT is asked again. It is never a drawing: not in `getDrawings()`, never on `'drawings'`, never
 saved. `moveProfile()` is the one shown (`{ from, to, exact, poc, vah, val, high, low, points, total, vaVolume, rows }`, or
 null) and `on('moveProfile', fn)` tells each change. Its volume comes from `setMoveSource({ minutes, exact })`:
 - `minutes(from, to)`: the page's 1 minute bars `[{ t, h, l, v }]` (the whole list will do). The ESTIMATE spreads each

@@ -1165,7 +1165,9 @@ namespace NinjaTrader.NinjaScript.AddOns
             for (int i = 0; i < unseen.Count; i++)
                 b.Append(i > 0 ? "," : "").Append("{\"name\":").Append(CbJson.Str(unseen[i][0])).Append(",\"trade\":").Append(unseen[i][1] == "trade" ? "true" : "false").Append(",\"lastConnected\":").Append(unseen[i][2]).Append('}');
             // prop accounts: whether a personal account is picked; each row carries its own personal and prop
-            return b.Append("],\"personalNamed\":").Append(ChartBridgeBranches.PersonalNamed ? "true" : "false").Append('}').ToString();
+            return b.Append("],\"personalNamed\":").Append(ChartBridgeBranches.PersonalNamed ? "true" : "false")
+                    .Append(",\"propBy\":").Append(ChartBridgeBranches.PersonalNamed ? "\"personal\"" : ChartBridgeBranches.PropKnown ? "\"ledger\"" : "null")   // 0.8.1: what decides prop here
+                    .Append('}').ToString();
         }
 
         private static void AccountJson(StringBuilder b, string name, Account a, Claims claims)
@@ -1606,7 +1608,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             try { there = File.Exists(PersonalFile); } catch (Exception) { there = true; }
             personalUnread = p == null && there;   // 0.6.27 (review 2 item 1): a file that names nothing readable: the pick is not known
             ChartBridgeServer.Log(personal != null ? "the personal account is picked (personal-account.txt): every other account that is not Sim, Backtest or Playback is prop"
-                                                   : "no personal account is picked (the chart page's Accounts tab): no account is prop");
+                                  : ChartBridgeLegion.BotsOnly ? "no personal account is picked on this bots-only PC: its prop accounts are The Desk's eval and funded accounts (its account ledger, read once a minute)"
+                                  : "no personal account is picked (the chart page's Accounts tab): no account is prop");
         }
         public static bool IsPersonal(string name) { string p = personal; return p != null && name != null && string.Equals(name, p, StringComparison.OrdinalIgnoreCase); }
         // The page's accountPersonal: {account: "<name>"} picks it, {clear: true} takes the pick away. Refused while any agent is in
@@ -1640,14 +1643,23 @@ namespace NinjaTrader.NinjaScript.AddOns
             return null;
         }
         public static bool PersonalNamed { get { return personal != null; } }
-        // Prop: a personal account is named, and this account is not it, not Backtest or Playback (ChartBridgeOrders.IsNeverTradable),
+        // 0.8.1 (Anthony 2026-12-09: "I would almost never pull the charting page up on HOMESERVER, as we dont trade from there, so
+        // new eval accounts or evals that promote to funded should be automatically accepted there"): a bots-only PC
+        // (ChartBridgeLegion.BotsOnly) with no personal account picked takes its prop accounts from The Desk's account ledger: an
+        // account The Desk types eval or funded (ChartBridgeGroups.InLedger, read once a minute with the lane rule) is prop, with
+        // the same NinjaTrader tests as below. A personal pick, when one is made there, decides as on every other PC.
+        public static bool LedgerDecides { get { return personal == null && ChartBridgeLegion.BotsOnly; } }
+        // Whether prop can be told now: a personal account is picked, or the ledger decides and has been read.
+        public static bool PropKnown { get { return personal != null || (LedgerDecides && ChartBridgeGroups.LedgerKnown); } }
+        // Prop: a personal account is named (or, on a bots-only PC with none, The Desk's ledger types it eval or funded), and this account is not it, not Backtest or Playback (ChartBridgeOrders.IsNeverTradable),
         // and NinjaTrader lists it and does not call it Sim by either existing test (ChartBridgeBot.IsSim, ChartBridgeAccounts.IsSim).
         // An account NinjaTrader does not list is not prop (its Sim cannot be read: the careful side).
         public static bool IsProp(string name)
         {
             string p = personal;
-            if (p == null || string.IsNullOrEmpty(name) || IsNone(name)) return false;
-            if (string.Equals(name, p, StringComparison.OrdinalIgnoreCase)) return false;
+            if (string.IsNullOrEmpty(name) || IsNone(name)) return false;
+            if (p == null) { if (!ChartBridgeLegion.BotsOnly || !ChartBridgeGroups.InLedger(name)) return false; }   // 0.8.1: the ledger decides
+            else if (string.Equals(name, p, StringComparison.OrdinalIgnoreCase)) return false;
             if (ChartBridgeOrders.IsNeverTradable(name)) return false;
             List<Account> same;
             lock (Account.All) same = Account.All.Where(a => a.Name != null && a.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).ToList();
@@ -1662,7 +1674,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         public static bool KeepThroughReset(string branch, string account)
         {
             if (LaneGroupKept(branch, account)) return true;   // 0.6.22: a lane trader keeps its lane group (A3)
-            if (!PersonalNamed || branch == null || !branch.StartsWith("agent:", StringComparison.Ordinal)) return false;
+            if (!PropKnown || branch == null || !branch.StartsWith("agent:", StringComparison.Ordinal)) return false;   // 0.8.1: or the ledger decides
             ChartBridgeAgent ag = ChartBridgeAgents.Get(branch.Substring(6));
             if (ag == null) return false;
             List<string> seats = ag.SeatsForProp();

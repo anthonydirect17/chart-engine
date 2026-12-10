@@ -2439,6 +2439,17 @@ public static class GroupsHarness
             ClockEt(2026, 10, 27, 10, 0); foreach (Account a in new[] { l2, l3, l4 }) Money(a, 49900, 0, 0); Money(lucid, 50000, 0, 0); Money(l5, 51000, 0, 0); Tick();
             Check(HighEod("LUCID-2") == "null" && HighEod("LUCID-3") == "50200" && HighEod("LUCID-4") == "50200", "FH lane (setup): LUCID-3 and LUCID-4 have a kept close of 50200, LUCID-2 none");
             Gone(hand); ChartBridgeGroups.LaneForget(); ChartBridgeGroups.LaneHarnessManual = true;
+            // 0.8.1 (Anthony 2026-12-10, "You fill the lanes (Recommended)"): laneRule = leave joins nothing; the read (the ledger) still happens
+            ChartBridgeConfig.LaneJoin = false;
+            try
+            {
+                int none = LaneApplyRows(LaneRowJson("LUCID-1", "50600.0"), LaneRowJson("LUCID-2", "null"));
+                Check(none == 0 && ChartBridgeGroups.GroupOf("LUCID-1") == null && ChartBridgeGroups.GroupOf("LUCID-2") == null && ChartBridgeGroups.InLedger("LUCID-1") &&
+                      ChartBridgeGroups.LaneStatus.StartsWith("leave only"), "FH lane: laneRule = leave adds no account, and The Desk's list is still read (the ledger)");
+                string lj = ChartBridgeGroups.GroupsJson();
+                Check(lj.Contains("\"laneRule\":{\"state\":\"on\",\"why\":\"leave only (config.txt laneRule = leave)"), "FH lane: with laneRule = leave the groups message's laneRule stays on (The Desk is read) and its why says leave only");
+            }
+            finally { ChartBridgeConfig.LaneJoin = true; ChartBridgeGroups.LaneForget(); }
             int moved = LaneApplyRows(LaneRowJson("LUCID-1", "50600.0"), LaneRowJson("LUCID-2", "null"), LaneRowJson("LUCID-3", "absent"), LaneRowJson("LUCID-4", "50100.0"), LaneRowJson("LUCID-5", "50100.0"));
             string acc = AccountsNow(), gj = ChartBridgeGroups.GroupsJson();
             Check(moved == 5 && new[] { "LUCID-1", "LUCID-2", "LUCID-3", "LUCID-4", "LUCID-5" }.All(n => ChartBridgeGroups.GroupOf(n) == "g1"), "FH lane: the rule adds all five to the eval lane: " + moved + " " + gj);

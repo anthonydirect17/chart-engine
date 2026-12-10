@@ -1,3 +1,6 @@
+// RETIRED with the Drone sky in chart 1.69.0: the Agents panel is now a view into Legion (live/legion-glance.js, its smoke
+// test/legion-glance-smoke.mjs, npm run smoke:agents) and no longer mounts the sky, so this smoke no longer runs. Kept, as
+// live/agents-sky.js is, until their removal is proven.
 // Chart 1.38.0 smoke (Anthony 2026-10-23, the approved "Drone sky"): the Agents panel. Against the fake bridge (--v3, the made-up
 // Demo Agent and Demo Opening Fade, sample data) and the fake Desk (test/fake-desk.mjs) serving a SAMPLE league day made up here
 // (every reasoning starting "Sample:"; three seats: H flat, S with an open paper trade at break-even, O at the look cap after a

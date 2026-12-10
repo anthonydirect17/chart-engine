@@ -1,5 +1,5 @@
 /*!
- * chart-engine 1.68.0
+ * chart-engine 1.69.0
  * Anthony's trading chart: a Canvas 2D candlestick engine with eased zoom, a smooth price axis,
  * live-growing candles, levels, VWAP and trade marks. No dependencies.
  *
@@ -13,7 +13,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
 'use strict';
 
-const VERSION = '1.68.0';
+const VERSION = '1.69.0';
 const DAY = 86400;
 
 /* ---------------------------------------------------------------- time */
@@ -1499,8 +1499,10 @@ function create(container, options) {
   /* The move profile (the reset build, item 13c): one at a time on this chart, never a drawing (never in getDrawings, never
      saved, never on another chart, gone on reload). mp: { t0, t1 (the first and last bar's start), from, to (the span in
      bar time), res (moveProfile), exact, high, low } or null; mpDraft: the one being dragged (drawn live); mpSrc: the
-     page's sources (setMoveSource); mpX: the tag box's x as last drawn, for the click. */
-  let mp = null, mpDraft = null, mpX = null, mpBox = null;
+     page's sources (setMoveSource); mpX: the tag box's x as last drawn, for the click. 1.69.0: mpd, a press on the profile
+     being dragged ({ part: 'l', 'r' (an edge) or 'body', x0, t0, t1 (the span's bars when pressed), prev (the span it
+     would measure now, estimated, or null where it is the one made) }), else null. */
+  let mp = null, mpDraft = null, mpX = null, mpBox = null, mpd = null;
   const mpSrc = { minutes: null, exact: null };
   /* 1.15.0: the corner readout (the page's text, drawn at the plot's bottom right, cornerPlace) and the order label under
      the mouse (a host's compact labels show the full one on hover) */
@@ -1675,9 +1677,10 @@ function create(container, options) {
   /* The span between two times on the chart, in whole bars: { i0, i1, t0, t1 (the bars' starts), from, to } in bar time,
      to the end of the last bar (the next bar's start; on time bars never past the bar's own length, so a weekend is not
      counted as part of Friday's last bar; the forming bar up to now). null with no bars. */
-  function moveSpan(ta, tb) {
+  function moveSpan(ta, tb) { return spanOfIdx(idxOfTime(ta), idxOfTime(tb)); }
+  /* The same from two bar indexes (1.69.0: the drag of an edge or the body counts in bars). */
+  function spanOfIdx(a, b) {
     const n = last(); if (n < 0) return null;
-    const a = idxOfTime(ta), b = idxOfTime(tb);
     const i0 = clamp(Math.round(Math.min(a, b)), 0, n), i1 = clamp(Math.round(Math.max(a, b)), 0, n);
     const bs = o.barSeconds > 0 ? o.barSeconds : 60, t0 = bars[i0].t, t1 = bars[i1].t, aligned = t1 % bs === 0;
     let to = t1 + bs;
@@ -1720,6 +1723,7 @@ function create(container, options) {
     if (mp) askExact(mp);
   }
   function clearMove() {
+    mpd = null;
     if (!mp) return false;
     mp = null; mpX = null; mpBox = null; dirty = true; emit('moveProfile', null); return true;
   }
@@ -1733,6 +1737,7 @@ function create(container, options) {
       return mpDraft.res ? mpDraft : null;
     }
     mpDraft = null;
+    if (mpd && mpd.prev) return mpd.prev;                       // 1.69.0: an edge or the body being dragged
     return mp;
   }
   /* The span on screen: its left and right edges (the first bar's left side, the last bar's right side). */
@@ -1775,6 +1780,10 @@ function create(container, options) {
       ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke();
     }
     ctx.setLineDash([]); ctx.globalAlpha = 1;
+    // 1.69.0: under the mouse (or being dragged), its two edges and their grips: drag an edge to widen or narrow the span,
+    // the histogram or the tag box to slide it; nothing of this is drawn otherwise, so the look is as it was
+    const grab = mpd ? mpd.part : !m.draft && hover && !drag && !tool && !draft && !od && !shiftHeld ? hitMove(hover) : null;
+    if (grab) drawMoveGrips(e, c, grab);
     // the tags at the span's right edge, on a dark pill, pushed apart where they would meet
     ctx.font = '500 10px ' + T.fontMono; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
     const TH = 15, tags = lines.map(L => ({ L, text: L.k + ' ' + fmt(L.p), y: yOf(L.p) })).sort((a, b) => a.y - b.y);
@@ -1822,6 +1831,54 @@ function create(container, options) {
     mpBox = { x: bx, y: by, w, h };
   }
   const inMoveX = p => !!(mp && mpX && p && p.x >= mpX.x && p.x <= mpX.x + mpX.w && p.y >= mpX.y && p.y <= mpX.y + mpX.h);
+  /* 1.69.0 (Anthony 2026-12-10: "the ability to click and drag expand shrink and move it"; what changes: "Its measured
+     span"): a press on the made profile, never on one being drawn. 'l' or 'r': within MOVE_GRAB px of an edge, from the
+     move's high to its low (the nearer edge where a narrow span has both in reach); 'body': the tag box (not its x, which
+     is asked first) or the histogram (the span's left MOVE_WIDTH, from the high to the low). Else null: a press anywhere
+     else on the span pans as before. */
+  const MOVE_GRAB = 6;
+  function hitMove(p) {
+    if (!mp || !mp.res || !p || p.x < 0 || p.x >= plotW || p.y < 0 || p.y >= plotH) return null;
+    if (mpBox && p.x >= mpBox.x && p.x <= mpBox.x + mpBox.w && p.y >= mpBox.y && p.y <= mpBox.y + mpBox.h) return 'body';
+    const e = moveEdges(mp), ya = yOf(mp.res.high), yb = yOf(mp.res.low), top = Math.min(ya, yb), bot = Math.max(ya, yb);
+    if (p.y < top - MOVE_GRAB || p.y > bot + MOVE_GRAB) return null;
+    const dl = Math.abs(p.x - e.x0), dr = Math.abs(p.x - e.x1);
+    if (Math.min(dl, dr) <= MOVE_GRAB) return dl <= dr ? 'l' : 'r';
+    if (p.x > e.x0 && p.x < e.x0 + (e.x1 - e.x0) * MOVE_WIDTH && p.y >= top && p.y <= bot) return 'body';
+    return null;
+  }
+  /* The span a drag makes, in whole bars: an edge moves by the bars the pointer moved (never past the other edge, so a
+     span is at least one bar), the body moves both (never past the first or the last bar). */
+  function moveDragSpan(p) {
+    const n = last(); if (n < 0 || !mpd) return null;
+    let i0 = Math.round(idxOfTime(mpd.t0)), i1 = Math.round(idxOfTime(mpd.t1));
+    const d = Math.round(indexAt(p.x) - indexAt(mpd.x0));
+    if (mpd.part === 'l') i0 = clamp(i0 + d, 0, i1);
+    else if (mpd.part === 'r') i1 = clamp(i1 + d, i0, n);
+    else { const k = clamp(d, -i0, n - i1); i0 += k; i1 += k; }
+    return spanOfIdx(i0, i1);
+  }
+  function moveDragTo(p) {
+    const sp = moveDragSpan(p);
+    if (!sp || (sp.t0 === mp.t0 && sp.t1 === mp.t1)) { mpd.prev = null; return; }   // back where it was: the one made, EXACT kept
+    const key = sp.i0 + '|' + sp.i1 + '|' + bars.length;
+    if (mpd.prev && mpd.prev.key === key) return;
+    const res = moveEstimate(sp);
+    mpd.prev = res ? { key, sp, t0: sp.t0, t1: sp.t1, from: sp.from, to: sp.to, res, exact: false, draft: true } : null;
+  }
+  /* The edges as thin gold lines from the high to the low, each with a grip at its middle; the one held, bright. */
+  function drawMoveGrips(e, c, part) {
+    const ya = yOf(c.high), yb = yOf(c.low), top = Math.max(0, Math.min(ya, yb)), bot = Math.min(plotH, Math.max(ya, yb)), mid = (top + bot) / 2;
+    for (const [x, side] of [[e.x0, 'l'], [e.x1, 'r']]) {
+      if (x < -1 || x > plotW + 1) continue;
+      const on = part === side || part === 'body', xx = crisp(x, 1);
+      ctx.strokeStyle = on ? MOVE_COLORS.poc : MOVE_COLORS.value; ctx.globalAlpha = on ? 0.95 : 0.6; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(xx, top); ctx.lineTo(xx, bot); ctx.stroke();
+      ctx.globalAlpha = 1; ctx.fillStyle = MOVE_COLORS.box; roundRect(x - 3, mid - 9, 6, 18, 3); ctx.fill();
+      ctx.strokeStyle = on ? MOVE_COLORS.poc : MOVE_COLORS.value; roundRect(x - 2.5, mid - 8.5, 5, 17, 2.5); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
 
   function clampRight() {
     const vis = plotW / V.spacing;
@@ -3370,11 +3427,13 @@ function create(container, options) {
   }
   function setCursor(z, p) {
     if (od) { cv.style.cursor = 'ns-resize'; return; }
+    if (mpd) { cv.style.cursor = mpd.part === 'body' ? 'grabbing' : 'ew-resize'; return; }   // 1.69.0
     if (dd && dd.mode !== 'draft') { cv.style.cursor = 'grabbing'; return; }
     if (!drag && !tool && !draft && p && orderEditing) { const h = hitOrder(p); if (h) { cv.style.cursor = h.part === 'x' || h.part === 'add' ? 'pointer' : 'ns-resize'; return; } }
     if (tool || draft) { cv.style.cursor = 'crosshair'; return; }
     if (!drag && inMoveX(p)) { cv.style.cursor = 'pointer'; return; }   // 13c: the move profile's x
     if (!drag && p && z === 'plot' && drawings.length) { const h = hitDrawing(p); if (h) { cv.style.cursor = h.part === 'body' ? 'move' : 'pointer'; return; } }
+    if (!drag && p && z === 'plot' && !shiftHeld) { const h = hitMove(p); if (h) { cv.style.cursor = h === 'body' ? 'move' : 'ew-resize'; return; } }   // 1.69.0
     if (drag && drag.zone === 'room') { cv.style.cursor = 'col-resize'; return; }   // 1.37.0
     if (!drag && p && !shiftHeld && inGap(p)) { cv.style.cursor = 'col-resize'; return; }
     cv.style.cursor = drag ? (drag.zone === 'plot' || drag.zone === 'pane' ? 'grabbing' : drag.zone === 'price' ? 'ns-resize' : 'ew-resize') : z === 'price' ? 'ns-resize' : z === 'time' ? 'ew-resize' : 'crosshair';
@@ -3404,7 +3463,7 @@ function create(container, options) {
     if (pointers.size === 2) {
       const [a, b] = [...pointers.values()];
       pinch = { d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, logS0: V.logS, i: indexAt((a.x + b.x) / 2) };
-      drag = null; dd = null; draft = null; od = null; xDown = null; addDown = null; V.follow = false; return;
+      drag = null; dd = null; draft = null; od = null; xDown = null; addDown = null; mpd = null; V.follow = false; return;
     }
     shiftHeld = !!e.shiftKey;
     const primary = e.button === 0 || e.button === undefined;
@@ -3461,6 +3520,11 @@ function create(container, options) {
       if (hit) { selectedId = hit.d.id; dd = { d: hit.d, part: hit.part, x0: p.x, y0: p.y, orig: cloneDrawing(hit.d) }; setCursor('plot', p); dirty = true; return; }
       if (selectedId) { selectedId = null; dirty = true; }
     }
+    /* 1.69.0: the move profile's edges and body, under the drawings; never with Shift or Ctrl (those place orders) */
+    if (primary && !toolOn && !e.shiftKey && !e.ctrlKey && zoneOf(p) === 'plot') {
+      const part = hitMove(p);
+      if (part) { mpd = { part, x0: p.x, t0: mp.t0, t1: mp.t1, prev: null }; hover = e.pointerType === 'mouse' ? p : null; setCursor('plot', p); dirty = true; return; }
+    }
     /* 1.37.0: a press in the gap right of the last bar sets the room right (never with Shift or Ctrl: those place orders) */
     if (primary && !toolOn && !e.shiftKey && !e.ctrlKey && inGap(p)) {
       drag = { zone: 'room', x0: p.x, y0: p.y, room0: o.room, moved: false, samples: [], place: false };
@@ -3491,6 +3555,7 @@ function create(container, options) {
       if (Math.abs(p.y - od.y0) > 2) od.moved = true;
       hover = p; setCursor('plot', p); dirty = true; return;
     }
+    if (mpd) { if (mp) moveDragTo(p); else mpd = null; hover = p; setCursor('plot', p); dirty = true; return; }   // 1.69.0
     if (draft && !drag && (dd || e.pointerType === 'mouse')) {   // a press of its own (a Shift drag on a host's chart) pans
       const pb = priceAt(clamp(p.y, 0, plotH));
       draft.b = { t: timeOfIdx(indexAt(Math.min(p.x, plotW))), p: draft.type === 'zone' ? roundTo(pb, o.tick) : pb };
@@ -3575,6 +3640,11 @@ function create(container, options) {
         pendingMoves.set(d.id, d.price); emit('orderMove', ev);
         labelFirst = { id: d.id, off: d.off };                  // 1.38.0: its label stays first, in the row it was released in
       }
+      setCursor(zoneOf(p), p); dirty = true; return;
+    }
+    if (mpd) {                                                   // 1.69.0: measured again over the new span (cancelled: as it was)
+      const d = mpd, p = local(e); mpd = null;
+      if (!cancelled && mp && d.prev && d.prev.sp) setMove(d.prev.sp);
       setCursor(zoneOf(p), p); dirty = true; return;
     }
     if (dd) {

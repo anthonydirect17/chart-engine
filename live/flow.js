@@ -1,5 +1,6 @@
 /*
- * FlowPanel: the Flow panel's window (live/flow.html; the reset build, item 13b, Anthony 2026-12-08). The logic is
+ * FlowPanel: the Flow panel on the chart grid (1.69.0, live/workspace.js mountFlow; the reset build's item 13b, Anthony
+ * 2026-12-08; a panel, not a window, Anthony 2026-12-10). The logic is
  * live/flow-core.js (FlowCore); this file mounts the live chart, draws the flow over its candles and writes the five readouts.
  *
  *   const panel = FlowPanel.create({ feed, storage, els: { chart, side, root, tf, ind, sample } });
@@ -40,8 +41,9 @@ function create(o) {
   const storage = o.storage || { getItem: () => null, setItem: () => {} };
   const S = { root: 'NQ', tf: 'm15', chart: null, over: null, offDrawn: null, week: null, weekAt: 0, weekId: 0, weekRoot: '', weekNote: 'asking ChartBridge for the last 5 sessions',
     V: null, hello: null, model: null, sig: '', destroyed: false, todayFrom: null };
-  try { const v = JSON.parse(storage.getItem(KEY)); if (v && ROOTS.includes(v.root)) S.root = v.root; if (v && TFS.some(t => t[0] === v.tf)) S.tf = v.tf; } catch (e) { /* none */ }
-  const save = () => storage.setItem(KEY, JSON.stringify({ root: S.root, tf: S.tf }));
+  const key = typeof o.key === 'string' && o.key ? o.key : KEY;   // 1.69.0: each Flow panel on the grid keeps its own instrument and bars
+  try { const v = JSON.parse(storage.getItem(key)); if (v && ROOTS.includes(v.root)) S.root = v.root; if (v && TFS.some(t => t[0] === v.tf)) S.tf = v.tf; } catch (e) { /* none */ }
+  const save = () => storage.setItem(key, JSON.stringify({ root: S.root, tf: S.tf }));
 
   /* ---------------- the header: instrument and bars */
   if (els.root) {

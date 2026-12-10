@@ -1,0 +1,74 @@
+/* The Agents panel, a view into Legion (live/legion-glance.js, chart 1.69.0; Anthony 2026-12-10: plain cards, not the drone
+   sky). House style V2: the workspace tokens (black and charcoal, gold trim), IBM Plex; green and red only for P&L and the
+   trade side; the mode chip in gold (Auto filled, Copilot outlined) or muted (Shadow, Off). No motion: live values are never
+   eased, nothing transitions or animates. */
+.ws-panel.agents .ws-body { overflow: hidden; }
+.lg-wrap { height: 100%; min-height: 0; display: flex; flex-direction: column; background: var(--ws-bg); color: var(--ws-text); font-family: var(--ws-sans); font-size: 12px; }
+.lg-wrap *, .lg-wrap *::before, .lg-wrap *::after { transition: none !important; animation: none !important; }
+/* the total line: today's P&L of every account Legion knows, the bots, each PC's feed age, and the link to Legion */
+.lg-top { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; min-width: 0; padding: 6px 10px; border-bottom: 1px solid var(--ws-line);
+  background: linear-gradient(90deg, rgba(201, 165, 92, .08), transparent 60%); }
+.lg-top[hidden] { display: none; }
+.lg-total { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.lg-total:empty, .lg-pcs:empty { display: none; }
+.lg-tl { color: var(--ws-muted); font: 500 10px var(--ws-sans); text-transform: uppercase; letter-spacing: .06em; }
+.lg-total > .lg-pnl { font: 600 15px var(--ws-mono); font-variant-numeric: tabular-nums; }
+.lg-tn { color: var(--ws-text2); font: 11px var(--ws-mono); white-space: nowrap; }
+.lg-tn + .lg-tn::before { content: "\00B7"; margin-right: 8px; color: var(--ws-muted); }
+.lg-pcs { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.lg-pc { padding: 1px 7px; border: 1px solid var(--ws-line2); border-radius: 10px; color: var(--ws-muted); font: 11px var(--ws-mono); white-space: nowrap; }
+.lg-pc.warn { color: var(--ws-warn); border-color: rgba(232, 184, 92, .45); }
+.lg-fill { flex: 1 1 auto; }
+.lg-open { flex: none; padding: 2px 10px; border: 1px solid var(--ws-gold-border); border-radius: 6px; color: var(--ws-gold-text); font: 600 11.5px var(--ws-sans); text-decoration: none; white-space: nowrap; }
+.lg-open:hover { border-color: var(--ws-gold-hair); background: var(--ws-tint); }
+.lg-open:focus-visible { outline: 2px solid var(--ws-accent); outline-offset: 1px; }
+.lg-open[hidden] { display: none; }
+/* a plain-words line: Legion not set, the server not reachable */
+.lg-msg { flex: none; display: flex; flex-direction: column; gap: 2px; margin: 8px 10px 0; padding: 6px 10px; border: 1px solid var(--ws-line2); border-radius: 6px; background: var(--ws-panel); }
+.lg-msg[hidden] { display: none; }
+.lg-msg b { font: 600 12.5px var(--ws-sans); }
+.lg-msg span { color: var(--ws-text2); font: 11.5px var(--ws-sans); }
+.lg-msg span:empty { display: none; }
+.lg-msg.warn { border-color: rgba(232, 184, 92, .45); background: var(--ws-warn-ground); }
+.lg-msg.warn b { color: var(--ws-warn-text); }
+.lg-msg.dim b { color: var(--ws-text2); font-weight: 500; }
+/* the cards: one a running bot, as many across as fit, the panel scrolling down */
+.lg-cards { flex: 1 1 auto; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); align-content: start; gap: 8px; padding: 8px 10px; }
+.lg-cards:empty { display: none; }
+.lg-cards.old .lg-card { opacity: .6; }
+.lg-card { min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 7px 9px; border: 1px solid var(--ws-line); border-left: 2px solid var(--ws-line2); border-radius: 6px; background: var(--ws-panel); }
+.lg-card.stale { opacity: .55; }
+.lg-h { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.lg-name { flex: 1 1 auto; min-width: 0; font: 600 13px var(--ws-sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lg-mode { flex: none; padding: 1px 7px; border-radius: 4px; font: 600 10.5px var(--ws-mono); text-transform: uppercase; letter-spacing: .04em; border: 1px solid var(--ws-line2); color: var(--ws-muted); }
+.lg-mode.auto { background: var(--ws-gold-fill); color: var(--ws-on-gold); border-color: transparent; }
+.lg-mode.copilot { color: var(--ws-gold-text); border-color: var(--ws-gold-border); }
+.lg-mode.shadow { color: var(--ws-text2); border-style: dashed; }
+.lg-mode.off, .lg-mode.nk { color: var(--ws-muted); background: var(--ws-row); }
+.lg-where { color: var(--ws-muted); font: 11px var(--ws-sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lg-accts { margin: 3px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 5px; }
+.lg-accts li { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+/* each account: its chip and its day on one line, its positions (or Flat) under it, so the name and the average stay whole */
+.lg-ar { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
+.lg-chip { flex: 0 1 auto; min-width: 0; padding: 0 6px; border: 1px solid var(--ws-gold-border); border-radius: 9px; color: var(--ws-text); font: 11px var(--ws-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lg-chip i { margin-left: 4px; color: var(--ws-muted); font: 9.5px var(--ws-sans); font-style: normal; text-transform: uppercase; }
+.lg-poss { min-width: 0; display: flex; flex-direction: column; padding-left: 7px; font: 11px var(--ws-mono); color: var(--ws-text2); }
+.lg-pos { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lg-flat { color: var(--ws-muted); }
+.lg-side { font-weight: 600; }
+.lg-side.long { color: var(--ws-buy); }
+.lg-side.short { color: var(--ws-sell); }
+.lg-pnl { flex: none; font: 11px var(--ws-mono); font-variant-numeric: tabular-nums; }
+.lg-pnl.up { color: var(--ws-buy); }
+.lg-pnl.dn { color: var(--ws-sell); }
+.lg-pnl.flat { color: var(--ws-text2); }
+.lg-pnl.nk { color: var(--ws-muted); }
+.lg-day { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 2px; padding-top: 4px; border-top: 1px solid var(--ws-line); }
+.lg-day span { color: var(--ws-muted); font: 500 10px var(--ws-sans); text-transform: uppercase; letter-spacing: .06em; }
+.lg-day .lg-pnl { font: 600 13px var(--ws-mono); }
+.lg-note { margin: 0; font: 11px var(--ws-sans); color: var(--ws-text2); }
+.lg-note.warn { color: var(--ws-warn); }
+.lg-note.dim { color: var(--ws-muted); }
+.lg-more { grid-column: 1 / -1; }
+.lg-empty { margin: 18px 10px; text-align: center; color: var(--ws-text2); font: 500 13px var(--ws-sans); }
+.lg-empty[hidden] { display: none; }

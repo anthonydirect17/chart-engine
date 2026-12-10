@@ -7,7 +7,8 @@
 //   - Escape, its x and a new one clear it; a reload has none;
 //   - the EXACT hook (setMoveSource's exact, made-up rows for the whole span): the tag says EXACT.
 //   npm run smoke:profile        (CHROMIUM_PATH=/path/to/chrome; PROFILE_SMOKE_PORT)
-// Screenshots: profile-estimated, profile-exact, profile-workspace (.png in test/out).
+// 1.69.0: a drag of its edge and of its histogram measures the new span.
+// Screenshots: profile-estimated, profile-exact, profile-workspace, profile-drag-hover, profile-drag-edge, profile-dragged (.png in test/out).
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -101,6 +102,31 @@ try {
   await wait(200);
   await page.screenshot({ path: path.join(out, 'profile-workspace.png') });
   await page.screenshot({ path: path.join(out, 'profile-estimated.png'), clip: await c1.panel() });
+
+  /* 1b. 1.69.0: drag its right edge, then its histogram (Anthony: move it, widen or narrow it; the span is measured again) */
+  {
+    const sp = (await c1.xOf(1)) - (await c1.xOf(0)), mm = await c1.mp();
+    const yIn = bx.y + await page.evaluate(([i, pr]) => window.workspace.chart(i).priceToY(pr), ['c1', (mm.low + mm.high) / 2]);
+    const right = bx.x + await c1.xOf(i1) + sp / 2;
+    await page.mouse.move(right, yIn); await wait(150);
+    check(await page.evaluate(() => document.querySelector('.ws-panel[data-id="c1"] canvas.ce-canvas').style.cursor) === 'ew-resize', 'its edge under the mouse: a resize cursor');
+    await page.screenshot({ path: path.join(out, 'profile-drag-hover.png'), clip: await c1.panel() });
+    await page.mouse.down(); await page.mouse.move(right + sp * 3, yIn, { steps: 4 }); await page.mouse.move(right + sp * 6, yIn, { steps: 4 });
+    await wait(150);
+    await page.screenshot({ path: path.join(out, 'profile-drag-edge.png'), clip: await c1.panel() });
+    await page.mouse.up(); await wait(250);
+    let w = await c1.mp();
+    check(w && w.from === bars[i0].t && w.to === bars[i1 + 6].t + 60, 'its right edge dragged 6 bars: the span ends 6 bars later (' + (w && [w.from, w.to]) + ')');
+    const want2 = bars.slice(i0, i1 + 7).reduce((s, b) => s + b.v, 0);
+    check(w && Math.abs(w.total - want2) < 1e-6, 'measured again: every contract of the new span (' + (w && w.total) + ' of ' + want2 + ')');
+    const inRows = bx.x + await c1.xOf(i0) + sp;
+    await page.mouse.move(inRows, yIn); await page.mouse.down(); await page.mouse.move(inRows - sp * 10, yIn, { steps: 6 }); await page.mouse.up(); await wait(250);
+    w = await c1.mp();
+    check(w && w.from === bars[i0 - 10].t && w.to === bars[i1 - 4].t + 60, 'its histogram dragged 10 bars left: the same width, 10 bars earlier');
+    check(await c1.drawings() === drawn0[0], 'still never a drawing');
+    await page.mouse.move(bx.x + 10, bx.y + 10); await wait(200);
+    await page.screenshot({ path: path.join(out, 'profile-dragged.png'), clip: await c1.panel() });
+  }
 
   /* 2. Escape, its x, a new one */
   await page.keyboard.press('Escape'); await wait(150);

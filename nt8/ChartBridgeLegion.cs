@@ -13,7 +13,8 @@
 //   - the PC's name is the one every Desk message carries (config.txt's pc, else the computer name);
 //   - off unless config.txt names legion (http://<server>:8861). The token is the one line of the file legionTokenFile names; it goes
 //     only in the X-Legion-Token header and is never logged, shown on /diag or put in a message. A refused token is asked again only
-//     after 30 s, with the file read again (so a fixed file needs no restart).
+//     after 30 s, with the file read again (so a fixed file needs no restart); 0.8.1: a missing or empty file is read again at every
+//     try, so a token file put in place after the start works with no F5.
 // Legion's commands (the controls on its pages): Legion's answer to a feed may carry them, one a line after "legion.commands/1",
 // "<id>\t<message>", each message one a signed-in v3 page may send, from a fixed list (Commands): a bot's mode (Stop new trades is
 // Shadow, Resume and Arm are Auto naming the pick and its sha256), its pick, its lane (agentAccount), Stop all automation (Hold:
@@ -400,12 +401,14 @@ namespace NinjaTrader.NinjaScript.AddOns
             return true;
         }
 
+        // 0.8.1: only a token that reads is kept; a missing, empty or unreadable file is read again at every try (and a refused token
+        // is forgotten, so the try after the 30 s wait reads the file again): a token file put in place after the start works with no F5.
         private static string Token()
         {
-            lock (Sync) if (token != null) return token;
+            lock (Sync) if (!string.IsNullOrEmpty(token)) return token;
             string t = "";
             try { if (TokenFile.Length > 0 && File.Exists(TokenFile)) t = (File.ReadAllLines(TokenFile).FirstOrDefault() ?? "").Trim(); } catch (Exception) { t = ""; }
-            lock (Sync) token = t;
+            lock (Sync) token = t.Length > 0 ? t : null;
             return t;
         }
 

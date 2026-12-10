@@ -2712,7 +2712,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         private static int laneBusy;
         private static double laneNext;
         private static string laneLastError;
-        public static string LaneStatus { get { return !ChartBridgeConfig.LaneRule ? "off (config.txt laneRule = off)" : laneLastError ?? "on"; } }
+        public static string LaneStatus { get { return !ChartBridgeConfig.LaneRule ? "off (config.txt laneRule = off)" : laneLastError ?? (ChartBridgeConfig.LaneJoin ? "on" : "leave only (config.txt laneRule = leave)"); } }
         public static void LanePoll()
         {
             try { FirmPoll(); } catch (Exception ex) { ChartBridgeServer.Log("firms: " + ex.Message); }   // plan step 3.5 (0.6.25): the firms and their PCs, with or without the lane rule
@@ -2882,7 +2882,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             else if (herr != null) { st = "error"; why = "lane-hand.txt does not read (" + herr + "): the rule adds no account until it does"; }
             else if (hsave != null) { st = "error"; why = hsave; }
             else if (laneLastError != null) { st = "error"; why = laneLastError; }
-            else st = "on";
+            else { st = "on"; if (!ChartBridgeConfig.LaneJoin) why = "leave only (config.txt laneRule = leave): accounts leave by the rule, you add them"; }   // 0.8.1: still on, so the pages read The Desk's types as read
             // outside: every account The Desk types eval or funded that is in no lane now (the page's Unassigned row): in no group, or
             // in a group of his own (its name), and what the copier has it as (follower, leader); null until The Desk's rows are read
             List<string[]> typed = laneTyped;
@@ -2916,7 +2916,8 @@ namespace NinjaTrader.NinjaScript.AddOns
         // Desk's last rows type eval or funded, whatever its outcome or archive (a blown account a trader still holds is still a prop
         // account) and whatever NinjaTrader calls its connection, so Stop all reaches a prop account NinjaTrader lists as a simulator.
         // null: no rows read yet (laneRule = off, no deskUrl, or The Desk not reached): Stop all then says it used ChartBridge's own
-        // rule only. Read for Stop all and nothing else: no rule here or in the lanes changes with it.
+        // rule only. Read for Stop all and, on a bots-only PC with no personal account picked, for which accounts are prop (0.8.1,
+        // ChartBridgeBranches.IsProp); no rule here or in the lanes changes with it.
         private static volatile HashSet<string> ledgerProp;
         public static bool LedgerKnown { get { return ledgerProp != null; } }
         public static bool InLedger(string name) { HashSet<string> l = ledgerProp; return l != null && !string.IsNullOrEmpty(name) && l.Contains(name); }
@@ -3010,6 +3011,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
             // JOIN: a typed, live, prop account in no group, to the one lane of its kind, benched
             if (cur != null || r.Kind == null || r.Outcome != null || r.Archived) return false;
+            if (!ChartBridgeConfig.LaneJoin) return false;   // 0.8.1: laneRule = leave: Anthony fills the lanes in Legion; nothing joins by itself
             // 0.6.23: an account Anthony took out of a lane by hand stays out until he puts it in a group by hand; with the list not
             // readable the rule adds no account at all (it cannot tell which ones he took out)
             string handErr; bool byHand;

@@ -586,6 +586,14 @@ countdown 400 10px). IBM Plex Sans Condensed 600 10px for level names. Legend te
   one clears it; never a drawing, never saved, never on another chart, gone on reload. ESTIMATED: the 1 minute bars, each
   minute's volume spread evenly over its high to low in ticks (`util.moveRows`); EXACT only from the page's answer for the
   whole span (`setMoveSource`'s `exact`).
+  1.69.0 (Anthony 2026-12-10: "the ability to click and drag expand shrink and move it"; what changes: "Its measured
+  span"; the colours stay as they are): an edge (6 px either side, from the move's high to its low) drags to widen or
+  narrow the span, the histogram or the tag box drags to slide it, in whole bars, never past the other edge (one bar at
+  least) nor the first or last bar; while dragging, the new span is drawn ESTIMATED; on release it is measured again and
+  EXACT asked for again. Under the mouse only (so the look is unchanged otherwise): both edges as 1 px lines from the
+  high to the low, `#C9A55C` at 60% (the one held or hovered `#E2C687` at 95%), each with a 6 by 18 px grip at its middle
+  (`#111114` with a gold border); the cursor is `ew-resize` on an edge and `move` on the body. A press anywhere else on
+  the span still pans; Shift and Ctrl never grab it (they place orders); a cancelled drag leaves it as it was.
 - **Day labels (1.15.0, a host's charts):** a session's day label closer than 70 px to the last one drawn keeps its divider
   and leaves out its text (4h and 1h bars no longer print days over each other).
 
@@ -854,6 +862,22 @@ countdown 400 10px). IBM Plex Sans Condensed 600 10px for level names. Legend te
   name, then the very Bot button the top bar had and one muted line. While a view is open (Bot, Agent, League), or while the
   button carries its red alert, it sits in the top bar where the Bot tab was, with or without a Bot panel. With no room on the grid, the menu item opens the Bot view itself and says so. The Bot view
   is unchanged, and so was the Agent tab, in the top bar where it was (plan step 3.2: it is Praetorian on Legion now).
+- **The Agents panel, a view into Legion (1.69.0, Anthony 2026-12-09 item 11 and 2026-12-10, "plain cards", not the drone
+  sky; replaces the Drone sky and the strip below, which are no longer mounted):** the same panel (+ Add panel "Agents", one a
+  layout, the 28 px header "Agents" and "read only, from Legion" in muted mono). On the ground color `--ws-bg`: the total line (6
+  px 10 px, a 1 px bottom line, a gold wash from the left at 8%): "TODAY" (500 10 px uppercase, muted), the day's P&L (600 15 px
+  mono, green up, red down), the counts (11 px mono, `--ws-text2`, a muted middle dot between), each PC's feed age in a 1 px
+  pill (11 px mono, muted; a quiet PC in `--ws-warn`), then at the right "Open Legion", a link styled as a small gold-trim button
+  (600 11.5 px, `--ws-gold-text`, a 1 px `--ws-gold-border`, 6 px corners). A plain-words box under it when needed (Legion not set,
+  the server not reachable: amber on `--ws-warn-ground`; waiting: muted). Then the cards in a grid (at least 250 px each, 8 px
+  apart, the body scrolling down, never sideways): the panel color, a 1 px line, a 2 px left edge in the second line color, 6 px
+  corners; the name (600 13 px) and the mode chip (600 10.5 px mono capitals: AUTO filled with the gold fill and `--ws-on-gold`
+  ink, COPILOT gold outline, SHADOW a dashed outline, OFF muted on the row color); the PC and lane (11 px muted); each account:
+  its chip (11 px mono in a 1 px gold-border pill, SIM in 9.5 px muted capitals) with its day at the right, its positions under
+  it ("Long" or "Short" 600 in green or red, then size, root and "@ average", 11 px mono), or "Flat" muted; then a 1 px line and
+  "DAY" with the card's day (600 13 px mono). Notes in 11 px (amber for a quiet PC, a runner not connected or a stand down;
+  muted for a day not known). A quiet PC's card at 55% opacity; the last answer while the server is not reachable at 60%. Green
+  and red only for the side and P&L. No motion.
 - **The Agents strip (1.36.0, Anthony 2026-10-22):** a placeable panel (+ Add panel, one a layout), a 28 px header ("Agents",
   "read only" in muted mono), then one row of cards 240 to 360 px wide (the row scrolls sideways when they no longer fit). A card:
   the panel color, a 1 px line, 6 px corners and a 3 px left edge in the seat's color (a live agent's in the second line color);
