@@ -133,7 +133,8 @@ function view(st) {
   const t = isObj(g.total) ? g.total : {};
   const bots = arr(g.bots);
   out.total = '<span class="lg-tl">Today</span><b class="lg-pnl ' + pnlClass(t.pnl_today) + '">' + esc(money(t.pnl_today)) + '</b>' +
-    '<span class="lg-tn">' + (num(t.accounts) || 0) + ' account' + (t.accounts === 1 ? '' : 's') + (t.not_known ? ', not known for ' + t.not_known : '') + '</span>' +
+    '<span class="lg-tn">' + (num(t.accounts) || 0) + ' account' + (t.accounts === 1 ? '' : 's') + (t.not_known ? ', not known for ' + t.not_known : '') +
+    (num(t.stale_pcs) ? ', includes ' + t.stale_pcs + ' PC' + (t.stale_pcs === 1 ? '' : 's') + ' with no feed now (its last numbers)' : '') + '</span>' +
     '<span class="lg-tn">' + (num(t.bots) || 0) + ' bot' + (t.bots === 1 ? '' : 's') + ', ' + (num(t.auto) || 0) + ' in Auto</span>';
   out.pcs = pcs.map(p => { const a = byPc[p.name].age_s; return '<span class="lg-pc' + (p.stale ? ' warn' : '') + '" title="' + esc(p.stale ? (p.why || 'no feed') : 'last feed ' + age(a) + ' ago') + '">' + esc(p.name) + ' ' + (p.stale ? 'no feed ' + age(a) : age(a)) + '</span>'; }).join('');
   out.cards = bots.map(c => cardHtml(c, byPc[c.pc])).join('') + (g.bots_more ? '<p class="lg-note dim lg-more">+' + g.bots_more + ' more on Legion</p>' : '');

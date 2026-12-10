@@ -61,6 +61,7 @@ test('the cards: name, PC and lane, account chips, the mode, positions and the d
   assert.equal(v.empty, '');
   assert.match(v.total, /Today<\/span><b class="lg-pnl up">\+\$135\.50<\/b>/);
   assert.match(v.total, /3 accounts, not known for 1/); assert.match(v.total, /3 bots, 1 in Auto/);
+  assert.match(v.total, /includes 1 PC with no feed now \(its last numbers\)/);   // the review: a stale PC's numbers are said
   assert.match(v.pcs, /WORK 4s/, 'the age grows from the answer\'s own (2 s) by the time since it came (2 s)');
   assert.match(v.pcs, /class="lg-pc warn"[^>]*>HOME no feed 42s/);
   const fade = v.cards.slice(0, v.cards.indexOf('Sample Solo'));
