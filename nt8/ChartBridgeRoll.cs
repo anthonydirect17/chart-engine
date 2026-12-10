@@ -695,10 +695,14 @@ namespace NinjaTrader.NinjaScript.AddOns
         // ---------------------------------------------------------- the safe moment
         // Why a pair may not switch now (null: it may): a position or an order that may still fill in either root of the pair on any
         // account NinjaTrader lists (a row it lists as null counts: not readable), any agent in Auto, the personal bot out of Shadow
-        // on a root of the pair. Read only. diag: the same without an account name (counts).
-        public static string Safety(string lead, out string diag)
+        // on a root of the pair. Read only. diag: the same without an account name (counts). `next`: the contract the pair rolls to;
+        // a position or an order in it never holds the roll (the review of 0.8.1: the switch leaves nothing of it behind; before,
+        // a position in the new contract held the roll at every break).
+        public static string Safety(string lead, out string diag) { return Safety(lead, null, out diag); }
+        public static string Safety(string lead, string next, out string diag)
         {
             string[] roots = { lead, MicroOf(lead) };
+            HashSet<string> into = new HashSet<string>(next == null ? new string[0] : roots.Select(r => r + " " + next), StringComparer.OrdinalIgnoreCase);
             List<string> why = new List<string>();
             int positions = 0, working = 0, unread = 0;
             try
@@ -711,17 +715,17 @@ namespace NinjaTrader.NinjaScript.AddOns
                     lock (a.Positions)
                         foreach (Position p in a.Positions)
                         {
-                            if (p == null || p.Instrument == null || p.Instrument.MasterInstrument == null) { unread++; why.Add("a position on " + a.Name + " that cannot be read"); continue; }
-                            if (!roots.Contains(p.Instrument.MasterInstrument.Name)) continue;
+                            if (p == null || p.Instrument == null || p.Instrument.MasterInstrument == null) { unread++; why.Add("a position on " + Who(a.Name) + " that cannot be read"); continue; }
+                            if (!roots.Contains(p.Instrument.MasterInstrument.Name) || into.Contains(p.Instrument.FullName ?? "")) continue;
                             if (p.MarketPosition == MarketPosition.Flat && p.Quantity == 0) continue;
-                            positions++; why.Add("a position in " + p.Instrument.FullName + " on " + a.Name);
+                            positions++; why.Add("a position in " + p.Instrument.FullName + " on " + Who(a.Name));
                         }
                     lock (a.Orders)
                         foreach (Order o in a.Orders)
                         {
-                            if (o == null || o.Instrument == null || o.Instrument.MasterInstrument == null) { if (o == null || ChartBridgeOrders.AgentMayFillState(o.OrderState)) { unread++; why.Add("an order on " + a.Name + " that cannot be read"); } continue; }
-                            if (!roots.Contains(o.Instrument.MasterInstrument.Name) || !ChartBridgeOrders.AgentMayFillState(o.OrderState)) continue;
-                            working++; why.Add("a working order in " + o.Instrument.FullName + " on " + a.Name);
+                            if (o == null || o.Instrument == null || o.Instrument.MasterInstrument == null) { if (o == null || ChartBridgeOrders.AgentMayFillState(o.OrderState)) { unread++; why.Add("an order on " + Who(a.Name) + " that cannot be read"); } continue; }
+                            if (!roots.Contains(o.Instrument.MasterInstrument.Name) || into.Contains(o.Instrument.FullName ?? "") || !ChartBridgeOrders.AgentMayFillState(o.OrderState)) continue;
+                            working++; why.Add("a working order in " + o.Instrument.FullName + " on " + Who(a.Name));
                         }
                 }
             }
@@ -739,6 +743,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             diag = string.Join(", ", d) + " in " + string.Join(" or ", roots);
             return string.Join("; ", why.Take(ReasonsShown)) + (why.Count > ReasonsShown ? " (and " + (why.Count - ReasonsShown) + " more)" : "");
         }
+        // An account as a hold names it: the personal account never by its name (PROTOCOL: its name never goes to the Output window).
+        private static string Who(string name) { return ChartBridgeBranches.IsPersonal(name) ? "the personal account" : name; }
         private static List<string> AutoNow(string[] roots)
         {
             List<string> l = new List<string>();
@@ -788,7 +794,11 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
             if (st.Due == null) return;
             string diag;
-            string why = Safety(lead, out diag);
+            string why = Safety(lead, st.Next, out diag);
+            // the old contract's last session has ended (the review of 0.8.1): nothing can still trade in it, so the next session must
+            // not be served on it; the roll is made at this break whatever holds it, and said loudly
+            string forced = null;
+            if (why != null && st.Session >= ChartBridgeRollPair.Expiry(st.Current)) { forced = why; why = null; diag = null; }
             Dictionary<string, Instrument> map = new Dictionary<string, Instrument>();
             if (why == null)
             {
@@ -809,9 +819,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                 return;
             }
             // rolled: the line first (kept for the pages that come back after the swap closes them), then the swap
-            string line = p.RollLine(made, roots);
+            string line = p.RollLine(made, roots) + (forced != null ? " (" + st.Current + " has expired, so it rolled though it was held: " + forced + ")" : "");
             lock (Said) RollLines[lead] = line;
-            Say(lead, "rolled " + made.To, "warn", line, true);
+            Say(lead, "rolled " + made.To, forced != null ? "error" : "warn", line, true);
             Unwatch(lead);
             string err;
             try { Func<Dictionary<string, Instrument>, string> h = SwapHook; err = h != null ? h(map) : ChartBridgeServer.SwapContracts(map); }

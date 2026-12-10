@@ -5833,6 +5833,13 @@ For the pairs NQ (MNQ follows it) and ES (MES follows it); every other root keep
   `expiry`, `watchFrom`, `backstopSession`, `volume` (each contract's `daily`, `dailyEt`, `dailySession`, `openInterest`),
   `crossoverEt` (the first counted minute of the streak with the next contract above), `session` (`date`, `firstEt`,
   `lastEt`, `above`, `notAbove`, `holds`), `due`, `dueSession`, `rolls`, `lastRollLine`. New York times.
+- **What holds a roll** (the review of 0.8.1): a position or an order that may fill in the OLD contract of either root, a
+  row that cannot be read, a trader in Auto, the personal bot out of Shadow; a position or an order in the contract the pair
+  rolls to never holds it. The personal account is named "the personal account" in a hold, never by its name.
+- **Past expiry** (the review of 0.8.1): once the old contract's expiry session has ended, the roll is made at the next
+  break whatever holds it (nothing can still trade in an expired contract), and its line is an error naming what held it.
+- **`config.txt` read again** (the review of 0.8.1): the `contract.<ROOT>` pins and `laneRule` start from their defaults
+  at every read, so a line taken out goes with the next start of ChartBridge.
 
 ### The reset build's order path: the early close flat, the expected position and the held list (0.8.0)
 

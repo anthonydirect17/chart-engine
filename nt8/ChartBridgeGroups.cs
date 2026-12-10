@@ -2916,7 +2916,8 @@ namespace NinjaTrader.NinjaScript.AddOns
         // Desk's last rows type eval or funded, whatever its outcome or archive (a blown account a trader still holds is still a prop
         // account) and whatever NinjaTrader calls its connection, so Stop all reaches a prop account NinjaTrader lists as a simulator.
         // null: no rows read yet (laneRule = off, no deskUrl, or The Desk not reached): Stop all then says it used ChartBridge's own
-        // rule only. Read for Stop all and nothing else: no rule here or in the lanes changes with it.
+        // rule only. Read for Stop all and, on a bots-only PC with no personal account picked, for which accounts are prop (0.8.1,
+        // ChartBridgeBranches.IsProp); no rule here or in the lanes changes with it.
         private static volatile HashSet<string> ledgerProp;
         public static bool LedgerKnown { get { return ledgerProp != null; } }
         public static bool InLedger(string name) { HashSet<string> l = ledgerProp; return l != null && !string.IsNullOrEmpty(name) && l.Contains(name); }

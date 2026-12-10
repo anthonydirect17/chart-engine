@@ -156,6 +156,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             ChartBridgeOrders.ResetConfig();
             AllowOrigins = new List<string>();
+            ContractOverride.Clear(); LaneRule = true; LaneJoin = true;   // 0.8.1 (the review): a line taken out of config.txt goes with the next read
             ChartBridgeBars.ResetConfig();
             ChartBridgeTicks.ResetConfig();   // the NQ tick file: on with bars = on unless config.txt has tickFile = off
             ChartBridgeStops.ResetConfig();   // 0.6.6: the stop record follows postFills unless config.txt has postStops

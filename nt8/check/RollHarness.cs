@@ -77,6 +77,7 @@ public static class RollHarness
             NotFound();
             Server();
             Diag();
+            Expired();
         }
         finally
         {
@@ -289,6 +290,37 @@ public static class RollHarness
         ChartBridgeRollRecord r = ChartBridgeRoll.PairOf("NQ").LastRoll;
         check(Live("NQ") == "NQ 03-27" && r != null && r.AtEt == Et(2026, 12, 15, 17, 0) && r.Session == D(2026, 12, 16) && r.Why == "liquidity",
               "flat later in the session: it rolls at the next break (17:00 2026-12-15), still for the liquidity");
+
+    }
+
+    // ---------------------------------------------------------- the review of 0.8.1 (run last: it drives past 2026-12-17 and its
+    // loud lines would count in Restarts' Output window checks)
+    static void Expired()
+    {
+        // the review of 0.8.1: a position in the contract the pair rolls TO never holds the roll
+        Fresh();
+        Account a = Acct("SIM-ROLL-5");
+        a.Positions.Add(new Position { Instrument = Inst("NQ 03-27"), MarketPosition = MarketPosition.Long, Quantity = 1 });
+        a.Orders.Add(new Order { Instrument = Inst("MNQ 03-27"), OrderState = OrderState.Working, Quantity = 1, Name = "made-up" });
+        Drive(Et(2026, 12, 13, 16, 0), Et(2026, 12, 14, 17, 5), December, null);
+        ChartBridgeRollRecord r = ChartBridgeRoll.PairOf("NQ").LastRoll;
+        check(Live("NQ") == "NQ 03-27" && r != null && r.AtEt == Et(2026, 12, 14, 17, 0), "a position and a working order in the new contract (03-27) do not hold the roll: it rolls at the first break");
+        check(a.Calls.Count == 0, "and the roll asked that account nothing");
+
+        // the review of 0.8.1: a hold that lasts through the old contract's expiry session rolls at the break after it, whatever holds it
+        Fresh();
+        a = Acct("SIM-ROLL-4");
+        a.Positions.Add(new Position { Instrument = Inst("NQ 12-26"), MarketPosition = MarketPosition.Long, Quantity = 1 });
+        string onExpiry = null;
+        Drive(Et(2026, 12, 13, 16, 0), Et(2026, 12, 18, 17, 5), December, t => { if (t == Et(2026, 12, 18, 10, 0)) onExpiry = Live("NQ"); });
+        r = ChartBridgeRoll.PairOf("NQ").LastRoll;
+        check(onExpiry == "NQ 12-26", "held by a position in 12-26: the expiry session (2026-12-18) itself still runs on 12-26 (said loudly as past the backstop)");
+        check(Live("NQ") == "NQ 03-27" && r != null && r.AtEt == Et(2026, 12, 18, 17, 0) && r.Session == D(2026, 12, 21),
+              "12-26 has expired: at the break after its last session it rolls though the position holds it (" + (r == null ? "no roll" : r.AtEt.ToString("u")) + ")");
+        check(OutputCount("ERROR: Rolled NQ and MNQ to 03-27") == 1 && OutputCount("12-26 has expired, so it rolled though it was held: a position in NQ 12-26 on SIM-ROLL-4") == 1 &&
+              ChartBridgeRoll.LastText("NQ").Contains("12-26 has expired, so it rolled though it was held"),
+              "said loudly (an error in the Output window, and the line the pages get when they come back), with what held it: " + ChartBridgeRoll.LastText("NQ"));
+        check(a.Calls.Count == 0, "the forced roll asked the account nothing either (no order touched)");
     }
 
     // ---------------------------------------------------------- contract.<ROOT>

@@ -77,6 +77,11 @@ now; with this release the pins can come out.
   prop, and a bots-only PC's ledger works) and its leave moves (blown, passed, archived, the other lane's kind), and never
   joins an account to a lane by itself: Anthony adds accounts in Legion. `laneRule = on` (the default) and `off` are as
   before. The groups message's `laneRule` state stays `on` (The Desk is read) and its `why` says `leave only`. Harness check in `nt8/check/GroupsHarness.cs`.
+- **The review of 0.8.1:** a position or a working order in the contract the pair rolls TO no longer holds the roll (only
+  the old contract's can be left behind by a switch); once the old contract's expiry session has ended, the roll is made
+  at the next break whatever holds it, said as an error (nothing can still trade in an expired contract); a roll's hold
+  names the personal account as "the personal account", never by its name; `contract.<ROOT>` pins and `laneRule` are
+  reset on every read of `config.txt`, so a line taken out goes. Harness checks in `nt8/check/RollHarness.cs`.
 - Tests: `nt8/check/RollHarness.cs` (in `npm run check:orders`): a replay of 2026-12-01 to 2026-12-18, a crossover that
   reverses, holds for a position, a working order and Auto, pins, restarts, the backstop, two PCs, per session, the switch.
 
