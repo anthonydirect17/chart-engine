@@ -280,8 +280,11 @@ public static partial class BarsHarness
     static void Contracts()
     {
         ChartBridgeConfig.ContractOverride.Clear();
-        Check(ChartBridgeBars.FrontContract("MNQ", D(2026, 12, 9)) == "MNQ 12-26", "bars: front month the day before the December roll (Thursday 2026-12-10): MNQ 12-26");
-        Check(ChartBridgeBars.FrontContract("MNQ", D(2026, 12, 10)) == "MNQ 03-27", "bars: on the roll day: MNQ 03-27 (the chart's rule)");
+        ChartBridgeRoll.Reset();   // 0.8.1: no roll recorded: the date rule (2 trading days before expiry; the old 8 days before is gone)
+        Check(ChartBridgeBars.FrontContract("MNQ", D(2026, 12, 9)) == "MNQ 12-26", "bars: front month a week before the December expiry: MNQ 12-26");
+        Check(ChartBridgeBars.FrontContract("MNQ", D(2026, 12, 10)) == "MNQ 12-26", "bars (0.8.1): no roll 8 days before expiry any more (the old rule's day, 2026-12-10): MNQ 12-26");
+        Check(ChartBridgeBars.FrontContract("MNQ", D(2026, 12, 15)) == "MNQ 12-26" && ChartBridgeBars.FrontContract("MNQ", D(2026, 12, 16)) == "MNQ 03-27",
+              "bars (0.8.1): with no roll recorded, 03-27 from the session 2 trading days before the expiry (2026-12-16), 12-26 before it");
         Check(ChartBridgeBars.FrontContract("ES", D(2026, 9, 30)) == "ES 12-26", "bars: ES on 2026-09-30: ES 12-26");
         ChartBridgeConfig.ContractOverride["NQ"] = "NQ 03-27";
         Check(ChartBridgeBars.FrontContract("NQ", D(2026, 9, 30)) == "NQ 03-27", "bars: contract.NQ in config.txt wins, as on the chart");
@@ -289,14 +292,14 @@ public static partial class BarsHarness
         List<DateTime> s = new List<DateTime> { D(2026, 9, 10), D(2026, 9, 9) };
         List<BarsJob> fills = new List<BarsJob>
         {
-            new BarsJob { Session = D(2026, 9, 10), Root = "MNQ", Contract = "MNQ 09-26" },   // traded the old contract on the roll day
+            new BarsJob { Session = D(2026, 9, 10), Root = "MNQ", Contract = "MNQ 09-26" },   // the front month itself (0.8.1: 09-26 until 2 trading days before its expiry)
             new BarsJob { Session = D(2026, 9, 10), Root = "MNQ", Contract = "MNQ 09-26" },   // twice
-            new BarsJob { Session = D(2026, 9, 10), Root = "MNQ", Contract = "MNQ 12-26" },   // the front month itself
+            new BarsJob { Session = D(2026, 9, 10), Root = "MNQ", Contract = "MNQ 12-26" },   // traded the next contract that day
             new BarsJob { Session = D(2026, 9, 10), Root = "CL", Contract = "CL 11-26" },     // not one of our roots
             new BarsJob { Session = D(2026, 9, 4), Root = "MNQ", Contract = "MNQ 09-26" },    // not one of these sessions
         };
         List<BarsJob> w = ChartBridgeBars.Wanted(s, new string[] { "MNQ", "ES" }, fills);
-        Check(string.Join(" | ", w.Select(j => j.Key)) == "2026-09-10 MNQ 12-26 | 2026-09-10 ES 12-26 | 2026-09-10 MNQ 09-26 | 2026-09-09 MNQ 09-26 | 2026-09-09 ES 09-26",
+        Check(string.Join(" | ", w.Select(j => j.Key)) == "2026-09-10 MNQ 09-26 | 2026-09-10 ES 09-26 | 2026-09-10 MNQ 12-26 | 2026-09-09 MNQ 09-26 | 2026-09-09 ES 09-26",
               "bars: wanted: newest session first, each root's front month, plus another contract traded that session, once: " + string.Join(" | ", w.Select(j => j.Key)));
     }
 
@@ -560,7 +563,7 @@ public static partial class BarsHarness
                   "S2 OneSession: the request: MNQ 12-26, 1 minute, Last, DoNotMerge, the instrument's trading hours, from the day before the open to now (NinjaTrader's time): " + (r == null ? "none" : r.From + " to " + r.To));
             string b = d2.All().FirstOrDefault() ?? "";
             Check(b.StartsWith("{\"v\":1,\"source\":\"chartbridge\",\"bridge\":\"" + ChartBridgeServer.Version + "\",\"pc\":\"HOME\",\"contract\":\"MNQ 12-26\",\"root\":\"MNQ\",\"tick\":0.25,\"session\":\"2026-09-30\",\"tf\":\"1m\",\"stamp\":\"open\",\"bars\":[[") &&
-                  ChartBridgeServer.Version == "0.8.0", "S2 OneSession: contract v1 fields, bridge 0.8.0, pc HOME: " + (b.Length > 160 ? b.Substring(0, 160) : b));
+                  ChartBridgeServer.Version == "0.8.1", "S2 OneSession: contract v1 fields, bridge 0.8.1, pc HOME: " + (b.Length > 160 ? b.Substring(0, 160) : b));
             Check(Ts(b).Count > 0 && Ts(b)[0] == Ms(Utc(2026, 9, 29, 22, 0)) && b.Contains("[" + Ms(Utc(2026, 9, 29, 22, 0)) + ",25000,25001,24999.5,25000.25,10]"),
                 "S2 OneSession: the first bar is the 18:00 ET minute (NinjaTrader's 18:01 close stamp less 60 s), prices and volume exact");
         }
