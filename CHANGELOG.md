@@ -1,9 +1,25 @@
 # Changelog
 
-## ChartBridge 0.8.1 (2026-12-10): the liquidity roll: NQ, MNQ, ES and MES roll when the volume moves, never 8 days early
+## ChartBridge 0.8.1 and chart 1.69.0 (2026-12-10): the liquidity roll, Flow on the chart grid, the move profile drags
 
-ChartBridge only (the page stays chart 1.68.0). It is copied by the PC updater and needs F5 in NinjaTrader once flat.
-`live/COMPAT.json` `minChartBridge` stays 0.6.2.
+ChartBridge 0.8.1 is copied by the PC updater and needs F5 in NinjaTrader once flat. The page (1.69.0) works with any
+ChartBridge from 0.6.2: `live/COMPAT.json` `minChartBridge` stays 0.6.2.
+
+### The page (chart 1.69.0)
+
+- **Flow is a panel on the chart grid** (Anthony 2026-12-10: "it was supposed to be build as I intended, as an actual panel
+  we can just add to the chart grid"): + Add panel offers Flow; it mounts in the workspace (`live/workspace.js` mountFlow)
+  on the page's own shared feed, its instrument, bars and indicator menu in the panel's header, the chart and its five
+  readouts in the body, each Flow panel its own instrument and bars, saved with the layout. The Flow window (`flow.html`)
+  and its top bar button are gone. The Flow files (`flow-core.js`, `flow.js`, `flow.css`) are on the PC install list
+  (`nt8/install-files.json`) at last: they never were, which is why the Flow window did not open on WORK.
+- **The move profile drags** (Anthony 2026-12-10: "the ability to click and drag expand shrink and move it"; what changes:
+  "Its measured span"; the colours stay as they are): drag an edge to widen or narrow the span, or the histogram or the tag
+  box to slide it, in whole bars; while dragged it is drawn ESTIMATED, on release it is measured again and EXACT asked
+  again. Its edges and grips show only under the mouse; a press elsewhere on the span still pans; Shift and Ctrl never
+  grab it; a cancelled drag leaves it as it was (`test/move-profile.test.js`, `npm run smoke:profile`).
+
+### ChartBridge 0.8.1
 
 On 2026-12-10 a trading PC restarted and rolled NQ, MNQ, ES and MES to 03-27 by the old rule (8 days before expiry) while the
 12-26 contracts (expiry Friday 2026-12-18) still held the liquidity; 03-27 barely traded on that feed, so every chart was
