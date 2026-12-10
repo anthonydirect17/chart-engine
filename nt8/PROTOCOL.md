@@ -4044,7 +4044,11 @@ With no pick, **nothing is prop and ChartBridge behaves exactly as 0.6.15**: no 
 notion beside `accountState.kind` (`prop` = in a group, `personal` = in no group), which keeps its meaning. The account's name
 is never written to the Output window or a log, never sent to an agent or The Desk, and never in this repo. The accounts
 message gains `personalNamed` (true or false, last) and each entry gains `personal` and `prop` (true or false, before
-`unserved`); a ChartBridge before 0.6.16 sends none of them, and the page then offers no pick.
+`unserved`); a ChartBridge before 0.6.16 sends none of them, and the page then offers no pick. 0.8.1: on a bots-only PC
+(`botsOnly = true`) with no personal account picked, an account is prop when The Desk's account ledger types it eval or
+funded (the lane rule's read, once a minute), with the same NinjaTrader tests; until that read nothing is prop. The
+accounts message gains `propBy` after `personalNamed`: `"personal"` (the pick decides), `"ledger"` (The Desk's ledger
+decides) or null (nothing is prop here).
 
 **The saved Auto** (`agent-<id>-auto.txt` next to `config.txt`, two `#` lines, then `auto<TAB><account>` or
 `auto<TAB>group:<id>`; the kill file's pattern; only the file itself counts, never a `.bak`). It is the agent's Auto intent:

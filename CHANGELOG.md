@@ -61,8 +61,17 @@ now; with this release the pins can come out.
 - **Bars per session:** the 1-minute bars to The Desk use the old contract for a session before the roll and the new one from
   it on; the tick file already keys each session by the contract it traded.
 - `/diag` `roll`: both contracts' daily volume, the crossover time, what is due, pending or held (counts, never an account).
-- Nothing in the order path changes (`ChartBridgeOrders.cs` and every other add-on file but `ChartBridge.cs`, one line of
-  `ChartBridgeBars.cs` and the token file read in `ChartBridgeLegion.cs` are the 0.8.0 files, `test/nt8-record.test.js`). YM and RTY keep the index date rule.
+- Nothing in the order path changes for the roll (`ChartBridgeOrders.cs` and every other add-on file but `ChartBridge.cs`,
+  one line of `ChartBridgeBars.cs`, the token file read in `ChartBridgeLegion.cs` and the prop rule below in
+  `ChartBridgeAccounts.cs` and `ChartBridgeAgents.cs` are the 0.8.0 files, `test/nt8-record.test.js`). YM and RTY keep the index date rule.
+- **The server takes new and promoted evals by itself** (Anthony 2026-12-09: "I would almost never pull the charting page up
+  on HOMESERVER, as we dont trade from there, so new eval accounts or evals that promote to funded should be automatically
+  accepted there"): on a bots-only PC (`botsOnly = true`) with no personal account picked, an account is prop when The
+  Desk's account ledger types it eval or funded (the list ChartBridge already reads once a minute with the lane rule), with
+  the same NinjaTrader tests (listed, never Sim, Backtest or Playback). A new or promoted eval is prop at the next read,
+  with nothing done on the PC. Until the ledger is read nothing is prop, and a saved Auto waits for it instead of being
+  dropped. A personal pick, if one is made there, decides as on every PC; every other PC is unchanged. The accounts message
+  gains `propBy` (`personal`, `ledger` or null). Harness checks in `nt8/check/AgentHarness.cs`; 5881 pass.
 - Tests: `nt8/check/RollHarness.cs` (in `npm run check:orders`): a replay of 2026-12-01 to 2026-12-18, a crossover that
   reverses, holds for a position, a working order and Auto, pins, restarts, the backstop, two PCs, per session, the switch.
 
