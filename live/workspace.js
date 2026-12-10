@@ -81,7 +81,7 @@ function parseRange(v) { const n = typeof v === 'string' && v.trim() !== '' ? Nu
 /* Release 1 (the lock of 2026-11-15, topic 2): the old Account panel (1.15.0, offered no more since 1.34.0) is removed: a saved
    layout that still holds one opens without it, quietly (cleanPanel drops a type it does not know, as the Bot panel of 1.35.0).
    The Account page (live/accounts.js) has its figures. */
-const TYPES = ['chart', 'tape', 'ticket', 'quotes', 'databox', 'accounts', 'tags', 'agents', 'multi'];
+const TYPES = ['chart', 'tape', 'ticket', 'quotes', 'databox', 'accounts', 'tags', 'agents', 'multi', 'flow'];   // 1.69.0: 'flow'
 const ONE_EACH = ['ticket', 'agents', 'multi'];
 /* 1.16.0 (Anthony 2026-10-07): the rows a Quote board hides, saved with its panel. Any root name ChartBridge could list (NQ,
    ES, or a quote-only market from hello, such as YM or 6E): kept as typed by the menu, so a root hello no longer lists is
@@ -2295,6 +2295,9 @@ function addView(p) {
   else if (p.type === 'tags') mid = '<span class="ws-name">Trade tags</span><span class="ws-acct" title="The order ticket\'s account"></span><span class="ws-fill"></span>';   // 1.34.0
   else if (p.type === 'agents') mid = '<span class="ws-name">Agents</span><span class="ws-acct" title="Read only: this panel sends nothing">read only</span><span class="ws-fill"></span>';   // 1.36.0
   else if (p.type === 'multi') mid = '<span class="ws-name">Multi-Account</span><span class="ws-fill"></span>';   // 1.37.0
+  else if (p.type === 'flow') mid = '<span class="ws-name">Flow</span><select class="ws-sel" data-act="flroot" aria-label="Flow instrument">' +
+    ['NQ', 'MNQ', 'ES', 'MES'].map(r => `<option value="${r}">${r}</option>`).join('') + '</select><span class="fl-seg" data-act="fltf" role="group" aria-label="Bars"></span>' +
+    '<span class="chart-live ws-lv" data-act="flind"></span><span class="fl-sample" data-act="flsample" hidden>SAMPLE DATA</span><span class="ws-acct" title="Read only: this panel sends nothing">read only</span><span class="ws-fill"></span>';   // 1.69.0
   else mid = '<span class="ws-name">Order ticket</span><span class="ws-fill"></span>' +
     '<span class="ws-slot" data-slot="copy"></span>';      // the Copy chip's place (the copier comes later)
   // 1.14.0: a resize handle on every edge and corner (the bottom right one keeps its grip lines); moving stays on the header
@@ -2313,6 +2316,7 @@ function addView(p) {
   else if (p.type === 'tags') mountTags(v);              // 1.34.0 (Anthony 2026-10-21)
   else if (p.type === 'agents') mountAgentsStrip(v);     // 1.36.0 (Anthony 2026-10-22)
   else if (p.type === 'multi') mountMulti(v);             // 1.37.0 (Anthony 2026-10-22)
+  else if (p.type === 'flow') mountFlow(v);               // 1.69.0 (Anthony 2026-12-10: Flow as a panel on the grid)
   else { v.destroy = () => { for (const f of v.cleanups.splice(0)) f(); }; renderTicketPanel(); }
   // the handle is the whole header, except its buttons and the chart's Indicators menu
   v.head.addEventListener('pointerdown', e => { if (!e.target.closest('button, select, input, .ws-lv')) startDrag(e, v, 'move'); });
@@ -2399,7 +2403,7 @@ function addPanel(type) {
   const r = W.largestFree(panels);
   if (!r) { note('No free space: close or shrink a panel', true); return; }
   /* 1.66.0 (Anthony 2026-12-03): a chart added now starts with only "My levels" on; he turns the other layers on per chart */
-  const base = type === 'tape' ? { type: 'tape', root: 'MNQ' } : ['ticket', 'quotes', 'databox', 'accounts', 'tags', 'agents', 'multi'].includes(type) ? { type }
+  const base = type === 'tape' ? { type: 'tape', root: 'MNQ' } : ['ticket', 'quotes', 'databox', 'accounts', 'tags', 'agents', 'multi', 'flow'].includes(type) ? { type }
     : { type: 'chart', root: 'MNQ', tf: 'm1', drawLayers: { on: {}, start: 'default' } };
   const p = Object.assign({ id: W.newId() }, base, r);
   panels.push(p);
@@ -2926,6 +2930,27 @@ function mountMulti(v) {
   v.accountPage = ma;
   const unfit = fitPanel(v, w => ({ 'ma-narrow': w < 620 }));
   v.destroy = () => { unfit(); ma.destroy(); delete v.accountPage; };
+}
+/* 1.69.0 (Anthony 2026-12-10: "it was supposed to be build as I intended, as an actual panel we can just add to the chart grid"):
+   the Flow panel (live/flow.js, live/flow-core.js; the reset build's item 13b) as a panel on the grid, on the workspace's own
+   shared feed. Its instrument, bars and indicator menu sit in the panel's header; the chart and the five readouts in its body.
+   Read only: it sends nothing but the feed's subscribe and weekProfile. Its old window (flow.html) is gone. */
+function mountFlow(v) {
+  v.state = 'live';
+  if (!window.FlowPanel) { v.body.innerHTML = '<p class="ac-empty">The Flow panel could not load (flow.js): reload the window.</p>'; v.destroy = () => {}; return; }
+  v.body.classList.add('fl-body');
+  v.body.innerHTML = '<div class="fl-grid fl-in"><section class="fl-piece fl-chartp" aria-label="Flow chart"><div class="fl-chart"></div>' +
+    '<div class="fl-key" aria-label="What is drawn"><span><i class="fl-sw fl-sw-va"></i>Value area (70%)</span><span><i class="fl-sw fl-sw-poc"></i>POC</span>' +
+    '<span><i class="fl-sw fl-sw-npoc"></i>Naked POC</span><span><i class="fl-sw fl-sw-fp"></i>Where size traded</span><span><i class="fl-sw fl-sw-box"></i>60 and 240 min boxes</span></div></section>' +
+    '<aside class="fl-side" aria-label="Flow readouts"></aside></div>';
+  const q = sel => v.head.querySelector(sel);
+  const fp = window.FlowPanel.create({ feed: hub, storage: store, key: 'live-flow-v1:' + v.panel.id, els: {
+    chart: v.body.querySelector('.fl-chart'), side: v.body.querySelector('.fl-side'), root: q('[data-act="flroot"]'),
+    tf: q('[data-act="fltf"]'), ind: q('[data-act="flind"]'), sample: q('[data-act="flsample"]') } });
+  v.flow = fp;
+  window.flowPanel = fp;                                 // the newest Flow panel, for the smokes (test/flow-smoke.mjs)
+  const unfit = fitPanel(v, w => ({ 'fl-narrow': w < 760 }));
+  v.destroy = () => { unfit(); fp.destroy(); delete v.flow; if (window.flowPanel === fp) window.flowPanel = null; };
 }
 function mountAccountsPage(v) {
   v.state = 'live';

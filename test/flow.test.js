@@ -174,9 +174,17 @@ test('the page is read only: the shared feed lets weekProfile through with its o
   const js = read('live', 'flow.js');
   assert.doesNotMatch(js, /new WebSocket|\.post\(|fetch\(/, 'no socket and no request of its own: the window\'s shared feed only');
   for (const t of ['placeOrder', 'cancelOrder', 'flatten', 'botAnswer', 'agentRules']) assert.doesNotMatch(js, new RegExp(t), t);
-  const html = read('live', 'flow.html');
-  assert.match(html, /PIN\.gate\(\)/, 'behind the PIN like every page');
-  assert.doesNotMatch(html + js, /[–—]/, 'no en or em dashes');
+  // 1.69.0 (Anthony 2026-12-10): a panel on the chart grid, not a window: on + Add panel, no Flow button, no flow.html
+  const html = read('live', 'index.html'), ws = read('live', 'workspace.js');
+  assert.match(html, /data-add="flow"/, 'Flow is on + Add panel');
+  assert.doesNotMatch(html, /flow\.html|id="wsFlow"/, 'the old Flow window and its top bar button are gone');
+  assert.match(html, /<script src="flow-core\.js"><\/script>\s*<script src="flow\.js"><\/script>/);
+  assert.match(ws, /else if \(p\.type === 'flow'\) mountFlow\(v\);/);
+  assert.match(ws, /window\.FlowPanel\.create\(\{ feed: hub, storage: store,/, 'on the workspace\'s own shared feed');
+  const files = JSON.parse(read('nt8', 'install-files.json')).www.map(f => f.from);
+  for (const f of ['live/flow-core.js', 'live/flow.js', 'live/flow.css']) assert.ok(files.includes(f), f + ' is installed on the PCs');
+  assert.equal(fs.existsSync(path.join(root, 'live', 'flow.html')), false);
+  assert.doesNotMatch(js + read('live', 'flow.css'), /[–—]/, 'no en or em dashes');
 });
 
 test('the chart takes the chart page\'s colors: the same storage keys, a change in another window followed', () => {
@@ -188,6 +196,6 @@ test('the chart takes the chart page\'s colors: the same storage keys, a change 
 });
 
 test('the words carry no Bot-Lab terms (the chart is public)', () => {
-  const all = read('live', 'flow.js') + read('live', 'flow-core.js') + read('live', 'flow.html') + read('live', 'flow.css');
+  const all = read('live', 'flow.js') + read('live', 'flow-core.js') + read('live', 'flow.css');
   assert.doesNotMatch(all, /\b(chop|choppy|calm|volatile|trend up|trend down|regime)\b/i);
 });

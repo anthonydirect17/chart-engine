@@ -33,6 +33,7 @@
 <link rel="stylesheet" href="agents-strip.css">
 <!-- 1.37.0: the Multi-Account panel (live/multi-account.js) -->
 <link rel="stylesheet" href="multi-account.css">
+<link rel="stylesheet" href="flow.css">
 </head>
 <body>
 <!-- The trading workspace, ChartBridge's main page (http://localhost:8765/): panels on a 12 x 6 snap grid, one window per
@@ -76,8 +77,6 @@
     <span class="pr-tabs" id="wsPrGroup" role="group" aria-label="Bot">
       <span class="ws-tabslot" id="wsTabSlot"></span>
     </span>
-    <!-- the reset build, item 13b: the Flow panel (flow.html), read only, in its own window -->
-    <a class="ws-btn" id="wsFlow" href="flow.html" target="flow" title="Flow: value areas, naked POCs, who is in control and where size traded, on a live chart in its own window">Flow</a>
   </span>
   <!-- 1.34.0 (Anthony 2026-10-20): Save these screens / Open my screens (live/screens.js) -->
   <button type="button" class="ws-btn ws-gear ws-scrbtn" id="wsScreens" aria-label="Screens" title="Screens" aria-haspopup="dialog" aria-expanded="false" aria-controls="wsScreensPop"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><rect x="1.5" y="2.5" width="9" height="6.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="5.5" y="6.5" width="9" height="6.5" rx="1" fill="var(--ws-field)" stroke="currentColor" stroke-width="1.3"/></svg></button>
@@ -126,6 +125,8 @@
   <button type="button" role="menuitem" data-add="agents" data-tip="Every agent at a glance: one row of cards">Agents</button>
   <!-- 1.37.0 (Anthony 2026-10-22): a group's accounts as chips, in or on the bench, and the copier -->
   <button type="button" role="menuitem" data-add="multi" data-tip="A group's accounts as chips, in or on the bench; and the copier">Multi-Account</button>
+  <!-- 1.69.0 (Anthony 2026-12-10): the Flow panel on the grid (value areas, naked POCs, who is in control, where size traded); read only -->
+  <button type="button" role="menuitem" data-add="flow" data-tip="Value areas, naked POCs, who is in control and where size traded, on a live chart">Flow</button>
 </div>
 
 <div class="ws-pop ws-scr" id="wsScreensPop" role="dialog" aria-label="Screens" hidden></div>
@@ -295,6 +296,8 @@
 <script src="agents-sky.js"></script>
 <!-- 1.37.0: the Multi-Account panel (MultiAccountCore and MultiAccount.mount), before workspace.js -->
 <script src="multi-account.js"></script>
+<script src="flow-core.js"></script>
+<script src="flow.js"></script>
 <script src="workspace.js"></script>
 <!-- "Update ready: reload when flat" from the per-PC updater (nt8/update-pc.ps1); never reloads by itself. -->
 <script src="update-notice.js"></script>

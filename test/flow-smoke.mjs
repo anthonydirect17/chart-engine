@@ -1,4 +1,4 @@
-// The Flow panel (live/flow.html, the reset build, item 13b) against the fake bridge (sample data, never market data): the
+// The Flow panel (a panel on the chart grid from 1.69.0: + Add panel, Flow; the reset build, item 13b) against the fake bridge (sample data, never market data): the
 // page behind the PIN, the chart, the flow drawn over its candles, the five readouts, read only (the bridge receives only
 // subscribe, ping, htf and weekProfile), one socket per instrument, the bars switcher, and the sample-data tag.
 //   npm run smoke:flow        (FLOW_SMOKE_PORT; SHOTS=dir)
@@ -32,13 +32,21 @@ try {
   // Anthony's own chart look (2026-12-08): Black and gold candles on a black ground, chosen on the chart page
   const LOOK = { up: '#D4B06A', down: '#B8B1A3', bg: '#000000' };
   await page.addInitScript(look => { try { if (!sessionStorage.getItem('flow-smoke-look')) { localStorage.setItem('live-colors-v1', JSON.stringify(look)); sessionStorage.setItem('flow-smoke-look', '1'); } } catch (e) { /* none */ } }, LOOK);
-  await page.goto(`http://localhost:${PORT}/live/flow.html`);
+  await page.goto(`http://localhost:${PORT}/live/index.html`);
   await page.waitForSelector('.cb-pin #cbPinKeys:not([hidden])', { timeout: 15000 });
   check(await page.textContent('#cbPinTitle') === 'Enter PIN', 'behind the PIN');
   await enterPin(page, TEST_PIN);
   await page.waitForFunction(() => !document.querySelector('.cb-pin'), null, { timeout: 15000 });
   unlocked = true;
-  await page.waitForFunction(() => document.querySelectorAll('#flSide .fl-card').length === 5, null, { timeout: 30000 });
+  check(await page.$('#wsFlow') === null, 'no Flow button in the top bar: Flow is a panel');
+  // the default layout is full: close two of its charts to make room, as Anthony would
+  for (let i = 0; i < 2; i++) await page.click('.ws-panel.chart:last-of-type [data-act="close"]').catch(async () => {
+    const btns = await page.$$('.ws-panel.chart [data-act="close"]'); if (btns.length) await btns[btns.length - 1].click(); });
+  const wsBefore = ((await control('received')).urls || []).filter(u => /\/ws/.test(u)).length;
+  await page.click('#wsAdd');
+  await page.click('#wsAddMenu [data-add="flow"]');
+  await page.waitForFunction(() => document.querySelectorAll('.ws-panel .fl-side .fl-card').length === 5, null, { timeout: 30000 });
+  check(true, 'Flow added from + Add panel: a panel on the grid');
   check(true, 'the five readouts are on screen');
   await page.waitForFunction(() => window.flowPanel && window.flowPanel.model() && window.flowPanel.model().sessions.length >= 2, null, { timeout: 30000 }).catch(() => null);
   await sleep(2500);
@@ -48,7 +56,7 @@ try {
   check(m && m.sessions.some(s => s[1]), 'a session ChartBridge has no table for shows as missing (the fake lists one)');
   check(m && m.control, 'who is in control, from the delta table');
   check(m && m.cells > 0, 'where size traded, from the session table');
-  const titles = await page.$$eval('#flSide .fl-t', a => a.map(x => x.textContent));
+  const titles = await page.$$eval('.fl-side .fl-t', a => a.map(x => x.textContent));
   check(JSON.stringify(titles) === JSON.stringify(['Value migration', 'Who is in control', 'Naked POCs', 'Where size traded', '60 and 240 minute boxes']), 'the readouts in order: ' + titles.join(', '));
   const painted = await page.evaluate(() => {
     const cv = document.querySelector('.fl-over'); if (!cv) return -1;
@@ -57,19 +65,21 @@ try {
     return n;
   });
   check(painted > 2000, 'the flow is drawn over the candles (' + painted + ' pixels)');
-  check(await page.isVisible('#flSample'), 'the fake bridge: SAMPLE DATA is on screen');
+  check(await page.isVisible('[data-act="flsample"]'), 'the fake bridge: SAMPLE DATA is on screen');
   const rec = await control('received');
   const types = Object.keys(rec.types || {});
   check(types.includes('weekProfile'), 'the last sessions were asked for (weekProfile)');
-  check(types.every(t => ['subscribe', 'ping', 'htf', 'weekProfile'].includes(t)), 'read only: the bridge received only ' + types.join(', '));
+  // on the chart page the bridge also gets the page's own messages (its accounts' auth): nothing that trades, and the Flow panel
+  // sends only subscribe and weekProfile on the page's shared feed (flow.test.js holds its code to that)
+  check(types.every(t => ['subscribe', 'ping', 'htf', 'weekProfile', 'auth'].includes(t)), 'read only: the bridge received only ' + types.join(', '));
   const ws = (rec.urls || []).filter(u => /\/ws/.test(u)).length;
-  check(ws === 1, 'one socket for the instrument, the chart and the week request on it (' + ws + ')');
+  check(ws - wsBefore <= 1, 'the Flow panel opens at most its instrument\'s one socket on the shared feed (' + (ws - wsBefore) + ' new)');
   const theme = await page.evaluate(() => { try { return window.flowPanel && document.querySelector('.fl-chart .chart-live') ? JSON.parse(localStorage.getItem('live-colors-v1')) : null; } catch (e) { return null; } });
   check(theme && theme.up === LOOK.up && theme.bg === LOOK.bg, 'the chart page\'s saved colors are the ones it reads');
   const bgPx = await page.evaluate(() => { const c = document.querySelector('.fl-chart .ce-canvas'); const g = c.getContext('2d'); const d = g.getImageData(Math.floor(c.width * 0.02), Math.floor(c.height * 0.5), 1, 1).data; return [d[0], d[1], d[2]]; });
   check(bgPx[0] < 12 && bgPx[1] < 12 && bgPx[2] < 12, 'the chart is drawn on the chosen black ground (' + bgPx.join(',') + ')');
   await page.screenshot({ path: path.join(SHOTS, 'flow-15m.png') });
-  await page.click('#flTf button[data-tf="h1"]');
+  await page.click('[data-act="fltf"] button[data-tf="h1"]');
   await sleep(4000);
   check(await page.evaluate(() => window.flowPanel.view().tf === 'h1'), 'the bars switch to 1 hour');
   await page.screenshot({ path: path.join(SHOTS, 'flow-1h.png') });

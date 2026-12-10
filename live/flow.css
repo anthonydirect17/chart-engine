@@ -1,5 +1,5 @@
 /*
- * The Flow panel (live/flow.html, live/flow.js; the reset build, item 13b). The workspace's own tokens (workspace.css: --ws-*),
+ * The Flow panel (live/flow.js on the chart grid, 1.69.0; the reset build, item 13b). The workspace's own tokens (workspace.css: --ws-*),
  * the house style: dark grounds, gold as trim, green and red only for the buying and selling side, IBM Plex. The pieces are the
  * Bot tab's (bot.css .bt-piece and its header), so the window reads as the same app. Never animated: every readout is a live value.
  */
@@ -71,7 +71,8 @@
 .fl-box .fl-pos { grid-column: 1 / -1; position: relative; height: 6px; border-radius: 3px; background: var(--ws-row); border: 1px solid var(--ws-line2); }
 .fl-box .fl-pos i { position: absolute; top: -3px; width: 2px; height: 10px; margin-left: -1px; background: var(--ws-gold-text); }
 
-@media (max-width: 1100px) {
-  .fl-grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(360px, 1fr) auto; overflow-y: auto; }
-  .fl-side { overflow: visible; }
-}
+/* 1.69.0: a panel on the chart grid (live/workspace.js mountFlow); a narrow panel puts the readouts under the chart */
+.fl-body { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.fl-in { padding: 6px; grid-template-columns: minmax(0, 1fr) 300px; }
+.fl-narrow .fl-in { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(220px, 1fr) auto; overflow-y: auto; }
+.fl-narrow .fl-side { overflow: visible; }
