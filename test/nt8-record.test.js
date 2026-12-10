@@ -488,7 +488,7 @@ test('0.8.0: the feed to Legion and its commands: every add-on file but ChartBri
   assert.match(cb, /else if \(ChartBridgeLegion\.PageRefusal\(type\) != null\) client\.Send\([^\n]*\n\s*else if \(type == "auth" \|\| type == "order"/);
 });
 
-test('0.8.1: the liquidity roll: only ChartBridge.cs, ChartBridgeBars.cs (FrontContract asks the roll, one line) and the new ChartBridgeRoll.cs change; every other add-on file is the 0.8.0 file byte for byte, the order path among them', () => {
+test('0.8.1: the liquidity roll: only ChartBridge.cs, ChartBridgeBars.cs (FrontContract asks the roll, one line), ChartBridgeLegion.cs (the token file read again) and the new ChartBridgeRoll.cs change; every other add-on file is the 0.8.0 file byte for byte, the order path among them', () => {
   if (!/public const string Version = "0\.8\.1";/.test(read('ChartBridge.cs'))) return;   // a later release may change them
   const sha = t => crypto.createHash('sha256').update(t).digest('hex');
   const want = {
@@ -497,7 +497,6 @@ test('0.8.1: the liquidity roll: only ChartBridge.cs, ChartBridgeBars.cs (FrontC
     'ChartBridgeBot.cs': '22cf279f67321db64029c8b647c913674cfc208809aac48f5b96911998d8777b',
     'ChartBridgeCopier.cs': '72e1782b10e6689de51cd2f39535c0791347ec363ffbca6dcf0d6fd83fe00412',
     'ChartBridgeGroups.cs': '8b5a46993e59410a23645556904b094aaec92c41ef21e203562988d6559a9433',
-    'ChartBridgeLegion.cs': '77c6086f5880cc2ad99a30014fca63643b5a7c0a84aa8b712fe711a9d96e92df',
     'ChartBridgeMerge.cs': 'c760c7b875ea5a318270958711107ac26faff88503323808f93e59bc37e1261a',
     'ChartBridgeOrderRecord.cs': 'de33b77a1d774d2ce8d11a5f3a8e927f1ff085c7d8f47259ff6a542d18ccc1f1',
     'ChartBridgeOrders.cs': '4e01b0f56f802dd9430d1689fb12cdcde3a5d886daf1d88f7971a986f5c09d16',
@@ -509,7 +508,18 @@ test('0.8.1: the liquidity roll: only ChartBridge.cs, ChartBridgeBars.cs (FrontC
     'ChartBridgeV3.cs': '4ea9774ee3d30e619d1b849965b68565c24eed8f276194deaf93ee23242261dc',
   };
   const addons = JSON.parse(read('install-files.json')).addons.map(f => f.replace(/^nt8\//, ''));
-  assert.deepStrictEqual(addons.filter(f => !want[f]).sort(), ['ChartBridge.cs', 'ChartBridgeBars.cs', 'ChartBridgeRoll.cs'], 'every add-on file is checked or named as changed');
+  assert.deepStrictEqual(addons.filter(f => !want[f]).sort(), ['ChartBridge.cs', 'ChartBridgeBars.cs', 'ChartBridgeLegion.cs', 'ChartBridgeRoll.cs'], 'every add-on file is checked or named as changed');
+  // ChartBridgeLegion.cs: the 0.8.0 file but Token() (only a token that reads is kept) and the two comments about it
+  const lg = read('ChartBridgeLegion.cs').replace(/\r/g, '');
+  const lgPairs = [
+    ['//     after 30 s, with the file read again (so a fixed file needs no restart); 0.8.1: a missing or empty file is read again at every\n//     try, so a token file put in place after the start works with no F5.\n', '//     after 30 s, with the file read again (so a fixed file needs no restart).\n'],
+    ['        // 0.8.1: only a token that reads is kept; a missing, empty or unreadable file is read again at every try (and a refused token\n        // is forgotten, so the try after the 30 s wait reads the file again): a token file put in place after the start works with no F5.\n', ''],
+    ['            lock (Sync) if (!string.IsNullOrEmpty(token)) return token;\n', '            lock (Sync) if (token != null) return token;\n'],
+    ['            lock (Sync) token = t.Length > 0 ? t : null;\n', '            lock (Sync) token = t;\n'],
+  ];
+  let lg0 = lg;
+  for (const [now, was] of lgPairs) { assert.ok(lg0.includes(now), 'the 0.8.1 token line: ' + now.trim().slice(0, 60)); lg0 = lg0.replace(now, was); }
+  assert.strictEqual(sha(lg0), '77c6086f5880cc2ad99a30014fca63643b5a7c0a84aa8b712fe711a9d96e92df', 'ChartBridgeLegion.cs is the 0.8.0 file but the token file read');
   for (const [f, h] of Object.entries(want)) assert.strictEqual(sha(read(f).replace(/\r/g, '')), h, f + ' is the 0.8.0 file');
   // ChartBridgeBars.cs: the 0.8.0 file but FrontContract's one line asking the roll and its comment
   const bars = read('ChartBridgeBars.cs').replace(/\r/g, '');
@@ -521,7 +531,7 @@ test('0.8.1: the liquidity roll: only ChartBridge.cs, ChartBridgeBars.cs (FrontC
   // the roll never touches an order: it reads positions, orders and modes only
   const roll = read('ChartBridgeRoll.cs');
   assert.doesNotMatch(roll, /\.(Submit|Change|Cancel|Flatten|CreateOrder)\(|ChartBridgeOrders\.(Place|Submit|Flatten|Cancel)/);
-  assert.doesNotMatch(roll, /[–—]/, 'no em or en dashes');
+  assert.doesNotMatch(roll, /[\u2013\u2014]/, 'no em or en dashes');
   for (const f of ['check/check.sh', 'check/orders.sh']) assert.match(read(f), /ChartBridgeStops\.cs check\/Nt8Stubs\.cs ChartBridgeLegion\.cs ChartBridgeRoll\.cs/);
   assert.match(read('check/orders.sh'), /check\/RollHarness\.cs/);
   assert.match(read('check/OrdersHarness.cs'), /Section\("liquidity roll \(0\.8\.1\)", RollHarness\.Run\)/);

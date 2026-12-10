@@ -5726,7 +5726,8 @@ Any other answer carries no command.
 `{"type":"reject","cid","reason"}` before the order path, and so are its `copier*` and `bot*` messages; every exit goes.
 
 A part that could not be read is `null` (`[]` for agents and fills, `{}` for quotes). One send at a time; 3 s time limit; a
-body over 4 MB is not sent. 401 or 403: refused, the token file is read again 30 s later. Anything else that fails: down, and
+body over 4 MB is not sent. 401 or 403: refused, the token file is read again 30 s later. A missing or empty token file (0.8.1) sends nothing and is read
+again at every try, so a token file put in place after ChartBridge started works with no F5. Anything else that fails: down, and
 the same state is sent again at the next tick. `/diag` `legion`: `{"on","url","state","why","lastOk","sent","failed","held"}`
 (never the token; `held` is the held list's count).
 

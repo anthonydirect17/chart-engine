@@ -29,10 +29,15 @@ now; with this release the pins can come out.
 - **Bars per session:** the 1-minute bars to The Desk use the old contract for a session before the roll and the new one from
   it on; the tick file already keys each session by the contract it traded.
 - `/diag` `roll`: both contracts' daily volume, the crossover time, what is due, pending or held (counts, never an account).
-- Nothing in the order path changes (`ChartBridgeOrders.cs` and every other add-on file but `ChartBridge.cs` and one line of
-  `ChartBridgeBars.cs` are the 0.8.0 files, `test/nt8-record.test.js`). YM and RTY keep the index date rule.
+- Nothing in the order path changes (`ChartBridgeOrders.cs` and every other add-on file but `ChartBridge.cs`, one line of
+  `ChartBridgeBars.cs` and the token file read in `ChartBridgeLegion.cs` are the 0.8.0 files, `test/nt8-record.test.js`). YM and RTY keep the index date rule.
 - Tests: `nt8/check/RollHarness.cs` (in `npm run check:orders`): a replay of 2026-12-01 to 2026-12-18, a crossover that
   reverses, holds for a position, a working order and Auto, pins, restarts, the backstop, two PCs, per session, the switch.
+
+Also in 0.8.1, the feed to Legion's token file (`nt8/ChartBridgeLegion.cs`): a `legionTokenFile` that was missing or empty at
+the start used to stay empty until the next F5. Now only a token that reads is kept, and a missing or empty file is read
+again at every try (a refused token was already read again after 30 s), so a token file put in place after ChartBridge
+started works with no F5. The token is still never logged, shown on `/diag` or put in a message (`nt8/check/LegionHarness.cs`).
 
 ## ChartBridge 0.8.0 and chart 1.68.0 (2026-12-09): the reset build: the feed to Legion, the order path, ES and the bid and ask, the heartbeat, Flow and Profile
 
