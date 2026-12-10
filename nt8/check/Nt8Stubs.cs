@@ -279,5 +279,9 @@ namespace NinjaTrader.Data
         public event EventHandler<MarketDataEventArgs> Update;
         public MarketDataEventArgs Settlement { get; set; }
         public MarketDataEventArgs LastClose { get; set; }
+        public MarketDataEventArgs DailyVolume { get; set; }    // 0.8.1: read by name only (ChartBridgeRoll's snapshot)
+        public MarketDataEventArgs OpenInterest { get; set; }   // 0.8.1: read by name only (/diag roll)
+        public void Fire(MarketDataEventArgs e) { EventHandler<MarketDataEventArgs> h = Update; if (h != null) h(this, e); }   // 0.8.1: the harness raises an event
+        public int Listeners { get { EventHandler<MarketDataEventArgs> h = Update; return h == null ? 0 : h.GetInvocationList().Length; } }
     }
 }

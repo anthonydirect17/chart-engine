@@ -71,7 +71,7 @@ public static class HeartbeatHarness
                       "{\"name\":\"Live\",\"status\":\"connectionlost\",\"price\":\"connected\"}," +
                       "{\"name\":\"Lucid\",\"status\":\"connected\",\"price\":\"connected\"},{\"name\":\"Sim \\\"Feed\\\"\",\"status\":\"disconnecting\",\"price\":\"connected\"}]}";
         check(ok && text == want, "shape: format, at (whole UTC ms), version, connections sorted by name, status in lower case, a name not readable null: " + text);
-        check(ChartBridgeServer.Version == "0.8.0", "version 0.8.0 in the file");
+        check(ChartBridgeServer.Version == "0.8.1", "version 0.8.1 in the file");
         check(text != null && !text.Contains("made-up-user") && !text.Contains("made-up-pass") && !text.Contains("MADEUP-ACCT") && !Regex.IsMatch(text, "\"(user|account|password|accounts)\""),
               "connection names only: never the user name, the password or an account");
         check(!File.Exists(def + ".tmp"), "no temp file left beside it");
@@ -99,7 +99,7 @@ public static class HeartbeatHarness
         lock (Connection.Connections) Connection.Connections[0].PriceStatus = ConnectionStatus.Connected;
         lock (Connection.Connections) Connection.Connections.Clear();
         ok = ChartBridgeHeartbeat.WriteNow();
-        check(ok && Read(def) == "{\"format\":\"chartbridge.heartbeat/1\",\"at\":1796000060123,\"version\":\"0.8.0\",\"connections\":[]}", "no connection: an empty list, still written: " + Read(def));
+        check(ok && Read(def) == "{\"format\":\"chartbridge.heartbeat/1\",\"at\":1796000060123,\"version\":\"" + ChartBridgeServer.Version + "\",\"connections\":[]}", "no connection: an empty list, still written: " + Read(def));
 
         // ---------------------------------------------------------- the config key
         check(!ChartBridgeHeartbeat.ReadConfig("heartbeat", "off") && !ChartBridgeHeartbeat.ReadConfig("heartbeatfile", "off"), "only the key heartbeatFile is taken");

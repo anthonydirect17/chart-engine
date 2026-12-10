@@ -1137,6 +1137,7 @@ NinjaTrader's and rebuilt from trades; null when not compared); and `accounts`: 
 `executions`, `orders`, `positions` (counts NinjaTrader holds) and `fillEvents`, `orderEvents`,
 `positionEvents` (events seen). Account names are in this local page; never copy them into reports.
 `heartbeat` (0.8.0: the heartbeat file, see The heartbeat file: the path in use, the last write, the last error).
+`roll` (0.8.1: the liquidity roll of NQ with MNQ and ES with MES, see The liquidity roll (0.8.1)).
 `copyGate` (0.6.27, plan step 5: what the PC updater, `nt8/update-pc.ps1`, asks before it copies a new ChartBridge into
 AddOns by itself; counts only, never a name; read only): `listed` (the accounts NinjaTrader lists, Backtest and Playback
 never counted), `notKnown` (every account ChartBridge knows as trading that is not listed and Connected now, listed or
@@ -1205,7 +1206,8 @@ sends each session's 1-minute bars to The Desk (`nt8/ChartBridgeBars.cs`).
   Sunday at 2 AM, when the market is shut, so a session is always 23 hours). Early closes are ordinary
   sessions that end sooner; full holidays of the trading hours template (`TradingHours.Holidays`) are skipped.
 - **Which contracts:** per root, the contract the chart uses for that session: `contract.<ROOT>` if set, else
-  the front month by the chart's roll rule (8 days before the third-Friday expiry) on the session date. Plus
+  the front month by the chart's roll rule (8 days before the third-Friday expiry) on the session date (0.8.1: NQ, MNQ, ES
+  and MES by the liquidity roll, per session: see The liquidity roll (0.8.1)). Plus
   any other contract of that root with fills in that session (from the watched accounts' executions;
   NinjaTrader keeps the current session's only, so after a restart older sessions get the front month only).
 - **The request:** `BarsRequest(instrument, from, to)`, 1 minute, `MarketDataType.Last`, the instrument's trading
@@ -2020,7 +2022,8 @@ Front month, per market (New York dates; `contract.<ROOT>` in `config.txt` still
    when the 25th is not one); GC (Feb, Apr, Jun, Aug, Oct, Dec), SI (Mar, May, Jul, Sep, Dec), ZN and ZB (quarterly),
    their first notice day, the last business day of the month before. Business days: Monday to Friday, not an NYSE holiday.
 
-The traded roots keep their rule exactly (checked for every day of 2026 and 2027). How each root was resolved is in the
+The traded roots keep their rule exactly (checked for every day of 2026 and 2027). 0.8.1: NQ, MNQ, ES and MES no longer use
+it: they follow the liquidity roll (below); YM and RTY keep the index date rule. How each root was resolved is in the
 Output window at start and in `/diag` `markets`.
 
 Prior settlement: as in 0.3.7, with each market's own settlement time in place of 16:00 ET when it is earlier (CL 14:30,
@@ -5764,6 +5767,62 @@ Output window and the default is used); `heartbeatFile = off` turns it off (no t
 the next try is 60 s later. `/diag` `heartbeat`: `{"on","path","everySec","running","lastWrite","lastError","writes","failures"}`
 (`path` the file config.txt names, `"default"` for the default file (its path holds the Windows user name), `null` when off; `lastWrite` UTC ms or `null`; `lastError` `null` after a good write). Read only: no
 order, no order path change; the feed to Legion is unchanged.
+
+### The liquidity roll (0.8.1)
+
+Anthony 2026-12-10, after a trading PC restarted and rolled NQ, MNQ, ES and MES to 03-27 by the old date rule (8 days before
+expiry) while 12-26 still held the liquidity (03-27 barely traded on that feed, so every chart was choppy): "We should not be
+auto rolling this early as a rule of thumb, usually 3 days before or so is where I will roll." and "Its not always a firm day
+here or there, I follow the liquidity." Code: `nt8/ChartBridgeRoll.cs`; tests: `nt8/check/RollHarness.cs`.
+
+For the pairs NQ (MNQ follows it) and ES (MES follows it); every other root keeps its own roll. A pair never splits.
+
+- **Watch.** From the session dated 14 calendar days before the current contract's expiry (the third Friday), ChartBridge
+  subscribes quietly, from its own 15 s timer, to the full-size root's current and next quarterly contracts only to read
+  their daily volume (`MarketDataType.DailyVolume` events, and the `DailyVolume` snapshot when it changes) and, for `/diag`
+  only, open interest. Nothing from these subscriptions reaches a page, a book or the order code.
+- **Liquidity has moved.** Once a minute the two daily volumes of the session are compared; a minute counts only when both
+  are known for the session (a value is the session's it arrived in; the break and the weekend belong to the session that
+  ended) and together reach 1,000 contracts. A session holds when every counted minute had the next contract above, at least
+  one minute counted, and ChartBridge looked within the session's first hour and within its last hour (or after its close);
+  a restart in between keeps what was looked at (the file). One minute not above and that session does not hold: one odd
+  hour never flips it. A session that holds makes the roll due.
+- **The backstop.** With the market closed, the roll is due at the latest at the break before the session dated 2 trading
+  days (days with a Globex session) before expiry: for 12-26 (expiry 2026-12-18) the 17:00 break of 2026-12-15, so the
+  session of 2026-12-16 is on 03-27 whatever the volume says.
+- **Only at a safe moment.** A due roll switches only with the market closed (the 17:00 to 18:00 break, an early halt, the
+  weekend) and with no position and no order that may still fill in NQ or MNQ (ES or MES) on any account NinjaTrader lists
+  (a row it cannot read counts), no agent in Auto, and the personal bot in Shadow when it trades a root of the pair, and when
+  NinjaTrader has the new contract of every root to switch. Otherwise it waits, says why (a warn status to every page, the
+  Output window, `/diag`; an error once it is past the backstop) and is tried again every 15 s while the market is closed. A
+  due roll stays due (it is never undone by later volume). Past the backstop on the old contract, each session says so as an
+  error once.
+- **The switch.** For each root (not pinned) of the pair: its old subscription goes, the new contract is served (hello,
+  history, live trades, settlement), the root's book starts over with the session that ended kept as its prior session,
+  every page is closed (each reconnects as after a restart and loads afresh), every agent gets its welcome again with the
+  new contract's name. One line in the Output window and on each page that connects before the next session opens:
+  `Rolled NQ and MNQ to 03-27: daily volume 03-27 412k vs 12-26 388k` (at the backstop: `... at the backstop (2 trading days
+  before 12-26 expires on 2026-12-18; the volume had not moved): ...`). No order is placed, changed or cancelled; the order
+  code only reads which contract is served now, and nothing is open in the pair when it switches.
+- **Pins.** `contract.<ROOT>` in config.txt wins for that root: it is never switched (with NQ pinned, MNQ still follows the
+  pair's decision). With every served root of a pair pinned, the pair is not watched at all.
+- **The same on every PC.** The rule reads only the feed's two numbers and the CME calendar, so two PCs on the same data pick
+  the same contract from the same session. A PC that was off during the session that held rolls later (at the backstop at the
+  latest), never earlier.
+- **Kept.** `contract-roll.txt` in ChartBridge's folder (written whole with a last good copy, `.bak`): per pair the contract
+  in use, the session being looked at (its first and last look, the counted minutes), a due roll, and the rolls made (from,
+  to, the first session on the new contract, when, why). A restart keeps the contract it had, also after the backstop date;
+  with no file, the contract is the first quarterly contract whose backstop session has not come (so a restart before the
+  crossover never rolls early). A decision for a contract that has expired is cleared when the file is read.
+- **Bars and the tick file, per session.** The 1-minute bars to The Desk use, for a session before a roll's first session,
+  the old contract, from it on the new one; with no roll recorded, the contract in use within its life, else the date rule.
+  The tick file keys each session by the contract its live trades came on, so the final pull for the session that closed
+  before a roll at the break uses the old contract by itself.
+- **`/diag` `roll`:** per pair `roots`, `switched` (the roots a roll switches), `pinned`, `watching`, `notFound`, `pending`
+  (null, waiting for the break, held, or pinned), `held` (counts only, never an account's name), `current`, `next`,
+  `expiry`, `watchFrom`, `backstopSession`, `volume` (each contract's `daily`, `dailyEt`, `dailySession`, `openInterest`),
+  `crossoverEt` (the first counted minute of the streak with the next contract above), `session` (`date`, `firstEt`,
+  `lastEt`, `above`, `notAbove`, `holds`), `due`, `dueSession`, `rolls`, `lastRollLine`. New York times.
 
 ### The reset build's order path: the early close flat, the expected position and the held list (0.8.0)
 

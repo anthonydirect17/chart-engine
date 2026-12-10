@@ -1,5 +1,39 @@
 # Changelog
 
+## ChartBridge 0.8.1 (2026-12-10): the liquidity roll: NQ, MNQ, ES and MES roll when the volume moves, never 8 days early
+
+ChartBridge only (the page stays chart 1.68.0). It is copied by the PC updater and needs F5 in NinjaTrader once flat.
+`live/COMPAT.json` `minChartBridge` stays 0.6.2.
+
+On 2026-12-10 a trading PC restarted and rolled NQ, MNQ, ES and MES to 03-27 by the old rule (8 days before expiry) while the
+12-26 contracts (expiry Friday 2026-12-18) still held the liquidity; 03-27 barely traded on that feed, so every chart was
+choppy. Anthony: "We should not be auto rolling this early as a rule of thumb, usually 3 days before or so is where I will
+roll." and "Its not always a firm day here or there, I follow the liquidity." Both PCs are pinned to 12-26 in config.txt for
+now; with this release the pins can come out.
+
+- **Watch both contracts** (`nt8/ChartBridgeRoll.cs`): from 14 days before expiry ChartBridge also reads the next contract's
+  daily volume (and open interest, for `/diag` only), quietly, from its own timer.
+- **Roll when the liquidity has moved:** the next contract's daily volume above the current one's at every look (once a
+  minute) through one full session, 18:00 to 17:00 New York. One odd hour never flips it. MNQ follows NQ, MES follows ES: a
+  pair never splits.
+- **Only in the session break, and only when nothing is open:** no position and no working order in the pair on any
+  account, no agent in Auto, the personal bot in Shadow on the pair. Otherwise it waits and says why on the page, in the
+  Output window and in `/diag`.
+- **The backstop:** at the latest 2 trading days before expiry (for 12-26: from the session of 2026-12-16), still only when
+  safe; held past it, it says so loudly (an error on the page).
+- **contract.<ROOT> still wins** for that root. With every served root of a pair pinned, nothing is watched.
+- **One line when it rolls,** on the page and in the Output window: `Rolled NQ and MNQ to 03-27: daily volume 03-27 412k vs
+  12-26 388k`. The switch reconnects every page, as a restart would.
+- **The same on every PC** (only the feed's numbers and the CME calendar decide), and **kept** in `contract-roll.txt`: a
+  restart keeps the contract it had and never rolls early; a decision for an expired contract is cleared.
+- **Bars per session:** the 1-minute bars to The Desk use the old contract for a session before the roll and the new one from
+  it on; the tick file already keys each session by the contract it traded.
+- `/diag` `roll`: both contracts' daily volume, the crossover time, what is due, pending or held (counts, never an account).
+- Nothing in the order path changes (`ChartBridgeOrders.cs` and every other add-on file but `ChartBridge.cs` and one line of
+  `ChartBridgeBars.cs` are the 0.8.0 files, `test/nt8-record.test.js`). YM and RTY keep the index date rule.
+- Tests: `nt8/check/RollHarness.cs` (in `npm run check:orders`): a replay of 2026-12-01 to 2026-12-18, a crossover that
+  reverses, holds for a position, a working order and Auto, pins, restarts, the backstop, two PCs, per session, the switch.
+
 ## ChartBridge 0.8.0 and chart 1.68.0 (2026-12-09): the reset build: the feed to Legion, the order path, ES and the bid and ask, the heartbeat, Flow and Profile
 
 - **The old Legion page and the shadow league are retired** (PR 135): Legion is its own app in Bot-Lab now, and the chart
