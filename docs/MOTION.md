@@ -53,6 +53,10 @@ page's Less motion turns them all off; the ink is then placed at once. `test/v2-
 
 ## Allowed motion: the Agents panel's Drone sky (chart 1.38.0)
 
+Retired in chart 1.69.0: the Agents panel is a view into Legion in plain cards (Anthony 2026-12-10) and has no motion; the sky is
+no longer mounted (`live/agents-sky.js` is kept, loaded by nothing, until its removal is proven). The rules below are kept as
+they were.
+
 The Agents panel (`live/agents-sky.js`, Anthony approved the "Drone sky" concept on 2026-10-23) does not use the kit. It is
 one 2D canvas, the panel's own frame loop, and nothing else in the panel moves (its CSS has no transition and no animation):
 

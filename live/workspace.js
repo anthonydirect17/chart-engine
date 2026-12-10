@@ -2293,7 +2293,7 @@ function addView(p) {
   else if (p.type === 'databox') mid = '<span class="ws-name">Data Box</span><span class="ws-db-src" title="The chart it follows: the one under the mouse, else the last one"></span><span class="ws-fill"></span>';
   else if (p.type === 'accounts') mid = '<span class="ws-name">Account page</span><span class="ws-fill"></span>';
   else if (p.type === 'tags') mid = '<span class="ws-name">Trade tags</span><span class="ws-acct" title="The order ticket\'s account"></span><span class="ws-fill"></span>';   // 1.34.0
-  else if (p.type === 'agents') mid = '<span class="ws-name">Agents</span><span class="ws-acct" title="Read only: this panel sends nothing">read only</span><span class="ws-fill"></span>';   // 1.36.0
+  else if (p.type === 'agents') mid = '<span class="ws-name">Agents</span><span class="ws-acct" title="Read only: a view into Legion; the controls stay in Legion">read only, from Legion</span><span class="ws-fill"></span>';   // 1.36.0; 1.69.0: a view into Legion
   else if (p.type === 'multi') mid = '<span class="ws-name">Multi-Account</span><span class="ws-fill"></span>';   // 1.37.0
   else if (p.type === 'flow') mid = '<span class="ws-name">Flow</span><select class="ws-sel" data-act="flroot" aria-label="Flow instrument">' +
     ['NQ', 'MNQ', 'ES', 'MES'].map(r => `<option value="${r}">${r}</option>`).join('') + '</select><span class="fl-seg" data-act="fltf" role="group" aria-label="Bars"></span>' +
@@ -2314,7 +2314,7 @@ function addView(p) {
   else if (p.type === 'databox') mountDataBox(v);        // 1.16.0
   else if (p.type === 'accounts') mountAccountsPage(v);  // 1.16.0
   else if (p.type === 'tags') mountTags(v);              // 1.34.0 (Anthony 2026-10-21)
-  else if (p.type === 'agents') mountAgentsStrip(v);     // 1.36.0 (Anthony 2026-10-22)
+  else if (p.type === 'agents') mountLegionGlance(v);    // 1.36.0 (Anthony 2026-10-22); 1.69.0: a view into Legion
   else if (p.type === 'multi') mountMulti(v);             // 1.37.0 (Anthony 2026-10-22)
   else if (p.type === 'flow') mountFlow(v);               // 1.69.0 (Anthony 2026-12-10: Flow as a panel on the grid)
   else { v.destroy = () => { for (const f of v.cleanups.splice(0)) f(); }; renderTicketPanel(); }
@@ -2398,7 +2398,7 @@ function addPanel(type) {
   if (maxId) restoreMax();                                  // the new panel is seen where it goes
   if (panels.length >= W.MAX_PANELS) { note('At most ' + W.MAX_PANELS + ' panels: close one first', true); return; }
   if (type === 'ticket' && panels.some(q => q.type === 'ticket')) { note('This layout has its order ticket already', true); return; }
-  if (type === 'agents' && panels.some(q => q.type === type)) { note('This layout has its Agents strip already', true); return; }
+  if (type === 'agents' && panels.some(q => q.type === type)) { note('This layout has its Agents panel already', true); return; }
   if (type === 'multi' && panels.some(q => q.type === type)) { note('This layout has its Multi-Account panel already', true); return; }
   const r = W.largestFree(panels);
   if (!r) { note('No free space: close or shrink a panel', true); return; }
@@ -2865,52 +2865,20 @@ function placeTabBtn() {
 }
 /* the Bot desk sets bt-alert (and hidden) on its own button as it renders: the button follows at once */
 if (typeof MutationObserver === 'function' && $('wsBotTab')) new MutationObserver(() => placeTabBtn()).observe($('wsBotTab'), { attributes: true, attributeFilter: ['class', 'hidden'] });
-/* 1.36.0 (Anthony 2026-10-22: "a panel ... that plays horizontally, but just shows the current active shadow agents and
-   eventually live agents status"): the Agents strip (live/agents-strip.js). 1.38.0 (Anthony 2026-10-23, the approved "Drone
-   sky"): the panel draws the agents as drones over the price (live/agents-sky.js), from the same reads. Read only: the league from
-   the workspace's one league read (LG below, or the League view's day while it is open: no second poller), the live agents from
-   the Agent tab's own state (agentDesk.glance), the bot from the Bot desk's, NQ's price and its minute bars from the NQ quote line
-   (1.38.1, Anthony 2026-10-23: his charts are NQ, so the line his NQ 1 min chart already loaded; the seats' MNQ marks are drawn
-   at their prices on it, the same index), Anthony's own entries from the order connection's fills on the ticket's account.
-   Hover a drone for its card; a click opens the Agent tab or the Bot view. */
-const stripViews = () => [...views.values()].filter(v => v.panel.type === 'agents' && v.strip);
-/** Anthony's entries today (read only): the fills on the order ticket's account (a group's first member), NQ and MNQ (one price) */
-function myEntries() {
-  const TR = core.TR, acct = tagAccounts()[0];
-  if (!TR.enabled || !acct || !window.AgentsStripCore) return [];
-  const now = etNowSec(), fills = W.fillsToday([...tfills.values()], acct, now).filter(f => f.root === 'MNQ' || f.root === 'NQ');
-  if (!fills.length) return [];
-  const start = {};
-  for (const r of ['MNQ', 'NQ']) {
-    const p = TR.positions.get(acct + '|' + r);
-    start[r] = (p ? +p.qty || 0 : 0) - fills.filter(f => f.root === r).reduce((a, f) => a + (f.side === 'buy' ? 1 : -1) * Math.abs(+f.qty || 0), 0);
-  }
-  return window.AgentsStripCore.entriesOf(fills, start);
-}
-function mountAgentsStrip(v) {
+/* 1.36.0 (Anthony 2026-10-22): the Agents strip; 1.38.0 (2026-10-23): the Drone sky (live/agents-sky.js). 1.69.0 (Anthony, structure
+   review 2026-12-09, item 11: "I would like to maintain a panel in my chart page that is a view into legion. Whats running, days
+   performance, position, p&l. Just so at a glance from my trading, I can also see the bots positions"; 2026-12-10: plain cards, not
+   the drone sky): the Agents panel is a read-only view into Legion (live/legion-glance.js): one card per running bot on every
+   trading PC, from Legion's GET /api/glance, Legion's address from ChartBridge's /diag. No button that acts: the controls stay in
+   Legion, which the panel's link opens. Its one poller runs only while the panel is shown. The sky is no longer mounted. */
+const glanceViews = () => [...views.values()].filter(v => v.panel.type === 'agents' && v.glance);
+function mountLegionGlance(v) {
   v.state = 'live';
-  if (!window.AgentsSky || !window.AgentsStrip || !window.AgentsStripCore) { v.body.innerHTML = '<p class="tt-foot warn">Reload this window: its agents-strip.js or agents-sky.js is missing.</p>'; v.destroy = () => {}; return; }
-  const offQuote = watchQuote('NQ');   // 1.38.1: NQ (Anthony 2026-10-23); the Quote board watches it too
-  const strip = window.AgentsSky.mount(v.body, {
-    /* plan step 3.2: the chart page's league poll went with the Colosseum to Legion: no seats here and no league warning */
-    league: false,
-    day: () => null,
-    reach: () => ({}),
-    agents: () => (agentDesk && agentDesk.glances ? agentDesk.glances().map(g => ({ a: g.agent, g })) : []),   // one read of the day's fills a tick, for every agent
-    nowMs: () => etNowSec() * 1000,
-    zoneSec: ms => U.zoneSeconds(ms / 1000),
-    last: r => { const x = quoteOf(r); return x && typeof x.last === 'number' && isFinite(x.last) ? x.last : null; },
-    pv: r => (instruments[r] && +instruments[r].pointValue > 0 ? +instruments[r].pointValue : null),
-    bars: () => { const x = quoteOf('NQ'); return x && x.bars.length ? { root: 'NQ', name: x.name, bars: x.bars } : null; },
-    mine: () => myEntries(),
-    openAgent: id => { if (agentDesk) agentDesk.choose(id); openAgentWindow(); },   // Praetorian's Agent tab is kept in agent.html
-    bot: () => (botDesk && botDesk.glance ? botDesk.glance() : null),
-    openBot: () => { if (botDesk) botDesk.showTab(true); else note('The Bot tab did not start: reload this window', true); },
-  });
-  v.strip = strip;
-  v.destroy = () => { offQuote(); strip.destroy(); v.strip = null; };
+  if (!window.LegionGlance) { v.body.innerHTML = '<p class="tt-foot warn">Reload this window: its legion-glance.js is missing.</p>'; v.destroy = () => {}; return; }
+  const g = window.LegionGlance.mount(v.body);
+  v.glance = g;
+  v.destroy = () => { g.destroy(); v.glance = null; };
 }
-setInterval(() => { for (const v of stripViews()) v.strip.render(); }, 1000);   // its clocks and the Agent tab's news (the sky's frames run on their own, only while seen)
 var tagsRaf = 0;                                          // var: renderOrders may run before this line
 function renderTags() { if (!tagsRaf && tagViews().length) tagsRaf = requestAnimationFrame(() => { tagsRaf = 0; for (const v of tagViews()) v.tags.render(); }); }
 setInterval(renderTags, 1000);                            // the session's start and the Desk's answers
@@ -3143,9 +3111,9 @@ $('wsAddMenu').addEventListener('click', e => { const b = e.target.closest('[dat
 function syncAddMenu() {
   const b = $('wsAddMenu').querySelector('[data-add="ticket"]'), has = panels.some(p => p.type === 'ticket');
   b.disabled = has; b.title = has ? 'This layout has its order ticket' : '';
-  /* 1.36.0: one Agents strip a layout; 1.37.0: one Multi-Account panel */
+  /* 1.36.0: one Agents panel a layout; 1.37.0: one Multi-Account panel */
   const ag = $('wsAddMenu').querySelector('[data-add="agents"]'), hasAg = panels.some(p => p.type === 'agents');
-  if (ag) { ag.disabled = hasAg; ag.title = hasAg ? 'This layout has its Agents strip' : ag.dataset.tip || ''; }
+  if (ag) { ag.disabled = hasAg; ag.title = hasAg ? 'This layout has its Agents panel' : ag.dataset.tip || ''; }
   const ma = $('wsAddMenu').querySelector('[data-add="multi"]'), hasMa = panels.some(p => p.type === 'multi');
   if (ma) { ma.disabled = hasMa; ma.title = hasMa ? 'This layout has its Multi-Account panel' : ma.dataset.tip || ''; }
   placeTabBtn();                                            // the Bot button: in the top bar on every layout (the hold only while hidden)
@@ -3780,7 +3748,7 @@ window.workspace = { get layout() { return layout; }, panels: () => panels.map(p
   /* 1.37.0: the Multi-Account panel's state (its tab, group, toast), for the smokes */
   multi: () => { const v = [...views.values()].find(x => x.panel.type === 'multi' && x.accountPage); return v ? { tab: v.accountPage.state.tab, gid: v.accountPage.state.gid, toast: v.accountPage.state.toast } : null; },
   /* 1.36.0: the Agents strip (read only) */
-  agentsStrip: () => { const v = stripViews()[0]; return v ? v.strip.state() : null; },
+  agentsGlance: () => { const v = glanceViews()[0]; return v ? v.glance.state() : null; },   // 1.69.0: the Agents panel, a view into Legion
   quoteLast: r => { const x = quoteOf(r); return x ? x.last : null; },
   /* 1.34.0: how many risk alerts sounded in this window (test/flatten-every-smoke.mjs) */
   riskSounds: () => riskSounds };

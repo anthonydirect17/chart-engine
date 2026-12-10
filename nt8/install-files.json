@@ -47,6 +47,8 @@
     { "from": "live/agents-strip.js", "to": "agents-strip.js" },
     { "from": "live/agents-strip.css", "to": "agents-strip.css" },
     { "from": "live/agents-sky.js", "to": "agents-sky.js" },
+    { "from": "live/legion-glance.js", "to": "legion-glance.js" },
+    { "from": "live/legion-glance.css", "to": "legion-glance.css" },
     { "from": "live/multi-account.js", "to": "multi-account.js" },
     { "from": "live/multi-account.css", "to": "multi-account.css" },
     { "from": "live/flow-core.js", "to": "flow-core.js" },

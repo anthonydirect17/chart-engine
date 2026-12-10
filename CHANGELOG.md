@@ -18,6 +18,22 @@ ChartBridge from 0.6.2: `live/COMPAT.json` `minChartBridge` stays 0.6.2.
   box to slide it, in whole bars; while dragged it is drawn ESTIMATED, on release it is measured again and EXACT asked
   again. Its edges and grips show only under the mouse; a press elsewhere on the span still pans; Shift and Ctrl never
   grab it; a cancelled drag leaves it as it was (`test/move-profile.test.js`, `npm run smoke:profile`).
+- **The Agents panel is a view into Legion** (Anthony, structure review 2026-12-09, item 11: "I would like to maintain a panel
+  in my chart page that is a view into legion. Whats running, days performance, position, p&l. Just so at a glance from my
+  trading, I can also see the bots positions"; 2026-12-10: plain cards, not the drone sky): + Add panel, Agents shows one small
+  card per running bot on every trading PC (its name, PC and lane, account chips by their real names, Auto, Copilot, Shadow or
+  Off, each account's position: side, size and average, and the day's P&L) and a total line (today's P&L of every account
+  Legion knows, each PC's feed age). Read only, no button that acts: "Open Legion" is a plain link (a new window), the controls
+  stay in Legion. Its source is Legion's new `GET /api/glance` (Bot-Lab `legion/glance.py`, branch `claude/legion-glance`),
+  read every 2 s, one read a page, only while the panel is shown, with no credentials; Legion's address is ChartBridge's own
+  (`legion` in config.txt), read from `/diag` `legion.url` (ChartBridge 0.8.0: no ChartBridge change). Plain words when Legion
+  is not set on this PC's ChartBridge, when the server cannot be reached (the last answer kept, greyed) and when nothing runs;
+  a number Legion does not know says "not known". New `live/legion-glance.js` and `live/legion-glance.css` (installed); the
+  panel no longer mounts the Drone sky: `agents-sky.js` and `agents-strip.css` are no longer loaded and are kept, installed,
+  until their removal is proven (`agents-strip.js` stays loaded: the quote line uses its `cleanBar`). Tests:
+  `test/legion-glance.test.js`, `npm run smoke:agents` (`test/legion-glance-smoke.mjs`, a made-up Legion labelled SAMPLE DATA;
+  the fake bridge's new `--legion-url`; screenshots `test/out/legion-glance-*.png`); `npm run smoke:agents-strip` is retired
+  with the sky.
 
 ### ChartBridge 0.8.1
 

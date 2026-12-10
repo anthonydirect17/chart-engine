@@ -211,51 +211,34 @@ test('the bot\'s card (the Bot panel merged in): its mode, account kind, positio
   assert.match(src, /alert: !!alertNow\(\)/);
 });
 
-test('the page: Agents in + Add panel, one a layout, installed, read only, no dashes, no green or red but P&L and sides', () => {
+test('the page: Agents in + Add panel, one a layout; 1.69.0: the panel is the view into Legion, the sky kept but not loaded', () => {
   const html = read('live/index.html');
   assert.match(html, /data-add="agents"[^>]*>Agents<\/button>/);
-  assert.ok(html.indexOf('<script src="agents-strip.js"></script>') < html.indexOf('<script src="workspace.js"></script>'));
+  assert.ok(html.indexOf('<script src="agents-strip.js"></script>') < html.indexOf('<script src="workspace.js"></script>'), 'AgentsStripCore stays loaded (the quote line uses its cleanBar)');
   assert.ok(W.TYPES.includes('agents') && !W.TYPES.includes('bot'));
   assert.doesNotMatch(html, /data-add="bot"/, 'no Bot panel: merged into the strip');
   const ws0 = read('live/workspace.js');
   assert.match(ws0, /const where = !btn\.hidden \? \$\('wsTabSlot'\) : \$\('wsTabHold'\);/, 'the Bot button in the top bar on every layout (only a hidden one waits in the hold)');
   const two = W.cleanLayout({ panels: [{ id: 'a1', type: 'agents', x: 0, y: 3, w: 9, h: 3 }, { id: 'a2', type: 'agents', x: 9, y: 3, w: 3, h: 3 }] });
-  assert.deepEqual(two.panels.map(p => p.id), ['a1'], 'one Agents strip a layout');
+  assert.deepEqual(two.panels.map(p => p.id), ['a1'], 'one Agents panel a layout');
   const files = JSON.parse(read('nt8/install-files.json'));
   assert.ok(files.www.some(x => x.from === 'live/agents-strip.js') && files.www.some(x => x.from === 'live/agents-strip.css'));
   const src = read('live/agents-strip.js');
   assert.doesNotMatch(src, /\.send\(|\.post\(|fetch\(|method: ?'(POST|PUT)'|type: ?'(order|change|cancel|flatten|plan|agent[A-Z]\w*)'/, 'reads only: no request and no message of its own');
   assert.doesNotMatch(src, /setInterval|setTimeout/, 'no poller of its own');
   const ws = read('live/workspace.js');
-  /* plan step 3.2: the chart page's league poll went with the Colosseum to Legion: no league read, no seats, no league warning */
-  assert.match(ws, /league: false,\s*day: \(\) => null,\s*reach: \(\) => \(\{\}\),/, 'the strip has no league read on the chart page');
   assert.doesNotMatch(ws, /chart-league/, 'the chart page never asks The Desk for the league');
-  assert.match(read('live/agents-sky.js'), /reach\.problem \|\| \(o\.league === false \? '' :/, 'the sky says nothing of the league where none is read');
-  assert.equal((ws.match(/chart-league/g) || []).length, 0, 'the chart page no longer asks The Desk for the league');
   assert.doesNotMatch(ws, /openLeague|Shadow league has been retired/, 'dead shadow-league handler is removed from workspace.js');
-  assert.doesNotMatch(src, /Open the Colosseum/, 'agents-strip no longer renders a shadow-league open button');
-  /* review: one fills read a tick for every agent */
-  assert.match(ws, /agents: \(\) => \(agentDesk && agentDesk\.glances \? agentDesk\.glances\(\)/, 'the strip asks for every agent\'s glance at once');
-  assert.match(read('live/agent.js'), /glances: \(\) => \{ const f = fillsDay\(\), r = risksDay\(\); return agents\.ids\(\)\.map\(id => glanceOf\(id, f, r\)\)/, 'one read of the day\'s fills for all');
-  /* 1.38.0: the Drone sky (live/agents-sky.js): loaded after the cards, installed, read only, its own frame loop and nothing else */
-  assert.ok(html.indexOf('<script src="agents-strip.js"></script>') < html.indexOf('<script src="agents-sky.js"></script>') && html.indexOf('<script src="agents-sky.js"></script>') < html.indexOf('<script src="workspace.js"></script>'));
-  assert.ok(files.www.some(x => x.from === 'live/agents-sky.js' && x.to === 'agents-sky.js'), 'agents-sky.js installed');
+  /* 1.69.0 (Anthony 2026-12-10: plain cards, not the drone sky): the panel no longer mounts the sky; its files stay (installed, not
+     loaded) until their removal is proven */
+  assert.doesNotMatch(ws, /AgentsSky|mountAgentsStrip/, 'the workspace no longer mounts the Drone sky');
+  assert.doesNotMatch(html, /src="agents-sky\.js"|href="agents-strip\.css"/, 'the sky and its stylesheet are not loaded');
+  assert.ok(files.www.some(x => x.from === 'live/agents-sky.js' && x.to === 'agents-sky.js'), 'agents-sky.js still installed (kept, not loaded)');
   const sky = read('live/agents-sky.js');
-  assert.doesNotMatch(sky, /openLeague/, 'agents-sky no longer calls openLeague');
   assert.doesNotMatch(sky, /\.send\(|\.post\(|fetch\(|new WebSocket|method: ?'(POST|PUT)'|type: ?'(order|change|cancel|flatten|plan|agent[A-Z]\w*)'/, 'the sky reads only: no request, no socket, no message');
-  assert.doesNotMatch(sky, /setInterval/, 'no poller of its own: the workspace renders it once a second');
-  assert.match(sky, /const FPS = 30, CALM_FPS = 15/, 'at most 30 frames a second, 15 calm');
-  assert.match(sky, /visibilitychange/); assert.match(sky, /IntersectionObserver/); assert.match(sky, /prefers-reduced-motion: reduce/); assert.match(sky, /checkVisibility/);
-  assert.match(sky, /Math\.round\(\(r\.left \+ r\.width\) \* d\) - sl/, 'the canvas on whole device pixels, as the chart\'s 1.37.0 snap');
-  assert.match(ws, /bars: \(\) => \{ const x = quoteOf\('NQ'\); return x && x\.bars\.length/, '1.38.1: the bars from the NQ quote line (Anthony 2026-10-23: his charts are NQ)');
-  assert.match(sky, /const SKY_ROOT = 'NQ';/); assert.match(sky, /last: o\.last\(SKY_ROOT\), pv: o\.pv\('MNQ'\)/, '1.38.1: NQ\'s price, MNQ\'s point value (the seats trade MNQ)');
-  assert.doesNotMatch(sky, /Haiku|Sonnet|Opus/, 'no seat family written in the sky (AgentsStripCore.SEATS names them, as the League)');
   for (const f of ['live/agents-strip.js', 'live/agents-strip.css', 'live/agents-sky.js', 'test/agents-strip.test.js', 'test/agents-strip-smoke.mjs']) assert.doesNotMatch(read(f), /[\u2013\u2014]/, f + ': no em or en dashes');
   const css = read('live/agents-strip.css');
   assert.doesNotMatch(css, /crimson|#9F1239|#E0445E/i, 'no crimson');
-  const greenRed = css.split('\n').filter(l => /--ws-buy|--ws-sell/.test(l));
-  assert.ok(greenRed.length && greenRed.every(l => /\.as-side\.(long|short)|\.as-pnl\.(up|down)|\.as-alert|\.as-state\.red/.test(l)), 'green and red only for the side, P&L and the bot\'s red alert (the Bot button\'s own look)');
-  assert.doesNotMatch(css, /transition:(?!\s*none)|animation:(?!\s*none)|@keyframes/, 'no motion (R3)');
 });
 
 /* ======================================================================== the Drone sky's model (1.38.0) */
