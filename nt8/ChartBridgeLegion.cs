@@ -383,6 +383,15 @@ namespace NinjaTrader.NinjaScript.AddOns
         public static bool MaybeSend(string core)
         {
             double now = NowMs();
+            // 0.8.2: a legion line with no legionTokenFile is the page's panel only (it reads Legion; this PC sends no feed): said as
+            // "panel only" in /diag, never a failed send (HOME 2026-12-10 counted 116 "failed sends" that never left the PC).
+            if (TokenFile.Length == 0)
+            {
+                bool first;
+                lock (Sync) { first = state != "panel only"; state = "panel only"; why = "config.txt names legion but no legionTokenFile: the page's Legion panel only, this PC sends no feed"; lastCore = null; }
+                if (first) ChartBridgeServer.Log("Legion: panel only (no legionTokenFile); this PC sends no feed.");
+                return false;
+            }
             lock (Sync)
             {
                 if (now - refusedAtMs < RefusedWaitMs) return false;

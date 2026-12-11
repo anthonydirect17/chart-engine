@@ -1,5 +1,28 @@
 # Changelog
 
+## ChartBridge 0.8.2 and chart 1.70.0 (2026-12-11): Flow on the right bar, Legion's panel only without a token
+
+ChartBridge 0.8.2 is copied by the PC updater and needs F5 in NinjaTrader once flat. The page (1.70.0) works with any
+ChartBridge from 0.6.2: `live/COMPAT.json` `minChartBridge` stays 0.6.2.
+
+### The page (chart 1.70.0)
+
+- **Flow's "Where size traded" circles sit on the bar that traded them** (Anthony 2026-12-11): a cell is a half hour's
+  heaviest price and was drawn at the half hour's middle (on a 15 minute chart, the edge between two bars). `FC.cellBar`
+  puts it on the chart bar of its half hour where the 1 minute bars holding its price traded the most volume; a price no
+  bar of its half hour traded is not drawn.
+- **The words under each Flow card go behind an i** (click to open); what was counted and from when stays on the card.
+- **Who is in control** has the last 5, 15 and 30 minutes, hour, 4 hours and the session, each with bought, sold, delta
+  and the buy share.
+- **The Agents panel's total**: no account to sum reads "none, no account in a lane"; a PC with no feed is named in the
+  total only when one of its cards is in it.
+
+### ChartBridge 0.8.2
+
+- **A `legion` line with no `legionTokenFile` is the page's Legion panel only**: `/diag` says `"panel only"`, nothing is
+  sent and nothing counts as a failed send (HOME 2026-12-10 counted 116 "failed sends" that never left the PC). No order
+  path change (`nt8/check/LegionHarness.cs`).
+
 ## ChartBridge 0.8.1 and chart 1.69.0 (2026-12-10): the liquidity roll, Flow on the chart grid, the move profile drags
 
 ChartBridge 0.8.1 is copied by the PC updater and needs F5 in NinjaTrader once flat. The page (1.69.0) works with any
