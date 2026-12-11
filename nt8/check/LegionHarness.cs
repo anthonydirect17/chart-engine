@@ -70,11 +70,12 @@ public static class LegionHarness
             check(ChartBridgeLegion.ReadConfig("legion", "ftp://127.0.0.1:" + port) && !ChartBridgeLegion.On, "legion: an address that is not http or https leaves it off");
             check(!ChartBridgeLegion.ReadConfig("deskUrl", "http://127.0.0.1:1"), "legion: another key is not taken");
 
-            // on, but no token file: nothing is sent, refused said plainly
+            // on, but no token file (0.8.2): the page's panel only; nothing is sent and nothing counts as a failed send
             check(ChartBridgeLegion.ReadConfig("legion", "http://127.0.0.1:" + port + "/") && ChartBridgeLegion.On && ChartBridgeLegion.Url == "http://127.0.0.1:" + port, "legion: on, the trailing slash dropped");
-            ChartBridgeLegion.MaybeSend("\"format\":\"legion.pc/1\",\"pc\":\"TESTPC\"");
+            check(!ChartBridgeLegion.MaybeSend("\"format\":\"legion.pc/1\",\"pc\":\"TESTPC\""), "legion: no legionTokenFile: not sent");
+            check(!ChartBridgeLegion.MaybeSend("\"format\":\"legion.pc/1\",\"pc\":\"TESTPC\",\"n\":2"), "legion: no legionTokenFile: a change is not sent either");
             Idle();
-            check(Count() == 0 && ChartBridgeLegion.DiagJson().Contains("\"state\":\"refused\"") && ChartBridgeLegion.DiagJson().Contains("legionTokenFile"), "legion: no legionTokenFile: nothing sent, refused with why");
+            check(Count() == 0 && ChartBridgeLegion.DiagJson().Contains("\"state\":\"panel only\"") && ChartBridgeLegion.DiagJson().Contains("legionTokenFile") && ChartBridgeLegion.DiagJson().Contains("\"failed\":0"), "legion: no legionTokenFile: panel only, nothing sent, no failed send counted");
 
             // the token: the first line of the file, in the header only
             File.WriteAllText(tokenFile, "made-up-token-1\nsecond line ignored\n");

@@ -34,7 +34,10 @@
 .fl-r { margin-left: auto; display: flex; gap: 6px; align-items: center; }
 .fl-pill { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 1px 9px; font: 600 11px/1.6 var(--fl-cond); letter-spacing: .04em; border: 1px solid var(--ws-tint-line); background: var(--ws-tint); color: var(--ws-soft); white-space: nowrap; }
 .fl-pb { padding: 8px 12px 10px; display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 12px; }
-.fl-note { margin: 4px 0 0; color: var(--ws-muted); font-size: 11px; line-height: 1.45; }
+.fl-note { margin: 0 0 4px; color: var(--ws-muted); font-size: 11px; line-height: 1.45; padding: 6px 8px; border: 1px solid var(--ws-line); border-radius: 6px; background: var(--ws-tint); }
+.fl-data { margin: 2px 0 0; color: var(--ws-muted); font: 500 11px var(--ws-mono); font-variant-numeric: tabular-nums; }
+.fl-i { flex: none; width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--ws-line2); background: transparent; color: var(--ws-muted); font: italic 600 10px/14px Georgia, serif; padding: 0; cursor: pointer; }
+.fl-i:hover, .fl-i.on { color: var(--ws-text); border-color: var(--ws-tint-line); background: var(--ws-tint); }
 .fl-faint { color: var(--ws-muted); }
 .fl-dim { opacity: .62; }
 .fl-num, .mono { font-family: var(--ws-mono); font-variant-numeric: tabular-nums; }
@@ -55,7 +58,8 @@
 .fl-move.dn { color: var(--ws-sell); }
 
 /* who is in control: the buying share of each window as a bar */
-.fl-ctl { display: grid; grid-template-columns: 76px minmax(0, 1fr) 64px 62px; align-items: center; gap: 8px; }
+.fl-ctl { display: grid; grid-template-columns: 74px minmax(24px, 1fr) 54px 54px 58px 34px; align-items: center; gap: 6px; }
+.fl-ctl-h span { color: var(--ws-muted); font: 600 10px var(--fl-cond); letter-spacing: .08em; text-transform: uppercase; text-align: right; }
 .fl-cbar { position: relative; height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--ws-sell) 55%, transparent); overflow: hidden; }
 .fl-cbar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--ws-buy); }
 .fl-cbar::after { content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--ws-panel); }

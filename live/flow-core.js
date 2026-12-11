@@ -33,6 +33,9 @@ const HALF_HOUR = 1800;
 const NOW_WINDOW = 15 * 60;            // "now" in the control meter: the last 15 minutes
 const HOUR_WINDOW = 60 * 60;
 const FLIP_WINDOW = 15 * 60;           // control flips when the rolling 15 minute delta changes sign
+// the control card's rows (Anthony 2026-12-11: "More time windows", "Bought and sold counts"): each its bought, sold, delta, buy %
+const WINDOWS = [['5m', 'Last 5 min', 5 * 60], ['15m', 'Last 15 min', 15 * 60], ['30m', 'Last 30 min', 30 * 60],
+  ['1h', 'Last hour', 60 * 60], ['4h', 'Last 4 hours', 4 * 60 * 60]];
 const BOXES = [60, 240];               // the boxes: the high and low of the last 60 and 240 minutes
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -217,10 +220,12 @@ function control(dt, live, now) {
   const T = isNum(now) ? now : last;
   if (!isNum(T)) return null;
   const sums = { now: { buy: 0, sell: 0 }, hour: { buy: 0, sell: 0 }, today: { buy: 0, sell: 0 } };
+  const wins = WINDOWS.map(([key, label, sec]) => ({ key, label, sec, buy: 0, sell: 0 }));
   const perMin = new Map();
   const put = (t, b, s) => {
     if (t > T) return;
     sums.today.buy += b; sums.today.sell += s;
+    for (const w of wins) if (t > T - w.sec) { w.buy += b; w.sell += s; }
     if (t > T - HOUR_WINDOW) { sums.hour.buy += b; sums.hour.sell += s; }
     if (t > T - NOW_WINDOW) { sums.now.buy += b; sums.now.sell += s; }
     const m = Math.floor(t / 60) * 60;
@@ -240,7 +245,9 @@ function control(dt, live, now) {
     if (sg && sg !== side) { if (side) flip = { at: m, to: sg > 0 ? 'buyers' : 'sellers' }; side = sg; }
   }
   const nowD = fin('now').delta;
-  return { now: sums.now, hour: fin('hour'), today: fin('today'), flip, side: nowD > 0 ? 'buyers' : nowD < 0 ? 'sellers' : 'even',
+  const rowOf = a => Object.assign(a, { delta: a.buy - a.sell, buyPct: a.buy + a.sell > 0 ? a.buy / (a.buy + a.sell) * 100 : null });
+  const windows = wins.map(rowOf).concat([rowOf({ key: 'session', label: 'Session', sec: null, buy: sums.today.buy, sell: sums.today.sell })]);
+  return { now: sums.now, hour: fin('hour'), today: fin('today'), windows, flip, side: nowD > 0 ? 'buyers' : nowD < 0 ? 'sellers' : 'even',
     from: isNum(dt.coveredFrom) ? dt.coveredFrom : null, missed: isNum(dt.missed) ? dt.missed : 0, at: T };
 }
 
@@ -277,6 +284,38 @@ function largestPrints(dt, n) {
   return out.slice(0, n > 0 ? n : 5);
 }
 
+/**
+ * The chart bar a "where size traded" cell goes on (Anthony 2026-12-11: the circles printed on the wrong bar, as the bubbles
+ * once did). A cell is a half hour's heaviest price (t the half hour's start, p in ticks); a 5 or 15 minute chart has several
+ * bars in that half hour, and the price may have traded in only one of them. The bar is the one of `bars` (the chart's, each
+ * { t, h, l, v }) overlapping the half hour where the 1 minute bars `m1` ({ t, h, l, v }) whose range holds the price traded
+ * the most volume; with no 1 minute bar holding it, the overlapping chart bar whose own range holds the price with the most
+ * volume; with none, -1 (the cell is not drawn: never on a bar that did not trade its price). `sec` is the chart bar's length.
+ */
+function cellBar(cell, bars, m1, sec, tick) {
+  if (!cell || !Array.isArray(bars) || !(sec > 0) || !(tick > 0)) return -1;
+  const px = cell.p * tick, t0 = cell.t, t1 = cell.t + HALF_HOUR;
+  const holds = b => b && isNum(b.l) && isNum(b.h) && b.l <= px + 1e-9 && b.h >= px - 1e-9;
+  const vol = b => (isNum(b.v) && b.v > 0 ? b.v : 1);
+  const cand = [];
+  for (let k = 0; k < bars.length; k++) {
+    const b = bars[k];
+    if (!b || !isNum(b.t) || b.t >= t1 || b.t + sec <= t0) continue;
+    cand.push(k);
+  }
+  if (!cand.length) return -1;
+  let best = -1, bestV = 0;
+  if (Array.isArray(m1)) for (const k of cand) {
+    const a = Math.max(t0, bars[k].t), z = Math.min(t1, bars[k].t + sec);
+    let v = 0;
+    for (const m of m1) if (m && isNum(m.t) && m.t >= a && m.t < z && holds(m)) v += vol(m);
+    if (v > bestV) { bestV = v; best = k; }
+  }
+  if (best >= 0) return best;
+  for (const k of cand) if (holds(bars[k]) && vol(bars[k]) > bestV) { bestV = vol(bars[k]); best = k; }
+  return best;
+}
+
 /* ---------------------------------------------------------------- the 60 and 240 minute boxes */
 /**
  * The high and low of the last 60 and 240 minutes before the newest (forming) 1 minute bar, and where the last price is
@@ -305,7 +344,7 @@ const hm = t => { const d = new Date(t * 1000); return String(d.getUTCHours()).p
 /** A price in ticks as text, at the instrument's tick. */
 const price = (ticks, tick) => (ticks * tick).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-return { VERSION, VALUE_SHARE, SESSION_SECONDS, NOW_WINDOW, HOUR_WINDOW, FLIP_WINDOW, BOXES,
-  createProfile, valueArea, dayOf, weekday, sessionsOf, migration, ladder, nakedPocs, control, heavyCells, largestPrints, boxes,
+return { VERSION, VALUE_SHARE, SESSION_SECONDS, NOW_WINDOW, HOUR_WINDOW, FLIP_WINDOW, BOXES, WINDOWS,
+  createProfile, valueArea, dayOf, weekday, sessionsOf, migration, ladder, nakedPocs, control, heavyCells, cellBar, largestPrints, boxes,
   signed, hm, price };
 });
