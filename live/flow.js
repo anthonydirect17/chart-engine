@@ -40,7 +40,7 @@ function create(o) {
   const els = o.els || {};
   const storage = o.storage || { getItem: () => null, setItem: () => {} };
   const S = { root: 'NQ', tf: 'm15', chart: null, over: null, offDrawn: null, week: null, weekAt: 0, weekId: 0, weekRoot: '', weekNote: 'asking ChartBridge for the last 5 sessions',
-    V: null, hello: null, model: null, sig: '', destroyed: false, todayFrom: null };
+    V: null, hello: null, model: null, sig: '', destroyed: false, todayFrom: null, info: new Set() };   // info: the cards whose i is open
   const key = typeof o.key === 'string' && o.key ? o.key : KEY;   // 1.69.0: each Flow panel on the grid keeps its own instrument and bars
   try { const v = JSON.parse(storage.getItem(key)); if (v && ROOTS.includes(v.root)) S.root = v.root; if (v && TFS.some(t => t[0] === v.tf)) S.tf = v.tf; } catch (e) { /* none */ }
   const save = () => storage.setItem(key, JSON.stringify({ root: S.root, tf: S.tf }));
@@ -150,6 +150,7 @@ function create(o) {
       cells: T ? FC.heavyCells(T.rows, tableLive, tick, FOOTPRINTS) : [],
       prints: FC.largestPrints(dt, 3),
       boxes: FC.boxes(bars),
+      m1: bars,
       last: bars.length ? bars[bars.length - 1].c : null,
     };
     renderSide();
@@ -200,7 +201,10 @@ function create(o) {
     // where size traded this session: the heaviest half hour cells, a circle by volume
     const maxV = M.cells.length ? M.cells[0].v : 0;
     for (const cl of M.cells) {
-      const x = xAt(cl.t + 900), y = Y(cl.p), r = 3 + 9 * Math.sqrt(cl.v / maxV);
+      // on the chart bar that traded its price in its half hour (FC.cellBar; Anthony 2026-12-11: it printed on the wrong bar)
+      const k = FC.cellBar(cl, B, M.m1, sec, tick);
+      if (k < 0) continue;
+      const x = E.barToX(k), y = Y(cl.p), r = 3 + 9 * Math.sqrt(cl.v / maxV);
       if (x < -r || x > right + r) continue;
       g.fillStyle = COL.fp; g.strokeStyle = COL.fpEdge; g.lineWidth = 1;
       g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); g.stroke();
@@ -243,8 +247,15 @@ function create(o) {
   }
 
   /* ---------------- the readouts */
-  const card = (title, pill, body, note) => '<section class="fl-piece fl-card"><div class="fl-ph"><span class="fl-t">' + esc(title) + '</span>' +
-    (pill ? '<span class="fl-r">' + pill + '</span>' : '') + '</div><div class="fl-pb">' + body + (note ? '<p class="fl-note">' + note + '</p>' : '') + '</div></section>';
+  // A card: its title, a pill, its body, the words that explain it (behind the i, Anthony 2026-12-11: "use the little i icon to
+  // click for explanatory info") and a data line that stays on it (what was counted and from when).
+  const card = (title, pill, body, note, data) => {
+    const open = S.info.has(title);
+    return '<section class="fl-piece fl-card"><div class="fl-ph"><span class="fl-t">' + esc(title) + '</span>' +
+      (note ? '<button type="button" class="fl-i' + (open ? ' on' : '') + '" data-info="' + esc(title) + '" title="What this is" aria-expanded="' + open + '">i</button>' : '') +
+      (pill ? '<span class="fl-r">' + pill + '</span>' : '') + '</div><div class="fl-pb">' +
+      (note && open ? '<p class="fl-note">' + note + '</p>' : '') + body + (data ? '<p class="fl-data">' + data + '</p>' : '') + '</div></section>';
+  };
   const pts = (a, b, tick) => ((a - b) * tick).toFixed(2);
   function renderSide() {
     if (!els.side) return;
@@ -266,19 +277,23 @@ function create(o) {
     const today = M.ladder.length ? M.ladder[M.ladder.length - 1] : null;
     out.push(card('Value migration', today && today.move ? '<span class="fl-pill">' + esc('Today: ' + today.move) + '</span>' : '',
       '<div class="fl-ladder">' + rows + '</div>',
-      'Each full session\'s value area (70% of its volume, 18:00 to 17:00 ET) against the one before. ' + (L.some(x => x.whole === false && !x.running) ? '* partial: ChartBridge does not hold that whole session. ' : '') + esc(S.weekNote)));
+      'Each full session\'s value area (70% of its volume, 18:00 to 17:00 ET) against the one before. Higher or lower: the whole value area moved; overlap: the two overlap, said by where the POC went. * partial: ChartBridge does not hold that whole session.',
+      [L.some(x => x.whole === false && !x.running) ? '* partial sessions shown' : '', S.weekNote ? esc(S.weekNote) : ''].filter(Boolean).join(' · ')));
     // 2. who is in control
     const C = M.control;
     if (!C) out.push(card('Who is in control', '', '<p class="fl-faint">Not shown: it needs ChartBridge 0.6.25\'s delta table (this session\'s buying and selling from 18:00 ET).</p>'));
     else {
-      const row = (name, a) => '<div class="fl-ctl"><span class="fl-lab">' + name + '</span><span class="fl-cbar"><i style="width:' + (isNum(a.buyPct) ? a.buyPct.toFixed(1) : 50) + '%"></i></span>' +
-        '<span class="fl-num ' + (a.delta > 0 ? 'pos' : a.delta < 0 ? 'neg' : '') + '">' + FC.signed(a.delta) + '</span><span class="fl-num fl-faint">' + (isNum(a.buyPct) ? Math.round(a.buyPct) + '% buy' : 'no trades') + '</span></div>';
+      const n0 = v => Math.round(v).toLocaleString('en-US');
+      const row = a => '<div class="fl-ctl"><span class="fl-lab">' + esc(a.label) + '</span><span class="fl-cbar"><i style="width:' + (isNum(a.buyPct) ? a.buyPct.toFixed(1) : 50) + '%"></i></span>' +
+        '<span class="fl-num pos">' + n0(a.buy) + '</span><span class="fl-num neg">' + n0(a.sell) + '</span>' +
+        '<span class="fl-num ' + (a.delta > 0 ? 'pos' : a.delta < 0 ? 'neg' : '') + '">' + FC.signed(a.delta) + '</span><span class="fl-num fl-faint">' + (isNum(a.buyPct) ? Math.round(a.buyPct) + '%' : '-') + '</span></div>';
+      const head = '<div class="fl-ctl fl-ctl-h"><span class="fl-lab"></span><span></span><span>Bought</span><span>Sold</span><span>Delta</span><span>Buy</span></div>';
       const word = C.side === 'buyers' ? '<b class="pos">Buyers</b>' : C.side === 'sellers' ? '<b class="neg">Sellers</b>' : '<b>Even</b>';
       out.push(card('Who is in control', '<span class="fl-pill">' + word + ' now</span>',
-        row('Last 15 min', C.now) + row('Last hour', C.hour) + row('Session', C.today) +
+        head + C.windows.map(row).join('') +
         '<p class="fl-flip">' + (C.flip ? 'Last change of hands: <b class="' + (C.flip.to === 'buyers' ? 'pos' : 'neg') + '">' + (C.flip.to === 'buyers' ? 'buyers' : 'sellers') + '</b> took the last 15 minutes at <span class="mono">' + FC.hm(C.flip.at) + ' ET</span>' : 'No change of hands yet this session.') + '</p>',
-        'Contracts bought at the offer less sold at the bid. This session only: ChartBridge keeps buying and selling for the running session' +
-        (isNum(C.from) && M.table && C.from > M.table.from + 1 ? ', counted here since ' + FC.hm(C.from) + ' ET' : ', from 18:00 ET') + (C.missed > 0 ? ' (' + Math.round(C.missed) + ' s missed)' : '') + '.'));
+        'Bought: contracts traded at the offer (a buyer lifted it); sold: at the bid. Delta: bought less sold; Buy: bought as a share of both. Each window ends at the newest trade. The bar: the buy share. A change of hands: the newest minute where the rolling 15 minute delta changed sign. This session only: ChartBridge keeps the buying and selling of the running session.',
+        'Counted ' + (isNum(C.from) && M.table && C.from > M.table.from + 1 ? 'since ' + FC.hm(C.from) + ' ET' : 'from 18:00 ET') + (C.missed > 0 ? ' · ' + Math.round(C.missed) + ' s missed' : ' · none missed')));
     }
     // 3. naked POCs
     const N = M.naked.slice().reverse();
@@ -304,6 +319,15 @@ function create(o) {
   }
   let sideHtml = '';
   function put(html) { if (html !== sideHtml) { sideHtml = html; els.side.innerHTML = html; } }
+  // the i on a card opens or closes its words (kept across the side's redraws, this panel only)
+  function onInfo(e) {
+    const b = e.target && e.target.closest ? e.target.closest('[data-info]') : null;
+    if (!b || !els.side.contains(b)) return;
+    const t = b.getAttribute('data-info');
+    if (S.info.has(t)) S.info.delete(t); else S.info.add(t);
+    sideHtml = ''; renderSide();
+  }
+  if (els.side && els.side.addEventListener) els.side.addEventListener('click', onInfo);
 
   /* ---------------- start */
   mountChart();
@@ -317,6 +341,7 @@ function create(o) {
     refresh: () => refresh(true),
     destroy() {
       S.destroyed = true; clearInterval(timer); window.removeEventListener('storage', onStorage);
+      if (els.side && els.side.removeEventListener) els.side.removeEventListener('click', onInfo);
       if (S.offDrawn) S.offDrawn();
       if (S.V) { const V = S.V; S.V = null; V.onmessage = V.onclose = null; try { V.close(); } catch (e) { /* closed */ } }
       if (S.chart) { try { S.chart.destroy(); } catch (e) { /* gone */ } S.chart = null; }

@@ -143,6 +143,38 @@ test('who is in control: now, the hour, the session, and the last flip', () => {
   assert.equal(F.control(null, []), null, 'no delta table: no meter');
 });
 
+test('who is in control: every window with its bought and sold (Anthony 2026-12-11)', () => {
+  const from = fromOf(2026, 12, 7), T0 = from + 6 * 3600;
+  const rows = [];
+  let prev = from;
+  const push = (t, b, s) => { rows.push(t - prev, b, s, 1); prev = t; };
+  for (let k = 0; k < 5 * 3600; k += 60) push(T0 + k, 3, 1);                  // five hours: 3 bought, 1 sold a minute
+  const dt = BB.decodeDeltaTable({ from, coveredFrom: from, big: true, rows, unknown: [] });
+  const T = T0 + 5 * 3600 - 60;                                               // the newest second
+  const C = F.control(dt, [], T);
+  assert.deepEqual(C.windows.map(w => w.key), ['5m', '15m', '30m', '1h', '4h', 'session']);
+  const w = Object.fromEntries(C.windows.map(x => [x.key, x]));
+  assert.deepEqual([w['5m'].buy, w['5m'].sell, w['5m'].delta], [15, 5, 10], 'the 5 minutes after T - 5 min, up to T: 5 rows');
+  assert.deepEqual([w['1h'].buy, w['1h'].sell], [180, 60]);
+  assert.deepEqual([w['4h'].buy, w['4h'].sell], [720, 240]);
+  assert.deepEqual([w.session.buy, w.session.sell], [900, 300], 'the session: every row');
+  assert.equal(Math.round(w.session.buyPct), 75);
+  assert.deepEqual([C.now.buy, C.hour.buy, C.today.buy], [w['15m'].buy, w['1h'].buy, w.session.buy], 'the old rows unchanged');
+});
+
+test('where size traded: each cell on the chart bar that traded its price in its half hour (Anthony 2026-12-11)', () => {
+  const t = 36000, tick = 0.25, sec = 900;                                    // a half hour at 10:00; 15 minute bars
+  const bars = [{ t: t - 900, h: 102, l: 100, v: 50 }, { t, h: 101, l: 99, v: 40 }, { t: t + 900, h: 98, l: 96, v: 90 }, { t: t + 1800, h: 97, l: 95, v: 10 }];
+  const cell = { t, p: 97 / tick };                                           // 97: traded only in the half hour's second bar
+  const m1 = []; for (let k = 0; k < 30; k++) m1.push(k < 15 ? { t: t + k * 60, h: 101, l: 99, v: 3 } : { t: t + k * 60, h: 98, l: 96, v: 6 });
+  assert.equal(F.cellBar(cell, bars, m1, sec, tick), 2, 'the 10:15 bar, where 97 traded; never the 10:00 bar at the half hour\'s middle');
+  assert.equal(F.cellBar({ t, p: 100 / tick }, bars, m1, sec, tick), 1, 'a price both bars hold goes where the 1 minute bars traded it');
+  assert.equal(F.cellBar(cell, bars, [], sec, tick), 2, 'no 1 minute bars: the overlapping bar whose own range holds it');
+  assert.equal(F.cellBar({ t, p: 120 / tick }, bars, m1, sec, tick), -1, 'a price no bar of its half hour traded: not drawn');
+  assert.equal(F.cellBar(cell, [{ t: t - 7200, h: 99, l: 90, v: 5 }], m1, 4 * 3600, tick), 0, 'a 4 hour bar (08:00 to 12:00) holds the whole half hour');
+  assert.equal(F.cellBar(cell, bars, m1, 0, tick), -1);
+});
+
 test('where size traded: the heaviest half hour cells and the largest single trades', () => {
   const T = table();
   const H = F.heavyCells(T.rows, [{ t: T.from + 1900, p: 31.5, v: 9 }], 0.25, 3);

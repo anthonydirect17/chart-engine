@@ -132,9 +132,13 @@ function view(st) {
   const pcs = arr(g.pcs), byPc = Object.fromEntries(pcs.map(p => [p.name, Object.assign({}, p, { age_s: num(p.age_s) == null ? null : p.age_s + later })]));
   const t = isObj(g.total) ? g.total : {};
   const bots = arr(g.bots);
-  out.total = '<span class="lg-tl">Today</span><b class="lg-pnl ' + pnlClass(t.pnl_today) + '">' + esc(money(t.pnl_today)) + '</b>' +
-    '<span class="lg-tn">' + (num(t.accounts) || 0) + ' account' + (t.accounts === 1 ? '' : 's') + (t.not_known ? ', not known for ' + t.not_known : '') +
-    (num(t.stale_pcs) ? ', includes ' + t.stale_pcs + ' PC' + (t.stale_pcs === 1 ? '' : 's') + ' with no feed now (its last numbers)' : '') + '</span>' +
+  // Anthony 2026-12-11: with no account there is nothing to sum ("none", never "not known"); a PC with no feed is said only
+  // when one of its cards is in the sum (the total counts its last numbers)
+  const none = !num(t.accounts) && !num(t.not_known);
+  const stalePcs = [...new Set(bots.filter(c => byPc[c.pc] && byPc[c.pc].stale).map(c => c.pc))].length;
+  out.total = '<span class="lg-tl">Today</span><b class="lg-pnl ' + (none ? '' : pnlClass(t.pnl_today)) + '">' + (none ? 'none' : esc(money(t.pnl_today))) + '</b>' +
+    '<span class="lg-tn">' + (none ? 'no account in a lane' : (num(t.accounts) || 0) + ' account' + (t.accounts === 1 ? '' : 's') + (t.not_known ? ', not known for ' + t.not_known : '')) +
+    (stalePcs ? ', includes ' + stalePcs + ' PC' + (stalePcs === 1 ? '' : 's') + ' with no feed now (its last numbers)' : '') + '</span>' +
     '<span class="lg-tn">' + (num(t.bots) || 0) + ' bot' + (t.bots === 1 ? '' : 's') + ', ' + (num(t.auto) || 0) + ' in Auto</span>';
   out.pcs = pcs.map(p => { const a = byPc[p.name].age_s; return '<span class="lg-pc' + (p.stale ? ' warn' : '') + '" title="' + esc(p.stale ? (p.why || 'no feed') : 'last feed ' + age(a) + ' ago') + '">' + esc(p.name) + ' ' + (p.stale ? 'no feed ' + age(a) : age(a)) + '</span>'; }).join('');
   out.cards = bots.map(c => cardHtml(c, byPc[c.pc])).join('') + (g.bots_more ? '<p class="lg-note dim lg-more">+' + g.bots_more + ' more on Legion</p>' : '');
