@@ -1,0 +1,292 @@
+# The lane contract (`lane/1`)
+
+Between Bot-Lab's pyramid runtime (the runner), Legion (Bot-Lab's command page on the server) and ChartBridge's bot
+module. Written 2026-12-16 for the rebuild (plan of 2026-12-14, section 6, section 11 item 6, section 13 "ChartBridge
+(chart-engine): the bot module, no shared file touched", section 20). Approved by Anthony with the whole build.
+
+**Status: frozen as written, not yet built.** Nothing here is in the code of ChartBridge 0.8.3. Until the bot module ships
+(its own release, its own independent review, its own install card), every behaviour in `PROTOCOL.md` holds as it is. When
+the module ships, this file and `PROTOCOL.md` "The lane contract (lane/1)" are its spec. A change to anything below is
+`lane/2`, never an edit of `lane/1` (the handshake, section 7, tells the two apart).
+
+Anthony's rule over all of it: nothing changes for the discretionary side. The module is the bot side only (today
+`ChartBridgeAgents.cs`, `ChartBridgeBot.cs` and `ChartBridgeLegion.cs`), behind the interface the shared files already
+call. No shared file changes for it (Anthony 2026-12-15: "dont touch them, dont touch anything that could mess up my
+discretionary"): the order path and its gates, accounts, groups, the copier, Merge, the PIN, Cut half, the data side,
+the roll.
+
+## 1. Kept exactly
+
+These are not part of the contract because they do not move:
+
+- The order gates (v2 gates 1 to 8, the owner lock, one direction per firm, one PC per firm, the one order lock), a
+  bracket on every fill, never crossing zero on an exit, fail closed.
+- Plan checks 1 to 12 ("Agent channel", `PROTOCOL.md`), at planning and again at placing.
+- ChartBridge's own timers: flat at `flatAt` and at 16:00 New York at the latest, the early close flat, the heartbeat
+  (5 s of silence cancels the trader's unfilled entries and keeps its position's stop and target).
+- Auto bound to the pick's sha256 (0.6.21).
+- The kill switch survives a restart (0.6.3).
+- The firm guard and the lane rule read The Desk as today (`/api/lane-accounts`, once a minute) until the later patch.
+- The shared size gates (`config.txt` gate 3, the hard ceiling); the lane's size function sits inside them (section 8).
+- The calendar roll of 0.8.3 (`ChartBridgeRoll.cs`): its date, its holds and its rule that it never cancels, closes or
+  disarms anything. The module acts on the roll's decision (section 9); the roll does not act on the module.
+
+## 2. The lane
+
+A lane is one object: one bot trading one eval, one group of evals, one funded account or (later) one live account, on
+one PC.
+
+| field | meaning |
+|---|---|
+| `id` | the lane's id: 1 to 12 characters, `a-z` and `0-9`, starting with a letter (an agent id's rule) |
+| `pc` | the PC it runs on (`config.txt` `pc`, else the computer name); a lane is never on two PCs |
+| `stage` | `eval`, `funded` or `live`, stored once, here and nowhere else |
+| `seats` | the accounts it trades: one account, or every member of one group whose Type is the stage |
+| `pick` | the roster file it trades (its name) and `pickSha`, that file's sha256 |
+| `rules` | always the pick's own rules (roots, window, flat time, limits), never typed beside them |
+| `mode` | `off`, `shadow` or `auto` (copilot is not a lane mode: copilot for lanes is cut) |
+| `arm` | the Arm record (section 4), or null when disarmed |
+| `day` | the session date and the day's counters (trades, losses, P&L, the day stops), as the agent day file today |
+
+One file a lane, next to `config.txt`: `lane-<id>.txt`, written whole through a temp file with a last good copy (the
+0.6.3 file rule). A lane file that cannot be read stands the lane down (state `held`, code `LANE_FILE`), never takes
+its `.bak` on its own, and its exits always work.
+
+There is one lane of each stage today (Anthony 2026-12-16: "we only need one of each lane right now"); the contract
+allows more, and Legion adds one with `laneSave` (section 6).
+
+## 3. The lane's state: reported, never guessed
+
+Each lane carries exactly one state from this fixed list, with `since` (UTC ms), `code` and `why` (plain words):
+
+| state | means |
+|---|---|
+| `empty` | no seat, or no pick |
+| `setting up` | seats and pick present, not armed, or armed with the runtime not yet connected and ready |
+| `armed waiting` | armed and ready, outside its entry window or before the session opens |
+| `live` | armed, inside its window, may enter |
+| `holding` | armed, a position or a working entry is open |
+| `flat time` | its flat time (or 16:00, or the early close) has passed this session; flat or being flattened |
+| `day stopped` | the day's profit stop or loss stop has been reached this session |
+| `stood down` | a stand-down (its build on its group, a loss stand-down, a file not read yet) holds new entries |
+| `killed` | its kill switch is on |
+| `held` | armed, but a pre-session check failed (section 5): no entry this session, the Arm stands |
+| `stopped` | disarmed by a restart, the roll, a flag or Anthony; `code` says which |
+
+The first state that applies, in the order `killed`, `stopped`, `held`, `stood down`, `day stopped`, `flat time`,
+`holding`, `live`, `armed waiting`, `setting up`, `empty`, is the one reported. Legion shows it; it never works a state
+out for itself.
+
+## 4. The Arm: one step, all or nothing
+
+One message arms a lane: the pick's rules, the pick and Auto applied as one step, or refused whole with a code. Nothing
+is half armed: on a refusal the lane is exactly as it was.
+
+```json
+{"type": "laneArm", "cid": "a1", "lane": "evals1", "pick": "pyr-eval-v1.json", "pickSha": "<64 hex>",
+ "seats": ["<account or group:id>"], "stage": "eval", "contract": "lane/1"}
+```
+
+Checked in this order; the first that fails refuses the whole Arm with its code:
+
+1. `ARM_STRICT`: the message is one flat object of these keys (`seats` the one list allowed), plain strings.
+2. `LANE_UNKNOWN`: the lane exists on this PC.
+3. `CONTRACT`: `contract` is `lane/1`.
+4. `ARM_KILLED`: the lane's kill switch is off.
+5. `ARM_EXPOSED`: no position, working order or open proposal of the lane on any seat (an Arm never takes over a
+   position it did not open).
+6. `ARM_STAGE`: `stage` is the lane's stored stage, and every seat's group Type is that stage.
+7. `ARM_SEAT`: every seat is prop by ChartBridge's own rule (or the ledger's on a bots-only PC), listed, connected and
+   not the personal account.
+8. `ARM_PICK`: the pick is a file `GET /roster` serves now, read inside 2 s.
+9. `ARM_PICK_SHA`: the file's sha256 now is `pickSha`.
+10. `ARM_RULES`: the pick's rules pass every rule check (`agentRules`' own checks).
+11. `ARM_SIZE`: the size function (section 8) gives every seat at least 1 contract, and the shared gates would not cut
+    the size it gives (a cut is a refusal, never a silent cap).
+12. `ARM_ROLL`: no roll is due and unmade for a root of the pick (section 9).
+13. `ARM_SAVE`: the lane file with the Arm record is written.
+
+Then, as one step under the lane's placement gate: rules set, pick set, mode `auto`. The answer is
+`{"type":"laneArmed","cid","lane","arm":<the record>}` or `{"type":"reject","cid","code","reason"}`.
+
+**The Arm record**, kept in the lane file:
+
+| field | meaning |
+|---|---|
+| `armedAt` | UTC ms |
+| `armedBy` | the Legion command id, or `page` |
+| `pick`, `pickSha` | as checked at step 9 |
+| `rulesSha` | sha256 of the rules as applied (the pick's own) |
+| `seats`, `sizes` | the seats and the size each got from section 8 |
+| `stage` | the lane's stage at the Arm |
+| `chartBridge` | ChartBridge's version at the Arm |
+| `contract` | `lane/1` |
+| `runtime` | the runtime's `build` from its `agentHello` at the Arm, or null when not connected then |
+
+## 5. An Arm stands until stopped
+
+Anthony 2026-12-14 (open items 9 to 14, "all as recommended"): an Arm stands until he stops it or a flag fires. This
+replaces "Auto ends at 17:00 ET every day" (0.6.18). ChartBridge's timers are unchanged: the lane is flat by its flat
+time (16:00 at the latest) every session whatever the Arm says.
+
+**Before each session** (in the 17:00 to 18:00 break, and at the first look after a late start) ChartBridge checks each
+armed lane by itself. A failed check puts the lane in `held` with its code for that session; the Arm stands, and the
+check runs again before the next session:
+
+- `GO_PICK`: the pick file is served and its sha256 is still the Arm's `pickSha`.
+- `GO_HOLD`: no stand-down of its build on its group, no kill, the lane file readable.
+- `GO_SEAT`: every seat still prop, listed, connected, in the lane's group, not benched.
+- `GO_RUNTIME`: the runtime connected and ready by the open, its `contract` `lane/1`, its `build` the Arm's `runtime`
+  (when the Arm recorded one).
+- `GO_SIZE`: section 8 still gives every seat at least 1 with no cut.
+
+Legion shows "armed for today's session" or the code and words of why not.
+
+**What disarms** (the lane goes to `stopped`, mode `shadow`, unfilled entries cancelled, its position kept with its
+stop and target, the Arm record cleared from the lane file, one line to Legion):
+
+| code | cause |
+|---|---|
+| `STOP_ANTHONY` | `laneDisarm`, Stop new trades, Stop all automation, Flatten and turn off (Legion or a page) |
+| `STOP_KILL` | the kill switch (it also shows `killed`) |
+| `STOP_FLAG` | a flag fired: Legion's Demote (shadow only) |
+| `STOP_RESTART` | ChartBridge or the PC started again (below) |
+| `STOP_ROLL` | the roll is due for a root of the pick (section 9) |
+| `STOP_LANE_CHANGE` | the lane's stage or seats changed (a member left on the lane rule; `laneSave`) |
+
+**Every bot comes back disarmed after a restart** (Anthony: "yes, I agree"). At each start every lane is `stopped`
+with `STOP_RESTART`, whatever its file says, and Legion is told which lanes were armed before. There is no restore: the
+0.6.16 saved Auto (`agent-<id>-auto.txt`) is not read for a lane and not written for one. Anthony re-arms in Legion.
+
+## 6. Messages
+
+All page messages are guarded as every agent page message (a signed-in v3 page of ChartBridge's own; Legion's commands
+run as such a page). New types replace the multi-step sequences Legion sends today (`agentRules` then `agentPick` then
+`agentMode`):
+
+| page or Legion to ChartBridge | fields | does |
+|---|---|---|
+| `laneArm` | section 4 | arms, all or nothing |
+| `laneDisarm` | `cid`, `lane`, `flatten` (bool) | `stopped` `STOP_ANTHONY`; with `flatten` the lane's own flatten on its seats |
+| `laneSave` | `cid`, `lane` (absent: new), `stage`, `seats` | creates or changes a lane; refused while armed (`LANE_ARMED`) or exposed (`ARM_EXPOSED`) |
+| `laneDelete` | `cid`, `lane` | refused unless `empty` or `stopped` and flat |
+| `laneDemote` | `cid`, `lane` | `STOP_FLAG`; the lane stays in Shadow until Promote |
+
+`agentStopAll`, `agentFlattenOff` and `agentKill` keep their meaning and disarm lanes as above. Legion's command list
+(`ChartBridgeLegion.Commands`) gains the five `lane*` types and, once every PC runs the module, loses `agentRules`,
+`agentPick` and `agentMode` for lanes.
+
+**The runner** connects as today (`ws://localhost:<port>/agent/<id>`, its secret header, `agentHello` first), one
+connection a lane. It never arms, disarms or picks; it sends plans, skips, withdraws, notes and `expected`, as today.
+
+**Legion's feed** gains, beside `agents`, a `lanes` list: per lane `id`, `stage`, `state`, `since`, `code`, `why`,
+`seats` (counts and group ids only, never an account's name), `pick`, `pickSha`, `armedAt`, `armedFor` (the session
+date the pre-session check passed for, or null), and `contract`. Fills go **by change**: the feed carries the fills
+after Legion's acknowledged cursor (`fillsFrom`, the last fill id Legion took, sent in its answer), at most 1000, instead
+of the last 24 hours every time.
+
+## 7. The version handshake
+
+- `agentHello` gains `contract` (`lane/1`). The runner sends the contracts it speaks, newest first, as a comma list
+  (`lane/1`).
+- `welcome` gains `contract` (the one ChartBridge chose) and `lane` (the lane id, its stage and its state).
+- No common contract: `reject` with `code` `CONTRACT` and the connection closes; the lane goes `held` with `GO_RUNTIME`.
+  A runner with no `contract` key is a runner before `lane/1`: it is served exactly as today and can never trade a lane.
+- Legion's feed carries `"contract": "lane/1"` beside `format` (`legion.pc/1`); a Legion that does not know it sends no
+  `lane*` command.
+- ChartBridge's `version` stays in `welcome` and the feed. The runner stops gating features by version number for the
+  lane: the contract says what is there.
+
+## 8. One size function
+
+For each seat, in this order, the smallest wins:
+
+1. the hard ceiling (`ChartBridgeAgents.HardCeiling`: minis 2, micros 20);
+2. the firm's maximum for the account (The Desk's `maxMinis` and `maxMicros`, the firm guard's source as today);
+3. the lane's rule (the pick's own size, or its risk percent of the seat's max loss).
+
+The answer is what the lane sends. The shared gates stay as they are around it: if `config.txt`'s gate 3 cap (or any
+shared gate) would cut it, the Arm is refused with `ARM_SIZE` and the pre-session check holds with `GO_SIZE`; the bot
+is never capped silently.
+
+## 9. The roll and the lanes
+
+Anthony 2026-12-15 (section 11 item 6): "when charbridge decides it is time to roll, charbridge can deactivate that bot,
+during the maintenance period for the roll. Then just provide an alert and I will re-arm it the next day, nothing is
+missed as the bots cant trade the day after rollover anyway."
+
+- The decision is the calendar roll's (`ChartBridgeRoll.cs`, 0.8.3): a pair (NQ with MNQ, ES with MES) is due from
+  17:00 New York on the Friday a week before expiry, so the Sunday 18:00 open of expiry week trades the new contract.
+  For 03-27 (expiry 2027-03-19): due from 2027-03-12 17:00; the session of 2027-03-15, opening Sunday 2027-03-14 18:00,
+  is on 06-27.
+- At `rollAt` (the lanes are flat by then: their flat time is 16:00 at the latest) the module disarms every armed lane
+  whose pick trades a root of that pair: `stopped`, `STOP_ROLL`, words "the <pair> roll to <new> is due: re-arm after
+  the roll". Legion raises an alert from it.
+- The roll then finds no trader of that lane in Auto. The roll's own rules are unchanged: a position, a working order or
+  another trader in Auto still holds it, loudly, and the roll never disarms anyone itself.
+- `laneArm` is refused with `ARM_ROLL` while the pair's roll is due and not yet made on this PC. Once made, Anthony
+  re-arms (the next day by his words; any time after the roll by the code).
+- Backtests keep the fixed roll table; only live lanes follow ChartBridge's roll.
+
+## 10. Coded errors
+
+Every refusal and every held or stopped state has a code (upper case letters and `_`) and words beside it. Legion,
+the runner and tests read the code; the words are for Anthony. Nothing matches English text again. `reject` gains
+`code` before `reason`. A refusal from a shared gate (the order path, unchanged) is `GATE` with that gate's own words.
+Plan refusals keep their words and gain `PLAN_1` to `PLAN_12` by the check that refused (`PLAN_12` only for a mode
+refusal).
+
+| code | where |
+|---|---|
+| `ARM_STRICT`, `LANE_UNKNOWN`, `CONTRACT`, `ARM_KILLED`, `ARM_EXPOSED`, `ARM_STAGE`, `ARM_SEAT`, `ARM_PICK`, `ARM_PICK_SHA`, `ARM_RULES`, `ARM_SIZE`, `ARM_ROLL`, `ARM_SAVE` | `laneArm` refused (section 4) |
+| `GO_PICK`, `GO_HOLD`, `GO_SEAT`, `GO_RUNTIME`, `GO_SIZE` | `held` (section 5) |
+| `STOP_ANTHONY`, `STOP_KILL`, `STOP_FLAG`, `STOP_RESTART`, `STOP_ROLL`, `STOP_LANE_CHANGE` | `stopped` (section 5) |
+| `LANE_FILE`, `LANE_ARMED` | a lane file not read; a change refused while armed |
+| `GATE`, `PLAN_1` to `PLAN_12` | the order path and the plan checks |
+
+## 11. What changes from 0.8.3
+
+1. **The lane is one object with one file** (`lane-<id>.txt`). Today a lane is a group whose Type is `eval` or `funded`
+   (0.6.1) plus an agent whose account is that group, its rules, pick, saved Auto and day in five agent files.
+2. **One Arm, all or nothing** (`laneArm`). Today Legion's Arm is three commands run in order (`agentRules`,
+   `agentPick`, `agentMode` with `pick` and `pickSha`), each able to fail after the one before took effect.
+3. **An Arm stands until stopped**, checked before each session. Today Auto ends at the 17:00 ET reset every day
+   (0.6.18, `EndAutoAtReset`, `EndAutoIfDayEnded`) and Anthony arms each day.
+4. **No restore after a restart.** Today an agent on prop accounts with a saved Auto comes back in Auto once, inside
+   the same trading day, flat and idle (0.6.16). Under `lane/1` every lane starts `stopped` with `STOP_RESTART`.
+5. **The roll disarms the lanes it touches** (`STOP_ROLL`) and Legion alerts. Today a trader in Auto holds the roll.
+6. **States from a fixed list with codes.** Today `agentState` has `mode`, `killed` and `standDown` (words) and Legion
+   works the rest out.
+7. **Coded errors.** Today `reject` carries `reason` words only.
+8. **The handshake carries a contract.** Today the runner reads `welcome.version` and gates each feature on a number
+   (`specrunner/link.py` in Bot-Lab).
+9. **One size function, no silent cap.** Today `welcome.rules.maxQty` is the smallest of the rule, the hard ceiling and
+   `config.txt`'s gate 3 cap, so a lower `maxQty` in `config.txt` cuts a bot's size without a word.
+10. **The feed sends fills by change** from Legion's cursor. Today every feed carries the last 24 hours (at most 1000).
+11. **Copilot is not a lane mode.** It stays for the agent channel as today until the later patch (shared-file rule).
+
+Every other message, file and behaviour of the agent channel stays as `PROTOCOL.md` says, for any agent that is not a
+lane.
+
+## 12. Order paths the module will touch, and the guards on each
+
+For the module's own review and install card. Each is today's path; the module calls it, it does not change it.
+
+| path | guards that stay |
+|---|---|
+| a lane's entry (a `plan` in Auto) | plan checks 1 to 12 at planning and placing, the owner lock, one direction per firm, the GO size, gate 3, the one order lock, a bracket on every fill |
+| a lane's own flatten (`laneDisarm` with `flatten`, Flatten and turn off, Stop all) | its own orders only, never crossing zero, under the placement gate |
+| the flat time and early close flat | ChartBridge's timers, whatever the runner does |
+| cancel of unfilled entries (disarm, heartbeat loss, expiry) | the trader's own entries only |
+
+## 13. Open questions for Anthony
+
+1. **The roll and "never disarms".** Section 20 of the plan says a blocked roll "never cancels, closes or disarms
+   anything"; section 11 item 6 says the bot module disarms its bots when the roll is due. This contract reads the two
+   together: the roll never disarms, the bot module disarms its own lanes at `rollAt`. Is that right?
+2. **A new runtime build between sessions.** Section 5 holds a lane (`GO_RUNTIME`) when the runtime's build differs
+   from the one at the Arm, until Anthony re-arms. Is that wanted, or should a new build of the same contract trade on?
+3. **A changed pick file.** Section 5 holds the lane (`GO_PICK`), with the Arm standing, rather than disarming it. Same
+   question: hold, or disarm?
+4. **`config.txt` `maxQty` below the lane's size.** Section 8 refuses the Arm instead of capping, since the shared gates
+   stay as they are. The plan's walk says "config.txt's maxQty does not cap" a bot; is a refusal the meaning?
