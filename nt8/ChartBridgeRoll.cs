@@ -13,14 +13,18 @@
 //      of its month); its first session on the new contract is RollSession, the first session after that Friday (the Monday of
 //      expiry week, opening Sunday 18:00). The same on every PC: the CME calendar (ChartBridgeCme) and the clock only.
 //   2. Switch only at a safe moment: with the market closed (the weekend, a 17:00 to 18:00 break, an early halt), no position and no
-//      order that may still fill in either root of the pair on any account, and no trader in Auto (any agent in Auto, or the personal
-//      bot out of Shadow on a root of the pair). Tried every 15 s while the market is closed. The switch is live: no F5.
+//      order that may still fill in either root of the pair on any account, every account that may trade connected (one that is not
+//      lists nothing, so it is never read as flat), and no trader in Auto (any agent in Auto, or the personal bot out of Shadow on a
+//      root of the pair). Tried every 15 s while the market is closed, never in the last minute before the open, and the clock is
+//      read again after the accounts. The switch is live: no F5.
 //   3. Held: said at once on the page and in the Output window, with the reason, and sent to Legion (the feed's roll block); from 30
 //      minutes before the next open it is an error (loud), and a session that runs on the old contract past RollSession says so
 //      loudly once. It retries at every break until done. It never cancels, closes or disarms anything.
-//   4. A PC that was off at the roll (its record says the old contract, the roll is past due) starts on the calendar's contract: the
-//      roll is recorded for its RollSession; once the accounts read, a position or a working order left in the old contract is said
-//      loudly (the order and the position stay as they are).
+//   4. A PC that was off at the roll (its record says the old contract, the roll is past due and was never latched) starts on the old
+//      contract and makes the roll at its first look where rule 2's safety holds, with the market open too (recorded for its
+//      RollSession, why "calendar at start"); until then it is held and loud. A roll that was latched and held stays held through a
+//      restart (the review of 0.8.3). After every roll, a position or a working order left in the old contract is said loudly (the
+//      order and the position stay as they are).
 //   5. The old contract's last session over: the roll is made at the break after it whatever holds it, and said loudly (0.8.1).
 //   6. contract.<ROOT> in config.txt wins over all of it for that root (never rolled, never swapped); a pin that names a contract
 //      the calendar has rolled past is said (a warning on the page, in /diag and in Legion's feed) once a session.
@@ -80,6 +84,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         // not persisted
         private string heldWhy;
         public bool Dirty;                           // something persisted changed since the last save
+        public volatile bool StartPending;           // rule 4: a start found a roll it missed (nothing latched); the tick makes it when safe
         public DateTime SavedEt;
 
         public ChartBridgeRollPair(string lead) { Lead = lead; Micro = ChartBridgeRoll.MicroOf(lead); }
@@ -181,6 +186,15 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
             return DateMonth(s);
         }
+
+        // Rule 4 at a start: the record's contract is past its roll and no roll was latched (the PC was off from RollAt on). A roll
+        // that was latched and held is not this: it stays held (the review of 0.8.3: a restart never skips a hold).
+        public bool MissedRoll(DateTime et)
+        {
+            lock (Sync) return current != null && due == null && current != DateMonth(LiveSession(et)) && et >= RollAt(current);
+        }
+        // A hold said while the market is open (the start's catch-up), so the loud line names it.
+        public void Hold(string why) { lock (Sync) heldWhy = why; }
 
         // ---------------------------------------------------------- a start past a roll it missed (rule 4)
         // At a start: when the record's contract is past its roll (the PC was off from RollAt through the break), the pair starts on
@@ -459,15 +473,13 @@ namespace NinjaTrader.NinjaScript.AddOns
                     string note = p.Take(l, et);
                     if (note != null) { ChartBridgeServer.Log("contract roll: " + note); p.Dirty = true; }
                 }
+            // Rule 4: a roll missed while ChartBridge was off is only marked here; the tick makes it once the accounts read clear (the
+            // review of 0.8.3: a start that switched at once could leave a position, or a held roll, behind in the old contract).
             foreach (string lead in Leads)
             {
                 if (Switched(lead).Length == 0) continue;
                 ChartBridgeRollPair p = PairOf(lead);
-                List<ChartBridgeRollRecord> made = p.CatchUp(et);
-                if (made.Count == 0) continue;
-                string line = p.RollLine(made[made.Count - 1], string.Join(" and ", Switched(lead)));
-                lock (Said) { RollLines[lead] = line; Leftover[lead] = made[0].From; }
-                Say(lead, "rolled " + made[made.Count - 1].To, "warn", line, true);
+                p.StartPending = p.MissedRoll(et);
             }
             SaveIfDirty(et);
         }
@@ -479,7 +491,12 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (!all.Any(p => p.Dirty)) return;
             Save(et);
         }
+        private static readonly object SaveLock = new object();   // the timer's tick and Stop never write the file at once (the review of 0.8.3)
         public static void Save(DateTime et)
+        {
+            lock (SaveLock) SaveLocked(et);
+        }
+        private static void SaveLocked(DateTime et)
         {
             List<ChartBridgeRollPair> all;
             lock (PairsLock) all = Leads.Where(l => Pairs.ContainsKey(l)).Select(l => Pairs[l]).ToList();
@@ -553,6 +570,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                 foreach (Account a in all)
                 {
                     if (a == null || string.IsNullOrEmpty(a.Name) || ChartBridgeOrders.IsNeverTradable(a.Name)) continue;
+                    // the review of 0.8.3: an account that may trade but is not connected lists nothing, so it cannot be read as flat
+                    if (ChartBridgeOrders.AccountTradable(a.Name) && (a.Connection == null || a.Connection.Status != ConnectionStatus.Connected))
+                    { unread++; why.Add(Who(a.Name) + " is not connected (its positions and orders cannot be read)"); continue; }
                     lock (a.Positions)
                         foreach (Position p in a.Positions)
                         {
@@ -623,6 +643,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             string roots = string.Join(" and ", sw);
             if (!st.Closed)
             {
+                // rule 4: a roll missed while ChartBridge was off, made live once nothing in the pair holds it
+                if (p.StartPending && st.Due != null && st.Session >= ChartBridgeRollPair.RollSession(st.Current) && StartCatchUp(lead, p, st, sw, roots, et)) return;
                 // past the roll session on the old contract (held at every break, or ChartBridge was off then): loud once a session
                 if (st.Due != null && st.Session >= ChartBridgeRollPair.RollSession(st.Current))
                     Say(lead, "open " + ChartBridgeRollPair.Day(st.Session), "error", roots + " stay on " + st.Current + " for the session of " + ChartBridgeRollPair.Day(st.Session) +
@@ -632,12 +654,15 @@ namespace NinjaTrader.NinjaScript.AddOns
                 return;
             }
             if (st.Due == null) return;
+            // the review of 0.8.3: no decision in the last minute before the open, and the clock read again after the accounts
+            if (ChartBridgeRollPair.OpenOf(ChartBridgeRollPair.NextSessionDay(st.Session)) - et <= TimeSpan.FromMinutes(1)) return;
             string diag;
             string why = Safety(lead, st.Next, out diag);
             // the old contract's last session has ended (0.8.1's review): nothing can still trade in it, so the next session must
             // not be served on it; the roll is made at this break whatever holds it, and said loudly
             string forced = null;
-            if (why != null && st.Session >= ChartBridgeRollPair.Expiry(st.Current)) { forced = why; why = null; diag = null; }
+            string forcedDiag = null;
+            if (why != null && st.Session >= ChartBridgeRollPair.Expiry(st.Current)) { forced = why; forcedDiag = diag; why = null; diag = null; }
             Dictionary<string, Instrument> map = new Dictionary<string, Instrument>();
             if (why == null)
             {
@@ -647,6 +672,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
             bool loud = ChartBridgeRollPair.Loud(et, st.Current);
             lock (Said) { HeldDiag[lead] = why != null ? diag : null; HeldLoud[lead] = why != null && loud; }
+            if (why == null && !ChartBridgeCme.Closed(NowEt())) return;   // the market opened while the accounts were read: the next break
             ChartBridgeRollRecord made = p.Decide(et, st.Current, why);
             if (made == null)
             {
@@ -660,17 +686,57 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
             // rolled: the line first (kept for the pages that come back after the swap closes them), then the swap
             string line = p.RollLine(made, roots) + (forced != null ? " (" + st.Current + " has expired, so it rolled though it was held: " + forced + ")" : "");
-            lock (Said) { RollLines[lead] = line; HeldLoud[lead] = false; }
+            // /diag gets the counts, never an account's name (the review of 0.8.3); the page and the Output window get the line
+            string diagLine = p.RollLine(made, roots) + (forced != null ? " (" + st.Current + " has expired, so it rolled though it was held: " + forcedDiag + ")" : "");
+            lock (Said) { RollLines[lead] = diagLine; HeldLoud[lead] = false; Leftover[lead] = made.From; }   // anything that got into the old contract is said
+            p.StartPending = false;
             Say(lead, "rolled " + made.To, forced != null ? "error" : "warn", line, true);
-            string err;
-            try { Func<Dictionary<string, Instrument>, string> h = SwapHook; err = h != null ? h(map) : ChartBridgeServer.SwapContracts(map); }
-            catch (Exception ex) { err = ex.Message; }
-            if (err != null) ChartBridgeServer.Log("contract roll: the switch to " + made.To + " is recorded, but the live switch did not run: " + err + " (the next start serves " + made.To + ")");
+            Swap(map, made.To);
             Save(et);
         }
 
-        // Rule 4: after a start that caught up a missed roll, a position or a working order left in the old contract is said loudly
-        // once a session (it stays as it is: nothing here touches it).
+        private static void Swap(Dictionary<string, Instrument> map, string to)
+        {
+            string err;
+            try { Func<Dictionary<string, Instrument>, string> h = SwapHook; err = h != null ? h(map) : ChartBridgeServer.SwapContracts(map); }
+            catch (Exception ex) { err = ex.Message; }
+            if (err != null) ChartBridgeServer.Log("contract roll: the switch to " + to + " is recorded, but the live switch did not run: " + err + " (the next start serves " + to + ")");
+        }
+
+        // Rule 4 with the market open: ChartBridge was off at the roll and started on the old contract. The roll is made live at the
+        // first look where nothing holds it (the same safety as at a break: no position or order in the old contract, every account
+        // that may trade connected, no trader in Auto); otherwise it is held and said loudly, and looked at again every 15 s.
+        private static bool StartCatchUp(string lead, ChartBridgeRollPair p, ChartBridgeRollState st, string[] sw, string roots, DateTime et)
+        {
+            string want = ChartBridgeRollPair.DateMonth(ChartBridgeRollPair.LiveSession(et));
+            string diag;
+            string why = Safety(lead, st.Next, out diag);
+            Dictionary<string, Instrument> map = new Dictionary<string, Instrument>();
+            if (why == null)
+            {
+                List<string> notFound = new List<string>();
+                foreach (string r in sw) { Instrument inst = Get(r + " " + want); if (inst == null) notFound.Add(r + " " + want); else map[r] = inst; }
+                if (notFound.Count > 0) { why = string.Join(" and ", notFound) + " not found in NinjaTrader"; diag = why; }
+            }
+            if (why != null)
+            {
+                p.Hold(why);
+                lock (Said) { HeldDiag[lead] = diag; HeldLoud[lead] = true; }
+                return false;
+            }
+            List<ChartBridgeRollRecord> made = p.CatchUp(et);
+            p.StartPending = false;
+            if (made.Count == 0) return false;
+            string line = p.RollLine(made[made.Count - 1], roots);
+            lock (Said) { RollLines[lead] = line; HeldDiag[lead] = null; HeldLoud[lead] = false; Leftover[lead] = made[0].From; }
+            Say(lead, "rolled " + made[made.Count - 1].To, "warn", line, true);
+            Swap(map, want);
+            Save(et);
+            return true;
+        }
+
+        // After every roll (the review of 0.8.3: a start's catch-up, a roll at a break, a forced roll at expiry): a position or a working
+        // order left in the old contract is said loudly once a session (it stays as it is: nothing here touches it).
         private static void LeftoverCheck(string lead, DateTime et)
         {
             string from;
@@ -684,7 +750,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (why == null) { lock (Said) LeftoverWhy.Remove(lead); return; }
             lock (Said) LeftoverWhy[lead] = ignored;
             Say(lead, "leftover " + ChartBridgeRollPair.Day(ChartBridgeCme.CurrentSession(et)) + " " + why, "error",
-                lead + " and " + MicroOf(lead) + " serve " + ChartBridgeRollPair.NextMonth(from) + " (rolled at the start), but " + why +
+                lead + " and " + MicroOf(lead) + " serve " + ChartBridgeRollPair.NextMonth(from) + " since the roll, but " + why +
                 " remains in " + from + ". ChartBridge leaves it as it is: close or cancel it by hand.", false);
         }
 

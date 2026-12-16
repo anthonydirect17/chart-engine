@@ -13,8 +13,9 @@ with any ChartBridge from 0.6.2: `live/COMPAT.json` `minChartBridge` stays 0.6.2
 - **A blocked roll is loud and retried:** a position, a working order or a trader in Auto holds it, said at once with why;
   an error from 30 minutes before the open; a session on the old contract says so; tried again at every break. It never
   touches an order.
-- **A PC off at the roll starts on the new contract** and says what is left in the old one (a position or a working order,
-  left as it is).
+- **A PC off at the roll catches up** at its first look where nothing holds it, the market open too; a roll that was held
+  stays held through a restart. After every roll, anything left in the old contract is said loudly and left as it is.
+- **An account that may trade but is not connected holds the roll** (it lists nothing, so it is never read as flat).
 - **A pin the calendar has rolled past is said** (page, `/diag`, Legion), with how to remove it.
 - **Legion's feed carries a `roll` block** per pair (counts only, never an account's name) for its alerts.
 - The order path is the 0.8.2 file byte for byte (`test/nt8-record.test.js`). Two harness checks that pinned the version

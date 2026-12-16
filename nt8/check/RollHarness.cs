@@ -68,6 +68,8 @@ public static class RollHarness
             Weekend();
             Holds();
             HeldThroughTheWeekend();
+            Disconnected();
+            NearTheOpen();
             Pins();
             Restarts();
             OldFile();
@@ -225,6 +227,45 @@ public static class RollHarness
         check(a.Calls.Count == 0, "it never touched the order");
     }
 
+    // ---------------------------------------------------------- an account that may trade but is not connected (the review of 0.8.3)
+    static void Disconnected()
+    {
+        bool enabledWas = ChartBridgeOrders.Enabled, checksWas = ChartBridgeV3.AccountChecks;
+        List<string> tradeWas = ChartBridgeOrders.TradeAccounts.ToList();
+        try
+        {
+            Fresh();
+            ChartBridgeOrders.Enabled = true; ChartBridgeSwitches.Note("accountChecks", "off");
+            ChartBridgeOrders.TradeAccounts.Clear(); ChartBridgeOrders.TradeAccounts.Add("SIM-ROLL-C");
+            Account a = Acct("SIM-ROLL-C");   // lists nothing: its connection is down
+            Acct("SIM-ROLL-U");                // not tradable here: its connection does not matter
+            Drive(Et(2026, 12, 11, 16, 58), Et(2026, 12, 11, 17, 3), null);
+            check(Live("NQ") == "NQ 12-26" && ChartBridgeRoll.PairOf("NQ").HeldWhy == "SIM-ROLL-C is not connected (its positions and orders cannot be read)",
+                  "a tradable account with no connection lists nothing, so it holds the roll (never read as flat): " + ChartBridgeRoll.PairOf("NQ").HeldWhy);
+            a.Connection = new Connection { Status = ConnectionStatus.Connected };
+            Drive(Et(2026, 12, 11, 17, 4), Et(2026, 12, 11, 17, 5), null);
+            check(Live("NQ") == "NQ 03-27", "connected and flat: it rolls");
+        }
+        finally
+        {
+            ChartBridgeOrders.Enabled = enabledWas; ChartBridgeSwitches.Note("accountChecks", checksWas ? "on" : "off");
+            ChartBridgeOrders.TradeAccounts.Clear(); ChartBridgeOrders.TradeAccounts.AddRange(tradeWas);
+        }
+    }
+
+    // ---------------------------------------------------------- the last minute before the open (the review of 0.8.3)
+    static void NearTheOpen()
+    {
+        Fresh();
+        Account a = Acct("SIM-ROLL-N");
+        Position pos = new Position { Instrument = Inst("NQ 12-26"), MarketPosition = MarketPosition.Long, Quantity = 1 };
+        a.Positions.Add(pos);
+        Drive(Et(2026, 12, 11, 16, 58), Et(2026, 12, 13, 17, 58), null);
+        pos.MarketPosition = MarketPosition.Flat; pos.Quantity = 0;
+        Drive(Et(2026, 12, 13, 17, 59), Et(2026, 12, 13, 18, 5), null);
+        check(Live("NQ") == "NQ 12-26" && ChartBridgeRoll.PairOf("NQ").LastRoll == null, "flat at 17:59 Sunday: no roll in the last minute before the open, nor while open: " + (ChartBridgeRoll.PairOf("NQ").LastRoll == null ? "none" : ChartBridgeRoll.PairOf("NQ").LastRoll.AtEt.ToString("s")) + " " + Live("NQ"));
+    }
+
     // ---------------------------------------------------------- the old contract expired while held (rule 5)
     static void Expired()
     {
@@ -241,6 +282,8 @@ public static class RollHarness
         ChartBridgeRollRecord r = ChartBridgeRoll.PairOf("NQ").LastRoll;
         check(Live("NQ") == "NQ 03-27" && r != null && r.AtEt == Et(2026, 12, 18, 17, 0) && r.Session == D(2026, 12, 21), "12-26 has expired: at the break after its last session it rolls though held");
         check(OutputCount("12-26 has expired, so it rolled though it was held: a position in NQ 12-26 on SIM-ROLL-4") == 1, "said loudly, with what held it");
+        string dx = ChartBridgeRoll.DiagJson();
+        check(!dx.Contains("SIM-ROLL-4") && dx.Contains("rolled though it was held: 1 position(s) in NQ or MNQ"), "/diag's lastRollLine after a forced roll: counts, never the account's name (the review of 0.8.3): " + dx);
         check(a.Calls.Count == 0, "the forced roll asked the account nothing");
     }
 
@@ -280,21 +323,56 @@ public static class RollHarness
         Restart(Et(2026, 12, 11, 10, 0));
         check(Live("NQ") == "NQ 12-26", "a restart before the roll keeps 12-26");
 
-        // off from Thursday through the weekend: the start on Monday afternoon is on 03-27, recorded for the roll's own session
+        // off from Thursday through the weekend: the start on Monday afternoon (market open) serves 12-26 for a moment; the first
+        // look with nothing held makes the roll live, recorded for the session of 2026-12-14
         Fresh();
         Drive(Et(2026, 12, 10, 12, 0), Et(2026, 12, 10, 12, 5), null);
         Restart(Et(2026, 12, 14, 14, 0));
+        string atStart = Live("NQ");
+        Drive(Et(2026, 12, 14, 14, 0), Et(2026, 12, 14, 14, 1), null);
         ChartBridgeRollRecord r = ChartBridgeRoll.PairOf("NQ").LastRoll;
-        check(Live("NQ") == "NQ 03-27" && Live("MES") == "MES 03-27" && r != null && r.Why == "calendar at start" && r.Session == D(2026, 12, 14),
-              "a PC off through the roll (WORK's case) starts on 03-27, the roll recorded for the session of 2026-12-14");
-        check(ChartBridgeRoll.LastText("NQ").StartsWith("Rolled NQ and MNQ to 03-27 for the session of 2026-12-14 at the start (ChartBridge was off at the roll"), "and says so: " + ChartBridgeRoll.LastText("NQ"));
+        check(atStart == "NQ 12-26" && Live("NQ") == "NQ 03-27" && Live("MES") == "MES 03-27" && r != null && r.Why == "calendar at start" && r.Session == D(2026, 12, 14),
+              "a PC off through the roll (WORK's case) rolls at its first look once nothing holds it, recorded for the session of 2026-12-14");
+        check(AllSwaps.Count == 2 && ChartBridgeRoll.LastText("NQ") != null && ChartBridgeRoll.LastText("NQ").StartsWith("Rolled NQ and MNQ to 03-27 for the session of 2026-12-14 at the start (ChartBridge was off at the roll"),
+              "a live switch per pair, and it says so: " + ChartBridgeRoll.LastText("NQ"));
+
+        // the same start with a working order left in 12-26: held (the order stays manageable), loud, never touched; then rolled
+        Fresh();
+        Drive(Et(2026, 12, 10, 12, 0), Et(2026, 12, 10, 12, 5), null);
         Account a = Acct("SIM-ROLL-6");
-        a.Orders.Add(new Order { Instrument = Inst("NQ 12-26"), OrderState = OrderState.Working, Quantity = 1, Name = "made-up" });
-        Drive(Et(2026, 12, 14, 14, 1), Et(2026, 12, 14, 14, 3), null);
+        Order left = new Order { Instrument = Inst("NQ 12-26"), OrderState = OrderState.Working, Quantity = 1, Name = "made-up" };
+        a.Orders.Add(left);
+        Restart(Et(2026, 12, 14, 14, 0));
+        Drive(Et(2026, 12, 14, 14, 0), Et(2026, 12, 14, 14, 3), null);
         List<string> pages; lock (Pages) pages = Pages.ToList();
-        check(pages.Any(j => j.Contains("\"level\":\"error\"") && j.Contains("serve 03-27 (rolled at the start), but a working order in NQ 12-26 on SIM-ROLL-6 remains in 12-26")) &&
-              ChartBridgeRoll.LegionJson().Contains("\"leftover\":\"1 working order(s) in 12-26\"") && a.Calls.Count == 0,
-              "a working order left in 12-26 is said loudly (page, Legion), and left as it is");
+        check(Live("NQ") == "NQ 12-26" && Live("ES") == "ES 03-27" && pages.Any(j => j.Contains("\"level\":\"error\"") && j.Contains("NQ and MNQ stay on 12-26 for the session of 2026-12-14") && j.Contains("held: a working order in NQ 12-26 on SIM-ROLL-6")) &&
+              ChartBridgeRoll.LegionJson().Contains("\"held\":\"1 working order(s) in NQ or MNQ\",\"loud\":true") && a.Calls.Count == 0,
+              "a start with a working order left in 12-26 does not switch NQ (ES, clear, does): loud on the page and in Legion, the order untouched");
+        left.OrderState = OrderState.Cancelled;
+        Drive(Et(2026, 12, 14, 14, 4), Et(2026, 12, 14, 14, 5), null);
+        check(Live("NQ") == "NQ 03-27" && ChartBridgeRoll.PairOf("NQ").LastRoll.Why == "calendar at start", "cancelled by hand: the next look rolls it");
+
+        // the review of 0.8.3, case A: a roll held at the Friday break, then a restart on Saturday: still held, never skipped
+        Fresh();
+        a = Acct("SIM-ROLL-7");
+        a.Positions.Add(new Position { Instrument = Inst("NQ 12-26"), MarketPosition = MarketPosition.Long, Quantity = 1 });
+        Drive(Et(2026, 12, 11, 16, 50), Et(2026, 12, 11, 17, 5), null);
+        Restart(Et(2026, 12, 12, 10, 0));
+        Drive(Et(2026, 12, 12, 10, 0), Et(2026, 12, 12, 10, 5), null);
+        check(Live("NQ") == "NQ 12-26" && ChartBridgeRoll.PairOf("NQ").HeldWhy == "a position in NQ 12-26 on SIM-ROLL-7", "case A: held Friday, restart Saturday: still 12-26 and held");
+        // case B: the hold carried into the Monday session, a restart at 10:30 with the market open: no switch mid-session
+        Restart(Et(2026, 12, 14, 10, 30));
+        Drive(Et(2026, 12, 14, 10, 30), Et(2026, 12, 14, 10, 40), null);
+        check(Live("NQ") == "NQ 12-26" && ChartBridgeRoll.PairOf("NQ").LastRoll == null, "case B: held into Monday, restart with the market open: still 12-26, no switch");
+        // case D: stopped at 16:55 Friday (nothing latched yet), started at 17:05 with the position: held, not switched
+        Fresh();
+        a = Acct("SIM-ROLL-8");
+        a.Positions.Add(new Position { Instrument = Inst("NQ 12-26"), MarketPosition = MarketPosition.Long, Quantity = 1 });
+        Drive(Et(2026, 12, 11, 16, 50), Et(2026, 12, 11, 16, 55), null);
+        Restart(Et(2026, 12, 11, 17, 5));
+        Drive(Et(2026, 12, 11, 17, 5), Et(2026, 12, 11, 17, 10), null);
+        check(Live("NQ") == "NQ 12-26" && ChartBridgeRoll.PairOf("NQ").LastRoll == null && ChartBridgeRoll.PairOf("NQ").HeldWhy == "a position in NQ 12-26 on SIM-ROLL-8",
+              "case D: off 16:55 to 17:05 Friday with a position: held, not switched");
 
         // after the roll: a restart keeps 03-27; past 12-26's expiry the decision stands
         Fresh();
