@@ -1571,10 +1571,10 @@ namespace NinjaTrader.NinjaScript.AddOns
         // cover is never guessed to be a full one: no new entry there either. The early close flat (0.8.0 item 10) stays as the
         // backstop for a position carried in. Null when the session is a full one the calendar covers, else the one plain sentence.
         internal static Func<DateTime> ShortDayClockForCheck;   // the harness only: its New York clock for this rule (null in NinjaTrader: the agents' clock, New York time)
-        internal static bool ShortDayRuleOffForCheck;
-        // Set on the placing thread only while a Copilot proposal Anthony accepted on the page is placed (the bot's and an agent's
-        // AnswerProposal): his own choice, never held by the short day rule.
-        [ThreadStatic] internal static bool HandAccepted;   // the harness only: puts a position on before the early close flat is tested (never set in NinjaTrader)
+        internal static bool ShortDayRuleOffForCheck;   // the harness only: puts a position on before the early close flat is tested (never set in NinjaTrader)
+        // Set on the calling thread only while a Copilot proposal Anthony accepted on the page is placed (the bot's and an agent's
+        // AnswerProposal), and while an agent in Copilot checks a plan it will only propose: his own choice, never held by this rule.
+        [ThreadStatic] internal static bool HandAccepted;
         public const string ShortDayWords = "No new entry today: a short day (an early close or a holiday halt); exits, flattens and stops still work";
         public static string ShortDayWhy(DateTime session)
         {
