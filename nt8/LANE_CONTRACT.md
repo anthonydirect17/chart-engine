@@ -133,14 +133,22 @@ time (16:00 at the latest) every session whatever the Arm says.
 armed lane by itself. A failed check puts the lane in `held` with its code for that session; the Arm stands, and the
 check runs again before the next session:
 
-- `GO_PICK`: the pick file is served and its sha256 is still the Arm's `pickSha`.
+- `GO_PICK`: the pick file is served and can be read (a file that is not served or not read in 2 s holds; a file whose
+  sha256 is not the Arm's `pickSha` disarms, `STOP_PICK_CHANGED`, below).
 - `GO_HOLD`: no stand-down of its build on its group, no kill, the lane file readable.
 - `GO_SEAT`: every seat still prop, listed, connected, in the lane's group, not benched.
-- `GO_RUNTIME`: the runtime connected and ready by the open, its `contract` `lane/1`, its `build` the Arm's `runtime`
-  (when the Arm recorded one).
+- `GO_RUNTIME`: the runtime connected and ready by the open, its `contract` `lane/1` (a runtime whose `build` is not
+  the Arm's `runtime` disarms, `STOP_RUNTIME_CHANGED`, below).
 - `GO_SIZE`: section 8 still gives every seat at least 1 with no cut.
 
 Legion shows "armed for today's session" or the code and words of why not.
+
+**A changed pick or a changed runtime disarms** (Anthony 2026-12-16: "Disarm, you re-arm"). If the pick file's sha256
+is not the Arm's `pickSha`, or the runtime's `build` is not the Arm's `runtime` (when the Arm recorded one; else the
+first build that connects after the Arm is recorded), the lane is disarmed (`STOP_PICK_CHANGED`,
+`STOP_RUNTIME_CHANGED`), never held, and Legion alerts. It trades again only after Anthony checks and presses Arm. Both
+are checked before each session and at every `agentHello` of the lane's runtime; the pick also whenever ChartBridge
+reads the roster for the lane.
 
 **What disarms** (the lane goes to `stopped`, mode `shadow`, unfilled entries cancelled, its position kept with its
 stop and target, the Arm record cleared from the lane file, one line to Legion):
@@ -153,6 +161,8 @@ stop and target, the Arm record cleared from the lane file, one line to Legion):
 | `STOP_RESTART` | ChartBridge or the PC started again (below) |
 | `STOP_ROLL` | the roll is due for a root of the pick (section 9) |
 | `STOP_LANE_CHANGE` | the lane's stage or seats changed (a member left on the lane rule; `laneSave`) |
+| `STOP_PICK_CHANGED` | the pick file's sha256 is not the Arm's `pickSha` (above) |
+| `STOP_RUNTIME_CHANGED` | the runtime's `build` is not the Arm's `runtime` (above) |
 
 **Every bot comes back disarmed after a restart** (Anthony: "yes, I agree"). At each start every lane is `stopped`
 with `STOP_RESTART`, whatever its file says, and Legion is told which lanes were armed before. There is no restore: the
@@ -240,7 +250,7 @@ refusal).
 |---|---|
 | `ARM_STRICT`, `LANE_UNKNOWN`, `CONTRACT`, `ARM_KILLED`, `ARM_EXPOSED`, `ARM_STAGE`, `ARM_SEAT`, `ARM_PICK`, `ARM_PICK_SHA`, `ARM_RULES`, `ARM_SIZE`, `ARM_ROLL`, `ARM_SAVE` | `laneArm` refused (section 4) |
 | `GO_PICK`, `GO_HOLD`, `GO_SEAT`, `GO_RUNTIME`, `GO_SIZE` | `held` (section 5) |
-| `STOP_ANTHONY`, `STOP_KILL`, `STOP_FLAG`, `STOP_RESTART`, `STOP_ROLL`, `STOP_LANE_CHANGE` | `stopped` (section 5) |
+| `STOP_ANTHONY`, `STOP_KILL`, `STOP_FLAG`, `STOP_RESTART`, `STOP_ROLL`, `STOP_LANE_CHANGE`, `STOP_PICK_CHANGED`, `STOP_RUNTIME_CHANGED` | `stopped` (section 5) |
 | `LANE_FILE`, `LANE_ARMED` | a lane file not read; a change refused while armed |
 | `GATE`, `PLAN_1` to `PLAN_12` | the order path and the plan checks |
 
@@ -255,15 +265,18 @@ refusal).
 4. **No restore after a restart.** Today an agent on prop accounts with a saved Auto comes back in Auto once, inside
    the same trading day, flat and idle (0.6.16). Under `lane/1` every lane starts `stopped` with `STOP_RESTART`.
 5. **The roll disarms the lanes it touches** (`STOP_ROLL`) and Legion alerts. Today a trader in Auto holds the roll.
-6. **States from a fixed list with codes.** Today `agentState` has `mode`, `killed` and `standDown` (words) and Legion
+6. **A changed pick or runtime build disarms** (`STOP_PICK_CHANGED`, `STOP_RUNTIME_CHANGED`) and Legion alerts. Today
+   a pick file changed since the Arm only stops a restore of Auto after a restart (0.6.21), and the runtime's build is
+   never compared.
+7. **States from a fixed list with codes.** Today `agentState` has `mode`, `killed` and `standDown` (words) and Legion
    works the rest out.
-7. **Coded errors.** Today `reject` carries `reason` words only.
-8. **The handshake carries a contract.** Today the runner reads `welcome.version` and gates each feature on a number
+8. **Coded errors.** Today `reject` carries `reason` words only.
+9. **The handshake carries a contract.** Today the runner reads `welcome.version` and gates each feature on a number
    (`specrunner/link.py` in Bot-Lab).
-9. **One size function, no silent cap.** Today `welcome.rules.maxQty` is the smallest of the rule, the hard ceiling and
+10. **One size function, no silent cap.** Today `welcome.rules.maxQty` is the smallest of the rule, the hard ceiling and
    `config.txt`'s gate 3 cap, so a lower `maxQty` in `config.txt` cuts a bot's size without a word.
-10. **The feed sends fills by change** from Legion's cursor. Today every feed carries the last 24 hours (at most 1000).
-11. **Copilot is not a lane mode.** It stays for the agent channel as today until the later patch (shared-file rule).
+11. **The feed sends fills by change** from Legion's cursor. Today every feed carries the last 24 hours (at most 1000).
+12. **Copilot is not a lane mode.** It stays for the agent channel as today until the later patch (shared-file rule).
 
 Every other message, file and behaviour of the agent channel stays as `PROTOCOL.md` says, for any agent that is not a
 lane.
@@ -279,14 +292,16 @@ For the module's own review and install card. Each is today's path; the module c
 | the flat time and early close flat | ChartBridge's timers, whatever the runner does |
 | cancel of unfilled entries (disarm, heartbeat loss, expiry) | the trader's own entries only |
 
-## 13. Open questions for Anthony
+## 13. Answered
+
+- **A changed pick file or runtime build** (Anthony 2026-12-16, "Disarm, you re-arm"): the lane is disarmed
+  (`STOP_PICK_CHANGED`, `STOP_RUNTIME_CHANGED`), never held, and Legion alerts (section 5).
+
+## 14. Open questions for Anthony
 
 1. **The roll and "never disarms".** Section 20 of the plan says a blocked roll "never cancels, closes or disarms
    anything"; section 11 item 6 says the bot module disarms its bots when the roll is due. This contract reads the two
-   together: the roll never disarms, the bot module disarms its own lanes at `rollAt`. Is that right?
-2. **A new runtime build between sessions.** Section 5 holds a lane (`GO_RUNTIME`) when the runtime's build differs
-   from the one at the Arm, until Anthony re-arms. Is that wanted, or should a new build of the same contract trade on?
-3. **A changed pick file.** Section 5 holds the lane (`GO_PICK`), with the Arm standing, rather than disarming it. Same
-   question: hold, or disarm?
-4. **`config.txt` `maxQty` below the lane's size.** Section 8 refuses the Arm instead of capping, since the shared gates
+   together: the roll never disarms, the bot module disarms its own lanes at `rollAt`. This reading stands unless
+   Anthony says otherwise.
+2. **`config.txt` `maxQty` below the lane's size.** Section 8 refuses the Arm instead of capping, since the shared gates
    stay as they are. The plan's walk says "config.txt's maxQty does not cap" a bot; is a refusal the meaning?

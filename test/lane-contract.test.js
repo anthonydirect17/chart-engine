@@ -18,7 +18,7 @@ const summary = protocol.slice(protocol.indexOf('### The lane contract (lane/1')
 const STATES = ['empty', 'setting up', 'armed waiting', 'live', 'holding', 'flat time', 'day stopped', 'stood down', 'killed', 'held', 'stopped'];
 const ARM = ['ARM_STRICT', 'LANE_UNKNOWN', 'CONTRACT', 'ARM_KILLED', 'ARM_EXPOSED', 'ARM_STAGE', 'ARM_SEAT', 'ARM_PICK', 'ARM_PICK_SHA', 'ARM_RULES', 'ARM_SIZE', 'ARM_ROLL', 'ARM_SAVE'];
 const GO = ['GO_PICK', 'GO_HOLD', 'GO_SEAT', 'GO_RUNTIME', 'GO_SIZE'];
-const STOP = ['STOP_ANTHONY', 'STOP_KILL', 'STOP_FLAG', 'STOP_RESTART', 'STOP_ROLL', 'STOP_LANE_CHANGE'];
+const STOP = ['STOP_ANTHONY', 'STOP_KILL', 'STOP_FLAG', 'STOP_RESTART', 'STOP_ROLL', 'STOP_LANE_CHANGE', 'STOP_PICK_CHANGED', 'STOP_RUNTIME_CHANGED'];
 
 test('lane/1: the contract file exists, is frozen and says it is not built yet', () => {
   assert.match(contract, /^# The lane contract \(`lane\/1`\)/);
@@ -61,15 +61,39 @@ test('lane/1: an Arm stands until stopped, every bot comes back disarmed, the ro
   assert.match(summary, /`agentHello` and `welcome` gain `contract` \(`lane\/1`\)/);
 });
 
-test('lane/1: the open questions are listed, not decided', () => {
-  const q = contract.slice(contract.indexOf('## 13. Open questions for Anthony'));
-  assert.ok(q.length > 0);
-  assert.strictEqual((q.match(/^\d+\. \*\*/gm) || []).length, 4);
+test('lane/1: a changed pick file or runtime build disarms (Anthony 2026-12-16, "Disarm, you re-arm"), never holds', () => {
+  const s5 = contract.slice(contract.indexOf('## 5. An Arm stands until stopped'), contract.indexOf('## 6. Messages'));
+  const flat = s5.replace(/\s+/g, ' ');
+  assert.ok(flat.includes('**A changed pick or a changed runtime disarms** (Anthony 2026-12-16: "Disarm, you re-arm")'));
+  assert.ok(flat.includes('the lane is disarmed (`STOP_PICK_CHANGED`, `STOP_RUNTIME_CHANGED`), never held, and Legion alerts'));
+  assert.ok(flat.includes('It trades again only after Anthony checks and presses Arm'));
+  assert.ok(flat.includes('checked before each session and at every `agentHello`'));
+  // the held checks no longer hold on a sha or a build: each names the disarm instead
+  assert.match(flat, /- `GO_PICK`: [^-]*sha256 is not the Arm's `pickSha` disarms, `STOP_PICK_CHANGED`/);
+  assert.match(flat, /- `GO_RUNTIME`: [^-]*`build` is not the Arm's `runtime` disarms, `STOP_RUNTIME_CHANGED`/);
+  assert.doesNotMatch(flat, /`GO_PICK`: the pick file is served and its sha256 is still/);
+  // the change list and the summary
+  const s11 = contract.slice(contract.indexOf('## 11. What changes from 0.8.3'), contract.indexOf('## 12.')).replace(/\s+/g, ' ');
+  assert.ok(s11.includes('6. **A changed pick or runtime build disarms** (`STOP_PICK_CHANGED`, `STOP_RUNTIME_CHANGED`) and Legion alerts.'));
+  const nums = contract.slice(contract.indexOf('## 11. What changes from 0.8.3'), contract.indexOf('## 12.')).match(/^\d+(?=\. \*\*)/gm).map(Number);
+  assert.deepStrictEqual(nums, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], 'twelve changes, numbered in order');
+  const sum = summary.replace(/\s+/g, ' ');
+  assert.ok(sum.includes('a pick file or runtime build not the Arm\'s (`STOP_PICK_CHANGED`, `STOP_RUNTIME_CHANGED`; Anthony 2026-12-16, "Disarm, you re-arm": never held, Legion alerts'));
+  assert.doesNotMatch(sum, /runtime's contract and build and the size/);
+});
+
+test('lane/1: the answered and the open questions', () => {
+  const ans = contract.slice(contract.indexOf('## 13. Answered'), contract.indexOf('## 14.'));
+  assert.match(ans, /"Disarm, you re-arm"/);
+  const q = contract.slice(contract.indexOf('## 14. Open questions for Anthony'));
+  assert.ok(contract.indexOf('## 14. Open questions for Anthony') > 0);
+  assert.strictEqual((q.match(/^\d+\. \*\*/gm) || []).length, 2);
+  assert.match(q, /This reading stands unless\s+Anthony says otherwise/);
 });
 
 test('lane/1 and PROTOCOL.md summary: plain hyphens only, nothing private', () => {
   for (const [name, text] of [['LANE_CONTRACT.md', contract], ['the summary', summary]]) {
-    assert.doesNotMatch(text, /[–—]/, name + ': no em or en dashes');
+    assert.doesNotMatch(text, /[\u2013\u2014]/, name + ': no em or en dashes');
     assert.doesNotMatch(text, /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}/, name + ': no e-mail address');
     assert.doesNotMatch(text, /\b(10|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d+\.\d+/, name + ': no private address');
   }

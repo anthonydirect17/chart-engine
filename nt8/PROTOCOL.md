@@ -5795,11 +5795,13 @@ data side, the roll).
   `ARM_PICK_SHA`, `ARM_RULES`, `ARM_SIZE`, `ARM_ROLL`, `ARM_SAVE`). The Arm record keeps the pick, its sha256, the rules'
   sha256, seats and sizes, the stage, ChartBridge's version, the contract and the runtime's build.
 - **An Arm stands until stopped** (replaces Auto ending at 17:00 ET, 0.6.18); before each session ChartBridge re-checks
-  the GO, the holds, the seats, the runtime's contract and build and the size (`GO_PICK`, `GO_HOLD`, `GO_SEAT`,
-  `GO_RUNTIME`, `GO_SIZE`: `held` for that session, the Arm stands). The timers are unchanged: flat by 16:00 at the latest.
+  the GO, the holds, the seats, the runtime's contract and the size (`GO_PICK`, `GO_HOLD`, `GO_SEAT`, `GO_RUNTIME`,
+  `GO_SIZE`: `held` for that session, the Arm stands). The timers are unchanged: flat by 16:00 at the latest.
 - **Disarmed** (`stopped`) by Anthony (`STOP_ANTHONY`), the kill switch (`STOP_KILL`), a flag (`STOP_FLAG`), a restart
-  (`STOP_RESTART`: every bot comes back disarmed; the 0.6.16 restore is not used for a lane), the roll (`STOP_ROLL`) and a
-  change of the lane (`STOP_LANE_CHANGE`).
+  (`STOP_RESTART`: every bot comes back disarmed; the 0.6.16 restore is not used for a lane), the roll (`STOP_ROLL`), a
+  change of the lane (`STOP_LANE_CHANGE`), and a pick file or runtime build not the Arm's (`STOP_PICK_CHANGED`,
+  `STOP_RUNTIME_CHANGED`; Anthony 2026-12-16, "Disarm, you re-arm": never held, Legion alerts, it trades again only
+  after Anthony checks and presses Arm).
 - **The roll**: at the calendar roll's `rollAt` the module disarms each armed lane trading a root of that pair and tells
   Legion; `laneArm` is refused (`ARM_ROLL`) until the roll is made. The roll itself is unchanged and never disarms anyone.
 - **Coded errors**: `reject` gains `code` before `reason`; a shared gate's refusal is `GATE`, a plan check's `PLAN_1` to
