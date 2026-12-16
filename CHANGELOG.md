@@ -33,6 +33,12 @@ order side of the bot channel). The page (1.72.0) is unchanged and works with an
   order path as every agent's; the module adds one refusal in plan check 2 for a lane that may not enter. Every shared file
   but `ChartBridge.cs` (its version and one dispatch line for the lane messages) is the 0.8.3 file byte for byte
   (`test/nt8-record.test.js`). Harness: `nt8/check/LaneHarness.cs`.
+- **The independent review's fixes (of 8181a69)**: a refused Arm leaves the pick and its file exactly as they were (`ARM_OFF`
+  while Flatten and turn off waits, `ARM_APPLY` for a failed apply); the lane guards run under the placement gate and nothing
+  lets a page message past them; the rules in force must be the Arm's (`STOP_LANE_CHANGE`); the watcher decides under the
+  gate and only for the Arm it read; the before-session check also runs from 30 minutes before the open, holding
+  `GO_RUNTIME` with no runtime; a flatten that cannot start is FAILED and an alarm; Legion's acks carry the code; the fills
+  cursor is read from a top-level key only; one group-seat lane in the harness (`nt8/LANE_CONTRACT.md` section 15).
 
 ## ChartBridge 0.8.3 and chart 1.71.0 (2026-12-16): the calendar roll
 

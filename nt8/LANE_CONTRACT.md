@@ -321,6 +321,22 @@ Shapes this text left open, as the build defines them (Bot-Lab's Legion side of 
   to `/agent/<id>` as today. `laneSave` with no `lane` takes the first agent of that line that is no lane, in Shadow, on
   None and flat; with none free it is refused (`LANE_UNKNOWN`). `seats` holds one account or one `group:<id>`.
 - **`laneArm` on an armed lane** is refused (`LANE_ARMED`) before check 4: disarm first, then arm.
+- **Two refusals of the Arm beside the 13** (the review of 8181a69): `ARM_OFF` after check 4, while Flatten and turn off
+  was asked and the lane's program has not ended (Auto would be refused); `ARM_APPLY` when the one step after `ARM_SAVE`
+  (the pick, then Auto) fails: the pick, its file and the lane file are put back exactly as they were, nothing armed.
+- **The page's own messages on a lane** are checked under the agent's placement gate: `agentMode` `auto` or `copilot`,
+  `agentPick` and `agentAccount` are always refused for a lane, and `agentRules` while it is armed (`LANE_ARMED`).
+- **The rules in force are the Arm's**: while armed, a plan is refused and the lane disarmed (`STOP_LANE_CHANGE`, "its
+  rules changed") when the sha256 of the rules in force is not the Arm's `rulesSha`.
+- **The before-session check runs twice a session**: at the first look (the close before it, Friday 17:00 for a Monday)
+  and again from 30 minutes before its open. At that second check no runtime connected holds the lane (`GO_RUNTIME`); a
+  `lane/1` hello before the open releases that hold. A runner whose hello names no common contract holds an armed lane
+  `GO_RUNTIME` for the session.
+- **Stop all automation** turns the kill switch on first (as 0.6.17), so a lane it stops reports `killed` and
+  `STOP_KILL`, not `STOP_ANTHONY`; Flatten and turn off and Stop new trades report `STOP_ANTHONY`.
+- **`ARM_EXPOSED` right after a cancel**: the owner lock of a cancelled entry clears at the agent's next pass (about 2 s,
+  fail closed); Legion retries an Arm refused with `ARM_EXPOSED` once, after a pass.
+- **Legion's acks** carry the reject's `code` beside `ok` and `text`.
 - **The feed's lane row**: `seats` is `{"count": n, "groups": [group ids]}` (an account seat: `"groups": []`); the row also
   carries `rulesSha` and `sizes`, per root each seat's size in seat order (one account: one; a group: its members in the
   groups message's order), null while disarmed; never an account's name. The feed also carries `laneAlerts`: one
@@ -329,7 +345,7 @@ Shapes this text left open, as the build defines them (Bot-Lab's Legion side of 
   from an earlier run is always below this run's base. The feed carries `fillsFrom` (the cursor it used, or null) and
   `fillsTo` (the id of the last fill it carries, or the cursor). Legion acknowledges with its answer: in a commands answer
   (first line `legion.commands/1`, with or without commands) a line `#fillsFrom<TAB><id>`, which an older ChartBridge skips
-  (it is no command id); in a JSON answer a top-level `"fillsFrom": <id>`. With a cursor of this run the feed carries only
+  (it is no command id); in a JSON answer a top-level `"fillsFrom": <id>` (a key of a nested object is never read). With a cursor of this run the feed carries only
   the fills after it, in the order they came; with no cursor (a Legion that sends none) or one from another run, the last
   24 hours as before. An answer with no cursor leaves the last one in force.
 - **Not built in 0.9.0:** the `GATE` and `PLAN_1` to `PLAN_12` codes on the agent channel's `reject` (plan refusals keep their

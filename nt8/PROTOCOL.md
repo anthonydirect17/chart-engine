@@ -5806,7 +5806,8 @@ data side, the roll).
 - **The roll**: at the calendar roll's `rollAt` the module disarms each armed lane trading a root of that pair and tells
   Legion; `laneArm` is refused (`ARM_ROLL`) until the roll is made. The roll itself is unchanged and never disarms anyone.
 - **Coded errors**: `reject` gains `code` before `reason`; a shared gate's refusal is `GATE`, a plan check's `PLAN_1` to
-  `PLAN_12`. Nothing matches English text.
+  `PLAN_12`. Nothing matches English text. As built in 0.9.0: the lane messages, `CONTRACT` and Legion's acks carry codes;
+  `GATE` and `PLAN_1` to `PLAN_12` are not built yet (plan refusals keep their words; contract section 15).
 - **The handshake**: `agentHello` and `welcome` gain `contract` (`lane/1`); no common contract is `CONTRACT` and the
   connection closes; a runner without the key is served as today and never trades a lane.
 - **One size function**: the hard ceiling, then the firm's maximum, then the lane's rule; a shared gate that would cut it

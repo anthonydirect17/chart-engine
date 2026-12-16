@@ -147,7 +147,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         // One command: its type from the fixed list, its cid the command's id (any cid it carries is refused), through the page's own handler.
         public static void Run(string id, string msg)
         {
-            string type = ChartBridgeClient.TypeOf(msg), text = null;
+            string type = ChartBridgeClient.TypeOf(msg), text = null, ackCode = null;
             bool ok = false;
             try
             {
@@ -174,16 +174,17 @@ namespace NinjaTrader.NinjaScript.AddOns
                             else ChartBridgeAgents.OnPageMessage(page, type, full);
                         }
                         finally { RunningPage = null; page.Close(); }
-                        string reject = null, status = null;
+                        string reject = null, status = null, code = null;
                         lock (got)
                             foreach (string j in got)
                             {
                                 string t = ChartBridgeClient.TypeOf(j);
-                                if (t == "reject" && reject == null) reject = Member(j, "reason") ?? "refused";
+                                if (t == "reject" && reject == null) { reject = Member(j, "reason") ?? "refused"; code = Member(j, "code"); }   // 0.9.0: its code too (lane/1 section 10)
                                 else if (t == "status" && j.IndexOf(CbJson.Str(id), StringComparison.Ordinal) >= 0) status = Member(j, "text");
                             }
                         ok = AckOk(reject, status);
                         text = reject ?? status ?? "done";
+                        ackCode = code;
                     }
                 }
             }
@@ -191,7 +192,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             ChartBridgeServer.Log("Legion command " + id + " (" + (type ?? "?") + "): " + (ok ? "done" : "refused") + ": " + text);
             lock (Acks)
             {
-                Acks.Add("{\"id\":" + CbJson.Str(id) + ",\"type\":" + (type == null ? "null" : CbJson.Str(type)) + ",\"ok\":" + (ok ? "true" : "false") + ",\"text\":" + CbJson.Str(text ?? "") + ",\"at\":" + NowMs().ToString("0", CultureInfo.InvariantCulture) + "}");
+                Acks.Add("{\"id\":" + CbJson.Str(id) + ",\"type\":" + (type == null ? "null" : CbJson.Str(type)) + ",\"ok\":" + (ok ? "true" : "false") + (ackCode != null ? ",\"code\":" + CbJson.Str(ackCode) : "") + ",\"text\":" + CbJson.Str(text ?? "") + ",\"at\":" + NowMs().ToString("0", CultureInfo.InvariantCulture) + "}");
                 if (Acks.Count > MaxAcks) Acks.RemoveRange(0, Acks.Count - MaxAcks);
             }
         }
@@ -265,7 +266,6 @@ namespace NinjaTrader.NinjaScript.AddOns
         // Legion's cursor from its answer: a line "#fillsFrom<TAB><id>" in a commands answer (an older ChartBridge skips it: not a
         // command id), or a top-level "fillsFrom":<id> in a JSON answer. No cursor in an answer leaves the last one as it was.
         private static readonly System.Text.RegularExpressions.Regex CursorLineRx = new System.Text.RegularExpressions.Regex("^#fillsFrom\t([0-9]{1,16})$");
-        private static readonly System.Text.RegularExpressions.Regex CursorJsonRx = new System.Text.RegularExpressions.Regex("^\\s*\\{(?:.*,)?\\s*\"fillsFrom\"\\s*:\\s*([0-9]{1,16})\\s*[,}]");
         public static void TakeCursor(string answer)
         {
             if (string.IsNullOrEmpty(answer)) return;
@@ -273,7 +273,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             string got = null;
             string[] lines = answer.Replace("\r", "").Split('\n');
             if (lines[0].Trim() == CommandsHead) { foreach (string l in lines) { System.Text.RegularExpressions.Match lm = CursorLineRx.Match(l.Trim()); if (lm.Success) got = lm.Groups[1].Value; } }
-            else { System.Text.RegularExpressions.Match jm = CursorJsonRx.Match(answer); if (jm.Success) got = jm.Groups[1].Value; }
+            else { string raw = ChartBridgeRoster.JsonMember(answer, "fillsFrom"); if (raw != null && System.Text.RegularExpressions.Regex.IsMatch(raw, "^[0-9]{1,16}$")) got = raw; }   // a top-level key only
             if (got != null && double.TryParse(got, NumberStyles.Integer, CultureInfo.InvariantCulture, out v)) lock (Fills) fillsCursor = v;
         }
         public static string QuotesJson()

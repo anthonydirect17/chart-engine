@@ -129,13 +129,19 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
             return x;
         }
+        private static readonly object SaveLock = new object();   // one lane file write at a time (the review of 8181a69)
         internal static string Save(ChartBridgeLane l)
         {
             Func<string> f = SaveFaultForCheck;
             string fault = f != null ? f() : null;
             if (fault != null) return fault;
-            try { ChartBridgeAgent.WriteWhole(PathOf(l.Id), FileLines(l)); return null; }
-            catch (Exception ex) { return ex.GetType().Name + ": " + ex.Message; }
+            lock (SaveLock)
+            {
+                List<string> lines;
+                lock (Sync) lines = FileLines(l);
+                try { ChartBridgeAgent.WriteWhole(PathOf(l.Id), lines); return null; }
+                catch (Exception ex) { return ex.GetType().Name + ": " + ex.Message; }
+            }
         }
         private static readonly Regex SeatRx = new Regex("^(group:g[1-9][0-9]{0,8}|[A-Za-z0-9][A-Za-z0-9 ._@#-]{0,79})$");
         private static readonly Regex HexRx = new Regex("^[0-9a-f]{64}$");
@@ -373,7 +379,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 string why;
                 Dictionary<string, ChartBridgeAgent.Val> d = ParseStrict(type, text, out seats, out why);
                 if (d == null) { Reject(client, cid, "ARM_STRICT", type + " refused: " + why); return; }
-                if (type != "laneDisarm" && !ChartBridgeAgents.RateOk(client.Actions)) { Reject(client, cid, "ARM_STRICT", "too many order actions (more than " + ChartBridgeAgents.MaxActionsPerSecond + " a second)"); return; }
+                if (type != "laneDisarm" && type != "laneDemote" && !ChartBridgeAgents.RateOk(client.Actions)) { Reject(client, cid, "ARM_STRICT", "too many order actions (more than " + ChartBridgeAgents.MaxActionsPerSecond + " a second)"); return; }
                 string by = client.Id <= -1000000 ? (cid ?? "legion") : "page";   // a Legion command runs as a page of its own with a negative id
                 if (type == "laneArm") { OnArm(client, cid, d, seats, by); return; }
                 if (type == "laneSave") { OnSave(client, cid, d, seats); return; }
@@ -504,9 +510,8 @@ namespace NinjaTrader.NinjaScript.AddOns
     // ---------------------------------------------------------------- the agent side of a lane (its private state, under its gates)
     public sealed partial class ChartBridgeAgent
     {
-        private bool laneApplying;      // the Arm's own pick and Auto, and laneSave's own account change: the lane guards let them through
         private string helloContract;   // the contract this connection's agentHello chose (lane/1), or null: a runner before lane/1
-        private string laneDisarmWhy;   // set by a disarm in progress, so the watcher never names a second cause
+        internal static string ApplyFaultForCheck;   // the harness: a lane id whose Arm fails after its pick is set (unused in NinjaTrader)
 
         internal ChartBridgeLane LaneNow() { return ChartBridgeLanes.Get(Id); }
         internal bool IsLaneAgent() { return ChartBridgeLanes.IsLane(Id); }
@@ -514,11 +519,12 @@ namespace NinjaTrader.NinjaScript.AddOns
         internal bool FreeForLane() { string m; lock (Sync) m = mode; return m == "shadow" && NoneNow() && !Exposed(); }
 
         // A refusal for the agent's own page messages on a lane (null: it may go): Auto and Copilot only by laneArm, the pick only by the
-        // Arm, the account only by laneSave, the rules not while armed.
+        // Arm, the account only by laneSave, the rules not while armed. Called by the page setters UNDER the placement gate (the review
+        // of 8181a69, B2): the lane's own steps call the Locked setters directly and never pass here.
         internal string LaneGuard(string type, Dictionary<string, Val> d)
         {
             ChartBridgeLane l = LaneNow();
-            if (l == null || laneApplying) return null;
+            if (l == null) return null;
             bool armed;
             lock (ChartBridgeLanes.Sync) armed = l.Arm != null;
             if (type == "agentMode")
@@ -539,6 +545,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             lock (PlaceGate)
             {
+                if (fresh && (IsLaneAgent() || !FreeForLane())) return "LANE_UNKNOWN agent " + Id + " is no longer free for a new lane: send laneSave again";   // re-checked under the gate
                 ChartBridgeLane l = fresh ? new ChartBridgeLane { Id = Id } : LaneNow();
                 if (l == null) return "LANE_UNKNOWN there is no lane " + Id;
                 bool armed;
@@ -558,9 +565,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 {
                     Dictionary<string, Val> ad = new Dictionary<string, Val>();
                     if (seat.StartsWith("group:", StringComparison.Ordinal)) ad["group"] = new Val { K = 's', T = seat.Substring(6) }; else ad["account"] = new Val { K = 's', T = seat };
-                    laneApplying = true;
-                    string w;
-                    try { w = SetAccountLocked(ad); } finally { laneApplying = false; }
+                    string w = SetAccountLocked(ad);
                     if (w != null) return "ARM_SEAT " + w;
                 }
                 lock (ChartBridgeLanes.Sync) { l.Stage = stage; l.Seat = seat; }
@@ -572,8 +577,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     {
                         Dictionary<string, Val> back = new Dictionary<string, Val>();
                         if (key.StartsWith("group:", StringComparison.Ordinal)) back["group"] = new Val { K = 's', T = key.Substring(6) }; else back["account"] = ChartBridgeBranches.IsNone(key) ? new Val { K = 'z' } : new Val { K = 's', T = key };
-                        laneApplying = true;
-                        try { SetAccountLocked(back); } finally { laneApplying = false; }
+                        SetAccountLocked(back);
                     }
                     return "ARM_SAVE " + ChartBridgeLanes.FileName(Id) + " could not be written (" + err + "): nothing changed";
                 }
@@ -617,6 +621,10 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (armedNow) { code = "LANE_ARMED"; said = "lane " + Id + " is armed already: disarm it first (Stop), then arm"; return null; }
                 // 4. ARM_KILLED
                 if (Killed) { code = "ARM_KILLED"; said = "lane " + Id + "'s kill switch is on: release it first"; return null; }
+                // after 4 (the review of 8181a69, B1): Flatten and turn off was asked and its program has not ended (Auto would be refused)
+                bool off;
+                lock (Sync) off = offAsked;
+                if (off) { code = "ARM_OFF"; said = "Flatten and turn off was asked for lane " + Id + " and its program has not ended: press Off, then On, then arm"; return null; }
                 // 5. ARM_EXPOSED: no position, working order or open proposal of the lane on any seat
                 bool seatBusy = false;
                 foreach (string m in seats.SelectMany(ChartBridgeLanes.Members)) { Account acct = FindAccount(m); if (acct != null && !ChartBridgeBranches.Idle(acct)) seatBusy = true; }
@@ -674,33 +682,44 @@ namespace NinjaTrader.NinjaScript.AddOns
                     return null;
                 }
                 // then, as one step under the placement gate: rules set (they are), pick set, mode auto
-                string was;
-                lock (Sync) was = pick;
-                string pw = null, mw = null;
-                laneApplying = true;
-                try
+                // the review of 8181a69, B1: the agent's pick as it is now (never the Arm's), its file's lines, for an all or nothing rollback
+                string was = PickNow();
+                string[] pickFileWas = null;
+                bool pickFileThere;
+                try { pickFileThere = File.Exists(PickFile); if (pickFileThere) pickFileWas = File.ReadAllLines(PickFile); } catch (Exception) { pickFileThere = true; }
+                string pw = SetPickLocked(pick, null), mw = null;
+                if (pw == null)
                 {
-                    pw = SetPickLocked(pick, null);
-                    if (pw == null)
+                    if (ApplyFaultForCheck == Id) mw = "a fault made by the harness";
+                    else
                     {
                         Dictionary<string, Val> md = new Dictionary<string, Val> { { "mode", new Val { K = 's', T = "auto" } }, { "pick", new Val { K = 's', T = pick } }, { "pickSha", new Val { K = 's', T = pickSha } } };
                         mw = SetModeLocked(md, pick, fileSha, null);
                     }
                 }
-                finally { laneApplying = false; }
                 if (pw != null || mw != null)
                 {
-                    // all or nothing: the pick as it was, the file as it was, nothing armed
-                    laneApplying = true;
-                    try { if (PickNow() != was) SetPickLocked(was, null); } finally { laneApplying = false; }
+                    // all or nothing: the pick and its file as they were, the lane file as it was, nothing armed
+                    string back = null;
+                    if (PickNow() != was)
+                    {
+                        back = SetPickLocked(was, null);
+                        try
+                        {
+                            if (pickFileWas != null) { File.WriteAllLines(PickFile, pickFileWas); if (File.Exists(ChartBridgeFiles.BackupOf(PickFile))) File.Delete(ChartBridgeFiles.BackupOf(PickFile)); }
+                            else if (!pickFileThere) { if (File.Exists(PickFile)) File.Delete(PickFile); if (File.Exists(ChartBridgeFiles.BackupOf(PickFile))) File.Delete(ChartBridgeFiles.BackupOf(PickFile)); }
+                        }
+                        catch (Exception ex) { back = back ?? ex.Message; }
+                    }
                     lock (ChartBridgeLanes.Sync) { l.Arm = null; l.Pick = oldPick; l.PickSha = oldSha; l.StopCode = oldStop; l.StopWhy = oldStopWhy; }
-                    ChartBridgeLanes.Save(l);
-                    code = "ARM_SEAT"; said = "the Arm could not be applied: " + (pw ?? mw) + "; nothing armed";
+                    string se = ChartBridgeLanes.Save(l);
+                    code = "ARM_APPLY"; said = "the Arm could not be applied: " + (pw ?? mw) + "; nothing armed" +
+                                               (back != null || se != null ? "; BUT the rollback FAILED (" + (back ?? se) + "): check agent-" + Id + "-pick.txt and " + ChartBridgeLanes.FileName(Id) : "");
+                    if (back != null || se != null) ChartBridgeOrders.AgentAlarm("lane " + Id + ": " + said);
                     return null;
                 }
                 string session = ChartBridgeBranches.DueDay(et);
-                lock (ChartBridgeLanes.Sync) { l.StopCode = null; l.StopWhy = null; l.HeldCode = null; l.HeldWhy = null; l.HeldSession = null; l.CheckedSession = LaneSession(et); l.ArmedFor = l.CheckedSession; }
-                lock (Sync) laneDisarmWhy = null;
+                lock (ChartBridgeLanes.Sync) { l.StopCode = null; l.StopWhy = null; l.HeldCode = null; l.HeldWhy = null; l.HeldSession = null; l.CheckedSession = LaneCheckKey(et); l.ArmedFor = LaneSession(et); }
                 said = pick + " on " + ChartBridgeLanes.SeatWords(l.Seat) + " (" + stage + "), " + members.Count + " seat" + (members.Count == 1 ? "" : "s") + "; it stands until stopped (session " + session + ")";
                 Log("lane " + Id + " armed: " + said); AgentLog("armed: " + said);
                 LaneState();
@@ -729,6 +748,12 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         // The session a lane's before-session check is for: the session that runs now, or the next one in a break.
         internal static string LaneSession(DateTime et) { return ChartBridgeRollPair.Day(ChartBridgeRollPair.LiveSession(et)); }
+        // The review of 8181a69 (should fix 4): the check runs twice a session, at the first look (the close before it, Friday 17:00 for
+        // Monday) and again from 30 minutes before its open, so a pick or a seat that changed over a weekend is caught by the open.
+        internal static bool NearOpen(DateTime et) { DateTime s = ChartBridgeRollPair.LiveSession(et); return et >= ChartBridgeRollPair.OpenOf(s).AddMinutes(-30); }
+        internal static string LaneCheckKey(DateTime et) { return LaneSession(et) + (NearOpen(et) ? "|open" : "|early"); }
+        // The sha256 of the rules in force (the Arm's rulesSha is of the same text).
+        private string RulesShaNow() { return ChartBridgeLanes.Sha256(RulesText(RulesNow())); }
 
         // ---------------------------------------------------------- disarm (section 5): stopped, Shadow, unfilled entries cancelled
         internal string LaneDisarm(string code, string why, bool flatten)
@@ -737,13 +762,13 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (l == null) return "there is no lane " + Id;
             int cancelled = 0, roots = 0;
             bool wasArmed;
+            string flatErr = null;
             lock (PlaceGate)
             {
                 string old;
                 lock (ChartBridgeLanes.Sync) wasArmed = l.Arm != null;
                 lock (Sync)
                 {
-                    laneDisarmWhy = code;
                     old = mode;
                     if (mode == "auto") { mode = "shadow"; autoDay = null; autoPick = null; autoPickSha = null; }
                 }
@@ -751,13 +776,15 @@ namespace NinjaTrader.NinjaScript.AddOns
                 lock (ChartBridgeLanes.Sync) { l.Arm = null; l.StopCode = code; l.StopWhy = why; l.StopSince = Now(); l.HeldCode = null; l.HeldWhy = null; l.ArmedFor = null; }
                 string err = ChartBridgeLanes.Save(l);
                 if (err != null) Log("lane " + Id + ": its Arm record could not be cleared from " + ChartBridgeLanes.FileName(Id) + " (" + err + "): it is disarmed all the same, and comes back disarmed after a restart");
-                if (flatten) { try { roots = StartFlatten("lane " + Id + " disarmed with its flatten", false, null, false, true); } catch (Exception ex) { Log("lane " + Id + ": its flatten could NOT be started (" + ex.Message + "): act in NinjaTrader now"); } }
+                if (flatten) { try { roots = StartFlatten("lane " + Id + " disarmed with its flatten", false, null, false, true); } catch (Exception ex) { flatErr = ex.Message; } }
                 if (old == "auto") { ToAgent(WelcomeJson()); }
             }
+            // the review of 8181a69 (should fix 2): a flatten that could not start is FAILED and an alarm, as Flatten and turn off says it
             string said = (wasArmed ? "disarmed" : "not armed; stopped") + " (" + code + "): " + why + "; " + cancelled + " unfilled entr" + (cancelled == 1 ? "y" : "ies") + " cancelled" +
-                          (flatten ? (roots > 0 ? "; flattening what it owns" : "; nothing of its own to flatten") : "; a position keeps its stop and target");
+                          (!flatten ? "; a position keeps its stop and target" : flatErr != null ? "; its flatten FAILED to start (" + flatErr + "): act in NinjaTrader now" : roots > 0 ? "; flattening what it owns" : "; nothing of its own to flatten");
             Log("lane " + Id + ": " + said); AgentLog(said);
-            ToPages(StatusJson("warn", "Lane " + Id + ": " + said));
+            ToPages(StatusJson(flatErr != null ? "error" : "warn", "Lane " + Id + ": " + said));
+            if (flatErr != null) ChartBridgeOrders.AgentAlarm("Lane " + Id + ": " + said);
             ChartBridgeLanes.Alert(Id, code, why);
             LaneState();
             Notify();
@@ -765,94 +792,126 @@ namespace NinjaTrader.NinjaScript.AddOns
         }
 
         // ---------------------------------------------------------- every pass (the agent's Check): the watcher
+        // The review of 8181a69 (should fix 1): decided under the placement gate (an Arm holds it from its first check to Auto), and only
+        // for the Arm record read before it, so a pass never disarms an Arm half made.
         internal void LaneCheck(double now)
         {
             ChartBridgeLane l = LaneNow();
             if (l == null) return;
-            bool armed;
-            lock (ChartBridgeLanes.Sync) armed = l.Arm != null;
-            if (armed)
+            ChartBridgeLaneArm a;
+            lock (ChartBridgeLanes.Sync) a = l.Arm;
+            if (a != null)
             {
-                string m; bool k;
-                lock (Sync) { m = mode; k = killed; }
-                if (k) { LaneDisarm("STOP_KILL", "its kill switch went on", false); return; }
-                if (m != "auto") { LaneDisarm("STOP_ANTHONY", "its mode was set to " + m + " (Stop new trades, Stop all automation, Flatten and turn off, or the page)", false); return; }
-                // the roll at rollAt: every armed lane whose pick trades a root of the pair
                 DateTime et = NowEt();
-                foreach (string root in RulesNow().Roots)
+                lock (PlaceGate)
                 {
-                    string due = ChartBridgeLanes.RollDue(root, et);
-                    if (due != null) { LaneDisarm("STOP_ROLL", due + ": re-arm after the roll", false); return; }
+                    lock (ChartBridgeLanes.Sync) if (!object.ReferenceEquals(l.Arm, a)) { a = null; }
+                    if (a != null)
+                    {
+                        string code = null, why = null;
+                        string m; bool k;
+                        lock (Sync) { m = mode; k = killed; }
+                        if (k) { code = "STOP_KILL"; why = "its kill switch went on"; }
+                        else if (m != "auto") { code = "STOP_ANTHONY"; why = "its mode was set to " + m + " (Stop new trades, Flatten and turn off, or the page)"; }
+                        if (code == null)
+                            foreach (string root in RulesNow().Roots)
+                            {
+                                string due = ChartBridgeLanes.RollDue(root, et);   // the roll at rollAt: every armed lane whose pick trades a root of the pair
+                                if (due != null) { code = "STOP_ROLL"; why = due + ": re-arm after the roll"; break; }
+                            }
+                        if (code == null)
+                        {
+                            // its stage or seats changed (a member left or joined on the lane rule, a group's Type changed)
+                            List<string> now2 = ChartBridgeLanes.Members(l.Seat);
+                            HashSet<string> had = new HashSet<string>(a.Sizes.Select(z => z[0]), StringComparer.OrdinalIgnoreCase);
+                            if (KeyNow() != l.Seat || !had.SetEquals(now2) || now2.Any(x => ChartBridgeLanes.StageOf(l.Seat, x) != a.Stage)) { code = "STOP_LANE_CHANGE"; why = "its seats or their stage changed since the Arm"; }
+                            else if (RulesShaNow() != a.RulesSha) { code = "STOP_LANE_CHANGE"; why = "its rules changed since the Arm (their sha256 is not the Arm's rulesSha)"; }   // the review of 8181a69, B2
+                        }
+                        if (code != null) { LaneDisarm(code, why, false); return; }
+                    }
                 }
-                // its stage or seats changed (a member left or joined on the lane rule, a group's Type changed)
-                ChartBridgeLaneArm a;
-                lock (ChartBridgeLanes.Sync) a = l.Arm;
-                if (a == null) return;
-                List<string> now2 = ChartBridgeLanes.Members(l.Seat);
-                HashSet<string> had = new HashSet<string>(a.Sizes.Select(z => z[0]), StringComparer.OrdinalIgnoreCase);
-                if (KeyNow() != l.Seat || !had.SetEquals(now2) || now2.Any(x => ChartBridgeLanes.StageOf(l.Seat, x) != a.Stage))
-                { LaneDisarm("STOP_LANE_CHANGE", "its seats or their stage changed since the Arm", false); return; }
-                LaneSessionCheck(l, et);
+                if (a != null) LaneSessionCheck(l, a, et);
             }
             LaneState();
         }
 
-        // The before-session check: once a session, in the 17:00 to 18:00 break for the next one, or at the first look after a late
-        // start. A failed check holds the lane for that session (the Arm stands); a changed pick or runtime build disarms.
-        private void LaneSessionCheck(ChartBridgeLane l, DateTime et)
+        // The before-session check: in the break at the first look (or after a late start), and again from 30 minutes before the open.
+        // A failed check holds the lane for that session (the Arm stands); a changed pick or runtime build disarms. The pick file is read
+        // outside the placement gate (its 2 s limit); the result is applied under it, and only to the Arm it was read for.
+        private void LaneSessionCheck(ChartBridgeLane l, ChartBridgeLaneArm a, DateTime et)
         {
-            string session = LaneSession(et);
-            lock (ChartBridgeLanes.Sync) if (l.CheckedSession == session) return;
-            ChartBridgeLaneArm a;
-            lock (ChartBridgeLanes.Sync) a = l.Arm;
-            if (a == null) return;
+            string key = LaneCheckKey(et), session = LaneSession(et);
+            bool atOpen = NearOpen(et);
+            lock (ChartBridgeLanes.Sync) if (l.CheckedSession == key) return;
             string sha, bad = ChartBridgeRoster.PickCheckTimed(a.Pick, out sha);
-            if (bad == null && sha != a.PickSha) { LaneDisarm("STOP_PICK_CHANGED", a.Pick + " changed since the Arm (its sha256 is not the Arm's): check it and arm again", false); return; }
             string code = null, why = null;
-            if (bad != null) { code = "GO_PICK"; why = a.Pick + " cannot be read now: " + bad; }
-            if (code == null)
+            lock (PlaceGate)
             {
-                string fb;
-                lock (ChartBridgeLanes.Sync) fb = l.FileBroken;
-                string sd = fb ?? StandDown();
-                if (sd != null || Killed) { code = "GO_HOLD"; why = Killed ? "its kill switch is on" : sd; }
-            }
-            if (code == null) { string sw = SeatsProblem(l.Seat, ChartBridgeLanes.Members(l.Seat)); if (sw != null) { code = "GO_SEAT"; why = sw; } }
-            if (code == null)
-            {
-                string hc, hb;
-                lock (Sync) { hc = client != null && helloed ? (helloContract ?? "") : null; hb = build; }
-                if (hc != null && hc != ChartBridgeLanes.Contract) { code = "GO_RUNTIME"; why = "its runtime is connected without the lane/1 contract (a runner before lane/1 never trades a lane)"; }
-                else if (hc != null && a.Runtime != null && hb != a.Runtime) { LaneDisarm("STOP_RUNTIME_CHANGED", "its runtime's build is " + hb + ", not the Arm's " + a.Runtime + ": check it and arm again", false); return; }
-            }
-            if (code == null)
-            {
-                Rules r = RulesNow();
-                foreach (string[] z in a.Sizes)
+                lock (ChartBridgeLanes.Sync) if (!object.ReferenceEquals(l.Arm, a)) return;
+                if (bad == null && sha != a.PickSha) { LaneDisarm("STOP_PICK_CHANGED", a.Pick + " changed since the Arm (its sha256 is not the Arm's): check it and arm again", false); return; }
+                if (bad != null) { code = "GO_PICK"; why = a.Pick + " cannot be read now: " + bad; }
+                if (code == null)
                 {
-                    string cut;
-                    int n = ChartBridgeLanes.SizeFor(Id, z[0], z[1], r.QtyFor(z[1]), out cut);
-                    if (n < 1 || cut != null) { code = "GO_SIZE"; why = cut ?? "the size function gives a seat 0 contracts of " + z[1]; break; }
+                    string fb;
+                    lock (ChartBridgeLanes.Sync) fb = l.FileBroken;
+                    string sd = fb ?? StandDown();
+                    if (sd != null || Killed) { code = "GO_HOLD"; why = Killed ? "its kill switch is on" : sd; }
                 }
-            }
-            lock (ChartBridgeLanes.Sync)
-            {
-                l.CheckedSession = session;
-                if (code == null) { l.ArmedFor = session; l.HeldCode = null; l.HeldWhy = null; l.HeldSession = null; }
-                else { l.ArmedFor = null; l.HeldCode = code; l.HeldWhy = why; l.HeldSession = session; l.HeldSince = Now(); }
+                if (code == null) { string sw = SeatsProblem(l.Seat, ChartBridgeLanes.Members(l.Seat)); if (sw != null) { code = "GO_SEAT"; why = sw; } }
+                if (code == null)
+                {
+                    string hc, hb;
+                    lock (Sync) { hc = client != null && helloed ? (helloContract ?? "") : null; hb = build; }
+                    if (hc != null && hc != ChartBridgeLanes.Contract) { code = "GO_RUNTIME"; why = "its runtime is connected without the lane/1 contract (a runner before lane/1 never trades a lane)"; }
+                    else if (hc != null && a.Runtime != null && hb != a.Runtime) { LaneDisarm("STOP_RUNTIME_CHANGED", "its runtime's build is " + hb + ", not the Arm's " + a.Runtime + ": check it and arm again", false); return; }
+                    // the review of 8181a69 (should fix 5): "connected and ready by the open": none connected at the check near the open holds;
+                    // a lane/1 runtime that says hello before the open releases that hold (LaneHello)
+                    else if (hc == null && atOpen) { code = "GO_RUNTIME"; why = "no runtime is connected and ready (agentHello with contract lane/1) for the open"; }
+                }
+                if (code == null)
+                {
+                    Rules r = RulesNow();
+                    foreach (string[] z in a.Sizes)
+                    {
+                        string cut;
+                        int n = ChartBridgeLanes.SizeFor(Id, z[0], z[1], r.QtyFor(z[1]), out cut);
+                        if (n < 1 || cut != null) { code = "GO_SIZE"; why = cut ?? "the size function gives a seat 0 contracts of " + z[1]; break; }
+                    }
+                }
+                lock (ChartBridgeLanes.Sync)
+                {
+                    l.CheckedSession = key;
+                    if (code == null) { l.ArmedFor = session; l.HeldCode = null; l.HeldWhy = null; l.HeldSession = null; }
+                    else { l.ArmedFor = null; l.HeldCode = code; l.HeldWhy = why; l.HeldSession = session; l.HeldSince = Now(); }
+                }
+                if (code != null) CancelUnfilled("lane " + Id + " held (" + code + ")");
             }
             if (code != null)
             {
                 string t = "lane " + Id + " held for the session of " + session + " (" + code + "): " + why + "; the Arm stands and is checked again before the next session";
                 Log(t); AgentLog(t); ChartBridgeLanes.Alert(Id, code, why);
-                CancelUnfilled("lane " + Id + " held (" + code + ")");
             }
             else { string t = "lane " + Id + " armed for the session of " + session; Log(t); AgentLog(t); }
             Notify();
         }
 
+        // A runner whose agentHello names no common contract (section 7): an armed lane is held GO_RUNTIME for the session.
+        internal void LaneContractRefused(string why)
+        {
+            ChartBridgeLane l = LaneNow();
+            if (l == null) return;
+            string session = LaneSession(NowEt());
+            bool armed;
+            lock (ChartBridgeLanes.Sync)
+            {
+                armed = l.Arm != null;
+                if (armed) { l.ArmedFor = null; l.HeldCode = "GO_RUNTIME"; l.HeldWhy = "its runner's agentHello named no contract of this ChartBridge (" + why + ")"; l.HeldSession = session; l.HeldSince = Now(); }
+            }
+            if (armed) ChartBridgeLanes.Alert(Id, "GO_RUNTIME", "its runner speaks no contract of this ChartBridge");
+        }
+
         // At every agentHello of the lane's runtime: a changed runtime build or pick file disarms (section 5). A runtime of an Arm
-        // made while none was connected is recorded at its first lane/1 hello.
+        // made while none was connected is recorded at its first lane/1 hello. A lane/1 hello before the open releases a GO_RUNTIME hold.
         private void LaneHello(string bd)
         {
             ChartBridgeLane l = LaneNow();
@@ -861,16 +920,22 @@ namespace NinjaTrader.NinjaScript.AddOns
             lock (ChartBridgeLanes.Sync) a = l.Arm;
             if (a == null) return;
             string sha, bad = ChartBridgeRoster.PickCheckTimed(a.Pick, out sha);
-            if (bad == null && sha != a.PickSha) { LaneDisarm("STOP_PICK_CHANGED", a.Pick + " changed since the Arm (its sha256 is not the Arm's): check it and arm again", false); return; }
-            if (HelloContract() != ChartBridgeLanes.Contract) return;   // a runner before lane/1: held (GO_RUNTIME), never trading the lane
-            if (a.Runtime == null)
+            lock (PlaceGate)
             {
-                lock (ChartBridgeLanes.Sync) if (l.Arm != null) l.Arm.Runtime = bd;
+                lock (ChartBridgeLanes.Sync) if (!object.ReferenceEquals(l.Arm, a)) return;
+                if (bad == null && sha != a.PickSha) { LaneDisarm("STOP_PICK_CHANGED", a.Pick + " changed since the Arm (its sha256 is not the Arm's): check it and arm again", false); return; }
+                if (HelloContract() != ChartBridgeLanes.Contract) return;   // a runner before lane/1: held (GO_RUNTIME), never trading the lane
+                if (a.Runtime != null && bd != a.Runtime) { LaneDisarm("STOP_RUNTIME_CHANGED", "its runtime's build is " + bd + ", not the Arm's " + a.Runtime + ": check it and arm again", false); return; }
+                DateTime et = NowEt();
+                lock (ChartBridgeLanes.Sync)
+                {
+                    if (a.Runtime == null) a.Runtime = bd;
+                    if (l.HeldCode == "GO_RUNTIME" && l.HeldSession == LaneSession(et) && et < ChartBridgeRollPair.OpenOf(ChartBridgeRollPair.LiveSession(et)))
+                    { l.HeldCode = null; l.HeldWhy = null; l.HeldSession = null; l.CheckedSession = null; }   // checked again at the next pass
+                }
                 string err = ChartBridgeLanes.Save(l);
                 if (err != null) Log("lane " + Id + ": its runtime's build could not be written to " + ChartBridgeLanes.FileName(Id) + " (" + err + ")");
-                return;
             }
-            if (bd != a.Runtime) LaneDisarm("STOP_RUNTIME_CHANGED", "its runtime's build is " + bd + ", not the Arm's " + a.Runtime + ": check it and arm again", false);
         }
 
         // The refusal a lane's plan meets in plan check 2 (null: it may enter): an armed lane enters only once the before-session check
@@ -887,6 +952,9 @@ namespace NinjaTrader.NinjaScript.AddOns
             string session = LaneSession(NowEt());
             if (hc != null && hs == session) return hc + ": lane " + Id + " is held for this session: " + hw;
             if (HelloContract() != ChartBridgeLanes.Contract) return "GO_RUNTIME: lane " + Id + "'s runtime did not say contract lane/1 in its agentHello: a runner before lane/1 never trades a lane";
+            ChartBridgeLaneArm arm;
+            lock (ChartBridgeLanes.Sync) arm = l.Arm;
+            if (arm != null && RulesShaNow() != arm.RulesSha) return "STOP_LANE_CHANGE: lane " + Id + "'s rules changed since the Arm (their sha256 is not the Arm's rulesSha): it is disarmed at the next pass";   // the review of 8181a69, B2
             if (armedFor != session) return "GO_HOLD: lane " + Id + "'s before-session check has not passed for the session of " + session + " yet";
             return null;
         }

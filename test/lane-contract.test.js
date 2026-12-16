@@ -45,7 +45,9 @@ test('lane/1: every code is in the contract\'s Arm checks, its held and stopped 
     if (c !== 'LANE_FILE' && c !== 'LANE_ARMED') assert.ok(summary.includes('`' + c + '`'), c + ' is in the summary');
   }
   const all = new Set(contract.match(/`[A-Z][A-Z0-9_]+`/g).map(s => s.slice(1, -1)).filter(s => /_|^GATE$|^CONTRACT$/.test(s)));
-  for (const c of all) if (!/^PLAN_/.test(c)) assert.ok([...ARM, ...GO, ...STOP, 'LANE_FILE', 'LANE_ARMED', 'GATE'].includes(c), 'no code outside the lists: ' + c);
+  // ARM_OFF and ARM_APPLY: the two refusals the build defined beside the 13 (section 15, the review of 8181a69)
+  for (const c of all) if (!/^PLAN_/.test(c)) assert.ok([...ARM, ...GO, ...STOP, 'LANE_FILE', 'LANE_ARMED', 'GATE', 'ARM_OFF', 'ARM_APPLY'].includes(c), 'no code outside the lists: ' + c);
+  for (const c of ['ARM_OFF', 'ARM_APPLY']) assert.ok(contract.indexOf('`' + c + '`') > contract.indexOf('## 15. Defined at the build'), c + ' only in section 15');
 });
 
 test('lane/1: an Arm stands until stopped, every bot comes back disarmed, the roll disarms the lanes and the roll never disarms', () => {
@@ -162,4 +164,12 @@ test('lane/1 as built (0.9.0): the feed row, the fills cursor, the handshake and
   assert.match(lanes, /\\"groups\\":\[/);
   assert.match(agents, /\{ "agentHello", new\[\] \{ "type", "name", "build", "contract" \} \}/);
   assert.match(lanes, /public const string Contract = "lane\/1";/);
+  // the review of 8181a69: no flag lets a page message past the lane guards; the guards run under the placement gate
+  assert.doesNotMatch(lanes + agents, /laneApplying/);
+  for (const t of ['agentPick', 'agentMode', 'agentRules']) assert.match(agents, new RegExp('lock \\(PlaceGate\\) return LaneGuard\\("' + t + '", d\\) \\?\\? Set'));
+  assert.match(agents, /why = LaneGuard\("agentAccount", d\) \?\? SetAccountLocked\(d\);/);
+  assert.match(lanes, /code = "ARM_OFF"/);
+  assert.match(lanes, /code = "ARM_APPLY"/);
+  assert.match(lanes, /RulesShaNow\(\) != a\.RulesSha\) \{ code = "STOP_LANE_CHANGE"/);
+  assert.match(legion, /ChartBridgeRoster\.JsonMember\(answer, "fillsFrom"\)/);
 });

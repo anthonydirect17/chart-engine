@@ -10,7 +10,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text.RegularExpressions;
+using System.Threading;
 using NinjaTrader.Cbi;
 using NinjaTrader.NinjaScript.AddOns;
 
@@ -144,6 +146,9 @@ public static partial class AgentHarness
 
             Part("lanes: the Arm, the handshake and a lane's plan", () =>
             {
+                LaneRunner("sample-build-1", "lane/9");
+                Check(AgentReject().Contains("\"code\":\"CONTRACT\"") && !M.Busy(), "agentHello with no common contract: CONTRACT and the connection closes: " + AgentReject());
+                LaneRunner("sample-build-1", null);
                 int rj = Count(page, "reject");
                 P(ArmMsg("ok1", "lanepick.json", sha));
                 string armed = Last(page, "laneArmed");
@@ -158,8 +163,6 @@ public static partial class AgentHarness
                 Check(LaneState() == "setting up", "armed with a runner before lane/1: setting up: " + LaneState());
                 A(Good(NewId()));
                 Check(AgentReject().Contains("GO_RUNTIME") && prop1.Orders.Count(x => ChartBridgeAgents.IsEntryName(x.Name) && IsLive(x)) == 0, "a runner with no contract never trades a lane: refused in check 2: " + AgentReject());
-                LaneRunner("sample-build-1", "lane/9");
-                Check(AgentReject().Contains("\"code\":\"CONTRACT\"") && !M.Busy(), "agentHello with no common contract: CONTRACT and the connection closes: " + AgentReject());
                 LaneRunner("sample-build-1", "lane/1");
                 string w = Last(agentOut, "welcome");
                 Check(w.Contains("\"contract\":\"lane/1\"") && w.Contains("\"lane\":{\"id\":\"manrae\",\"stage\":\"eval\",\"state\":") && FileText("lane-manrae.txt").Contains("runtime\tsample-build-1"),
@@ -206,17 +209,124 @@ public static partial class AgentHarness
                 et = new DateTime(2026, 10, 14, 10, 0, 0);
                 Advance(1000);
                 Check(LaneState() == "live" && LaneJson().Contains("\"armedFor\":\"2026-10-14\""), "checked again before the next session: armed for it: " + LaneState());
+                // the review of 8181a69 (should fix 5): no runtime connected by the check near the open holds GO_RUNTIME; a lane/1 hello
+                // before the open releases it; a runner with no common contract holds GO_RUNTIME (section 7)
+                Silent(6000);
+                et = new DateTime(2026, 10, 14, 17, 30, 0);
+                Silent(1000);
+                Check(LaneState() == "held/GO_RUNTIME" && ModeNow() == "auto", "no runtime connected 30 minutes before the open: held GO_RUNTIME, the Arm stands: " + LaneState());
+                LaneRunner("sample-build-1", "lane/9");
+                Check(LaneState() == "held/GO_RUNTIME" && LaneJson().Contains("named no contract"), "a runner with no common contract: held GO_RUNTIME: " + LaneJson());
+                LaneRunner("sample-build-1", "lane/1");
+                Advance(1000);
+                Check(LaneJson().Contains("\"armedFor\":\"2026-10-15\"") && LaneState() != "held/GO_RUNTIME", "a lane/1 runtime says hello before the open: the hold goes, checked again: " + LaneState());
+                et = new DateTime(2026, 10, 15, 10, 0, 0);
+                Advance(1000);
+                Check(LaneState() == "live", "and it is live at the open: " + LaneState());
+            });
+
+            Part("lanes: the review of 8181a69: a refused Arm changes nothing; the guards under the placement gate; the rules in force", () =>
+            {
+                FieldInfo gateF = typeof(ChartBridgeAgent).GetField("PlaceGate", BindingFlags.NonPublic | BindingFlags.Instance);
+                FieldInfo rulesF = typeof(ChartBridgeAgent).GetField("rules", BindingFlags.NonPublic | BindingFlags.Instance);
+                File.WriteAllText(Path.Combine(rf, "otherpick.json"), "{\"format\":\"specrunner.roster/1\",\"bot\":\"other\"}");
+                string otherSha = ShaOf(Path.Combine(rf, "otherpick.json"));
+                // B1: Flatten and turn off asked (its program not ended): the Arm is refused with its own code, the pick untouched
+                P("{\"type\":\"agentFlattenOff\",\"cid\":\"fo\",\"agent\":\"manrae\"}");
+                Tick();
+                Check(LaneState() == "stopped/STOP_ANTHONY", "Flatten and turn off: disarmed: " + LaneState());
+                string pickFile = FileText("agent-manrae-pick.txt"), laneFile = FileText("lane-manrae.txt");
+                P(ArmMsg("b1", "otherpick.json", otherSha));
+                Check(Coded("b1") == "ARM_OFF" && M.PickNow() == "lanepick.json" && FileText("agent-manrae-pick.txt") == pickFile && FileText("lane-manrae.txt") == laneFile && ModeNow() == "shadow",
+                      "B1: Arm while Flatten and turn off waits: ARM_OFF, the pick, its file and the lane file as they were: " + PageReject());
+                LaneRunner("sample-build-1", "lane/1");   // its program ended and started again
+                // B1: an apply that fails after the pick was set: the pick, its file and the lane file exactly as before
+                ChartBridgeAgent.ApplyFaultForCheck = "manrae";
+                try { P(ArmMsg("b2", "otherpick.json", otherSha)); }
+                finally { ChartBridgeAgent.ApplyFaultForCheck = null; }
+                Check(Coded("b2") == "ARM_APPLY" && !PageReject().Contains("FAILED") && M.PickNow() == "lanepick.json" && FileText("agent-manrae-pick.txt") == pickFile && FileText("lane-manrae.txt") == laneFile && ModeNow() == "shadow",
+                      "B1: a failed apply: ARM_APPLY, nothing armed, the pick, its file and the lane file exactly as before: " + PageReject());
+                // B2 (a) and (b): a page's agentRules or agentPick that waits on the placement gate while the lane is armed is refused there
+                object gate = gateF.GetValue(M);
+                string shaNow = ShaOf(pickPath);
+                List<string> got = new List<string>();
+                Thread t;
+                lock (gate)
+                {
+                    t = new Thread(() =>
+                    {
+                        ChartBridgeClient other = new ChartBridgeClient(null, 778) { Origin = "http://localhost:8765" };
+                        other.Tap = x => { lock (got) got.Add(x); };
+                        OnClient(other, "{\"type\":\"client\",\"v\":3}");
+                        OnClient(other, "{\"type\":\"auth\",\"token\":\"" + token + "\"}");
+                        OnClient(other, LaneRules().Replace("\"maxQtyMNQ\":4", "\"maxQtyMNQ\":3").Replace("\"cid\":\"lr\"", "\"cid\":\"w1\""));
+                        OnClient(other, "{\"type\":\"agentPick\",\"cid\":\"w2\",\"agent\":\"manrae\",\"file\":\"otherpick.json\"}");
+                    });
+                    t.Start();
+                    Thread.Sleep(300);   // it waits on the gate this thread holds
+                    P(ArmMsg("b3", "lanepick.json", shaNow));
+                }
+                t.Join(10000);
+                string armRules = Regex.Match(FileText("lane-manrae.txt"), "rulesSha\t([0-9a-f]{64})").Groups[1].Value;
+                Check(Count(page, "laneArmed") > 0 && Last(page, "laneArmed").Contains("\"cid\":\"b3\"") && ModeNow() == "auto", "B2: armed while a page's messages waited: " + PageReject());
+                lock (got) Check(got.Any(x => x.Contains("\"cid\":\"w1\"") && x.Contains("LANE_ARMED")) && got.Any(x => x.Contains("\"cid\":\"w2\"") && x.Contains("set by its Arm")),
+                                 "B2: the waiting agentRules and agentPick are refused under the gate once armed: " + string.Join(" | ", got.Where(x => x.Contains("reject"))));
+                Check(M.PickNow() == "lanepick.json" && LaneJson().Contains("\"rulesSha\":\"" + armRules + "\"") && LaneState() == "live", "B2: the armed lane's rules and pick are the Arm's: " + LaneState());
+                // B2: the rules in force no longer the Arm's (by a path no page has): every plan refused, then disarmed at the pass
+                ChartBridgeAgent.Rules changed = (ChartBridgeAgent.Rules)typeof(ChartBridgeAgent).GetMethod("RulesNow", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(M, null);
+                changed.MaxQty["MNQ"] = 3;
+                rulesF.SetValue(M, changed);
+                A(Good(NewId()));
+                Check(AgentReject().Contains("STOP_LANE_CHANGE") && AgentReject().Contains("rules changed"), "B2: rules not the Arm's: a plan refused: " + AgentReject());
+                Tick();
+                Check(LaneState() == "stopped/STOP_LANE_CHANGE" && LaneJson().Contains("its rules changed since the Arm") && ModeNow() == "shadow", "B2: and disarmed (STOP_LANE_CHANGE), said to Legion: " + LaneState());
+                P(LaneRules());
+                Check(!Rejected("lr"), "the rules set again while disarmed: " + PageReject());
+            });
+
+            Part("lanes: a group seat (members, its Type, the bench, the sizes in seat order, a member leaving)", () =>
+            {
+                Action<string> groups7 = members => { File.WriteAllText(Path.Combine(Dir, "groups.txt"), ChartBridgeGroups.Header + "\n#\ngroup\tg7\tLaneFunded\ton\t1000\t2000\tintraday\t3000\t50000\t-\t-\tfunded\t-\t-\n" + members); ChartBridgeGroups.StartNow(); };
+                groups7("member\tPROP-1\tg7\nmember\tPROP-2\tg7\n");
+                P("{\"type\":\"laneSave\",\"cid\":\"g1\",\"lane\":\"manrae\",\"stage\":\"eval\",\"seats\":[\"group:g7\"]}");
+                Check(Coded("g1") == "ARM_STAGE", "a group seat: StageOf reads the group's Type (funded, not eval): " + PageReject());
+                P("{\"type\":\"laneSave\",\"cid\":\"g2\",\"lane\":\"manrae\",\"stage\":\"funded\",\"seats\":[\"group:g7\"]}");
+                Check(!Rejected("g2") && M.GroupId == "g7" && LaneJson().Contains("\"seats\":{\"count\":2,\"groups\":[\"g7\"]}") && !LaneJson().Contains("PROP-"), "a group seat saved: its members counted, its group id only: " + LaneJson() + PageReject());
+                groups7("member\tPROP-1\tg7\nmember\tPROP-2\tg7\tbenched\n");
+                string g7 = "[\"group:g7\"]";
+                P(ArmMsg("g3", "lanepick.json", ShaOf(pickPath), null, g7, "funded"));
+                Check(Coded("g3") == "ARM_SEAT" && PageReject().Contains("benched"), "a benched member: ARM_SEAT: " + PageReject());
+                groups7("member\tPROP-2\tg7\nmember\tPROP-1\tg7\n");
+                P(ArmMsg("g4", "lanepick.json", ShaOf(pickPath), null, g7, "funded"));
+                Check(Last(page, "laneArmed").Contains("\"cid\":\"g4\"") && Last(page, "laneArmed").Contains("\"NQ\":{\"seats\":2,\"min\":2,\"max\":2}"), "armed on the group: every member sized: " + PageReject() + Last(page, "laneArmed"));
+                Check(FileText("lane-manrae.txt").Contains("size\tPROP-1\tNQ\t2") && FileText("lane-manrae.txt").Contains("size\tPROP-2\tNQ\t2") &&
+                      LaneJson().Contains("\"sizes\":{\"MNQ\":[4,4],\"NQ\":[2,2]}"), "the sizes per seat in the group's order: " + LaneJson());
+                groups7("member\tPROP-2\tg7\n");
+                Advance(1000);
+                Check(LaneState() == "stopped/STOP_LANE_CHANGE", "a member left the group: STOP_LANE_CHANGE: " + LaneState());
+                groups7("member\tPROP-2\tg7\nmember\tPROP-1\tg7\n");
+                P(ArmMsg("g5", "lanepick.json", ShaOf(pickPath), null, g7, "funded"));
+                Check(Last(page, "laneArmed").Contains("\"cid\":\"g5\""), "armed again: " + PageReject());
+                File.WriteAllText(Path.Combine(Dir, "groups.txt"), ChartBridgeGroups.Header + "\n#\ngroup\tg7\tLaneFunded\ton\t1000\t2000\tintraday\t3000\t50000\t-\t-\tfunded\t-\t-\nmember\tPROP-2\tg7\nmember\tPROP-1\tg7\nmember\tEVAL-A\tg7\n");
+                ChartBridgeGroups.StartNow();
+                Advance(1000);
+                Check(LaneState() == "stopped/STOP_LANE_CHANGE", "a member joined the group: STOP_LANE_CHANGE: " + LaneState());
+                LaneGroups("eval");
+                Advance(1000);
+                P("{\"type\":\"laneSave\",\"cid\":\"g6\",\"lane\":\"manrae\",\"stage\":\"eval\",\"seats\":[\"PROP-1\"]}");
+                Check(!Rejected("g6") && M.Account == "PROP-1", "back on one account: " + PageReject());
             });
 
             Part("lanes: every disarm", () =>
             {
                 Func<string, bool> disarmed = code => ModeNow() == "shadow" && LaneState() == "stopped/" + code && !FileText("lane-manrae.txt").Contains("armedAt") && ChartBridgeLanes.AlertsJson(clock).Contains("\"code\":\"" + code + "\"");
                 Action arm = () => { int n = Count(page, "laneArmed"); P(ArmMsg("re", "lanepick.json", ShaOf(pickPath))); Check(Count(page, "laneArmed") == n + 1, "armed again: " + PageReject()); Tick(); };
+                arm();
                 Order o = PlacedOn(prop1, Good(NewId()));
                 Mode("manrae", "shadow");
                 Tick();
                 Check(disarmed("STOP_ANTHONY") && o != null && o.OrderState == OrderState.Cancelled, "Shadow (Stop new trades): STOP_ANTHONY, its unfilled entry cancelled: " + LaneState());
-                Settle(prop1); Advance(3000);   // the cancelled entry's seat record clears on the passes after its cancel
+                Settle(prop1); Advance(1000);   // one agent pass: the owner lock of the cancelled entry clears (fail closed); Legion retries ARM_EXPOSED once after a pass
                 arm();
                 P("{\"type\":\"laneDisarm\",\"cid\":\"d1\",\"lane\":\"manrae\",\"flatten\":false}");
                 Check(disarmed("STOP_ANTHONY") && Last(page, "status").Contains("\"cid\":\"d1\""), "laneDisarm: STOP_ANTHONY, answered with its cid");
@@ -232,10 +342,10 @@ public static partial class AgentHarness
                 Check(LaneState() == "stopped/STOP_KILL", "released: stopped STOP_KILL until armed again: " + LaneState());
                 arm();
                 File.WriteAllText(pickPath, "{\"format\":\"specrunner.roster/1\",\"bot\":\"sample\",\"note\":\"changed\"}");
-                et = new DateTime(2026, 10, 14, 17, 30, 0);
+                et = new DateTime(2026, 10, 15, 17, 30, 0);
                 Advance(1000);
                 Check(disarmed("STOP_PICK_CHANGED"), "a pick file changed since the Arm, read before the session: STOP_PICK_CHANGED: " + LaneState());
-                et = new DateTime(2026, 10, 15, 10, 0, 0);
+                et = new DateTime(2026, 10, 16, 10, 0, 0);
                 arm();
                 LaneRunner("sample-build-2", "lane/1");
                 Check(disarmed("STOP_RUNTIME_CHANGED"), "a runtime whose build is not the Arm's: STOP_RUNTIME_CHANGED: " + LaneState());
@@ -251,7 +361,7 @@ public static partial class AgentHarness
                 Advance(1000);
                 Check(disarmed("STOP_ROLL") && LaneJson().Contains("re-arm after the roll"), "rollAt: the module disarms its lane, STOP_ROLL: " + LaneJson());
                 ChartBridgeRoll.Reset();
-                et = new DateTime(2026, 10, 15, 10, 0, 0);
+                et = new DateTime(2026, 10, 16, 10, 0, 0);
                 arm();
                 Restart();
                 Check(disarmed("STOP_RESTART") && Logged("now disarmed (STOP_RESTART): manrae") && !AutoFileThere, "a restart: STOP_RESTART, no restore, said: " + LaneState());

@@ -332,6 +332,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             int n = 0;
             foreach (string id in Ids()) list.Add(new ChartBridgeAgent(id, -100 - (n++)));
             Volatile.Write(ref agents, list.ToArray());
+            ChartBridgeLanes.Clear();   // 0.9.0: no lane of an earlier start is kept (Load reads them again below)
             if (list.Count == 0) return;
             ResetFiles();
             RefreshFiles();
@@ -2542,7 +2543,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (fv.K != 'z' && (name == null || !ChartBridgeRoster.PlainName(name))) return "file must be a roster file's plain name (letters, digits, - and _, 40 at most, then .json), or null for none";
             string bad = null;
             if (name != null) { string sha; bad = ChartBridgeRoster.PickCheckTimed(name, out sha); }
-            lock (PlaceGate) return SetPickLocked(name, bad);   // never between a placement's checks and its order
+            lock (PlaceGate) return LaneGuard("agentPick", d) ?? SetPickLocked(name, bad);   // never between a placement's checks and its order; 0.9.0: a lane's pick only by its Arm (checked under the gate)
         }
 
         private string SetPickLocked(string name, string bad)
@@ -3939,6 +3940,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 {
                     ToAgent("{\"type\":\"reject\",\"id\":null,\"code\":\"CONTRACT\",\"reason\":" + CbJson.Str(cw) + "}");
                     Log("agent " + Id + " hello refused: " + cw); AgentLog("hello refused: " + cw);
+                    LaneContractRefused(cw);   // an armed lane is held GO_RUNTIME (lane/1 section 7)
                     ChartBridgeClient gone;
                     lock (Sync) gone = client;
                     if (gone != null) Lose(gone, "agent " + Id + "'s runner speaks no contract of this ChartBridge (CONTRACT)", true);
@@ -5512,8 +5514,6 @@ namespace NinjaTrader.NinjaScript.AddOns
         // ---------------------------------------------------------- messages from the page
         public string OnPage(string type, Dictionary<string, Val> d)
         {
-            string lg = LaneGuard(type, d);   // 0.9.0: a lane goes to Auto only by laneArm, its pick by the Arm, its seats by laneSave
-            if (lg != null) return lg;
             if (type == "agentMode") return SetMode(d);
             if (type == "agentKill") return SetKill(d);
             if (type == "agentSeen") return Seen(d);
@@ -5534,7 +5534,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             string want = S(d, "mode"), held = null, sha = null, shaBad = null;
             if (want == "auto") { held = PickNow(); if (held != null) shaBad = ChartBridgeRoster.PickCheckTimed(held, out sha); }
-            lock (PlaceGate) return SetModeLocked(d, held, sha, shaBad);   // never between a placement's checks and its order
+            lock (PlaceGate) return LaneGuard("agentMode", d) ?? SetModeLocked(d, held, sha, shaBad);   // never between a placement's checks and its order; 0.9.0: a lane's Auto only by laneArm (checked under the gate)
         }
         private string autoPick, autoPickSha;   // the pick and its file's sha256 Auto was armed with ("" : no pick; null: not in Auto)
         internal static bool Sha256Text(string x) { return x != null && Regex.IsMatch(x, "^[0-9a-f]{64}$"); }
@@ -5930,7 +5930,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             bool dropped = false;
             lock (PlaceGate)
             {
-                why = SetAccountLocked(d);
+                why = LaneGuard("agentAccount", d) ?? SetAccountLocked(d);   // 0.9.0: a lane's seats only by laneSave (checked under the gate)
                 if (why == null) dropped = ChartBridgeBranches.Chosen("agent:" + Id);   // 0.6.3 (review round 2, MED A): the page's choice wins over a pending reset
             }
             if (dropped) Notify();   // the status no longer waits for the reset
@@ -6141,7 +6141,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         // agentRules: flat keys (the strict parser allows no nesting): roots "NQ,MNQ", maxQty<ROOT> for a root named (left out: the
         // hard ceiling; for a root not named only 0 is accepted), entryFrom, entryUntil, flatAt (HH:MM New York), maxExpireSec,
         // maxTrades and maxLosses (0 = none).
-        private string SetRules(Dictionary<string, Val> d) { lock (PlaceGate) return SetRulesLocked(d); }   // never between a placement's checks and its order
+        private string SetRules(Dictionary<string, Val> d) { lock (PlaceGate) return LaneGuard("agentRules", d) ?? SetRulesLocked(d); }   // 0.9.0: never while its lane is armed (checked under the gate)   // never between a placement's checks and its order
 
         private string SetRulesLocked(Dictionary<string, Val> d)
         {
