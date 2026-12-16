@@ -1,13 +1,38 @@
 # Changelog
 
-## Unreleased (the bot module's contract, written first; no code change)
+## ChartBridge 0.9.0 and chart 1.72.0 (2026-12-16): the bot module (lane/1), built, not installed
 
-- **The lane contract, `lane/1`** (`nt8/LANE_CONTRACT.md`, summary in `nt8/PROTOCOL.md` "The lane contract"): the lane, the
-  Arm record, coded errors and the version handshake between Bot-Lab's pyramid runtime, Legion and ChartBridge's bot module
-  of the rebuild, frozen before the module is built. An Arm stands until stopped, every bot comes back disarmed after a
-  restart, and the lanes disarm when the calendar roll is due, said to Legion. No ChartBridge file changes; 0.8.3 runs as
-  it is. `test/lane-contract.test.js` holds the two texts together and pins the roll date the lanes disarm at (March 2027:
-  due 2027-03-12 17:00, the new contract opens Sunday 2027-03-14 18:00) against the shared CME calendar.
+ChartBridge 0.9.0 is BUILT, NOT INSTALLED: it waits for its own independent review and its own install card (new behaviour on the
+order side of the bot channel). The page (1.72.0) is unchanged and works with any ChartBridge from 0.6.2: `live/COMPAT.json`
+`minChartBridge` stays 0.6.2.
+
+### ChartBridge 0.9.0
+
+- **The lane contract, `lane/1`** (`nt8/LANE_CONTRACT.md`, summary in `nt8/PROTOCOL.md` "The lane contract"), written first and
+  now built in the new `nt8/ChartBridgeLanes.cs`: a lane is one object with one file (`lane-<id>.txt`) on an agent of
+  config.txt's agents line, its runner connecting as today.
+- **One Arm, all or nothing** (`laneArm`): the 13 checks in order, each with its code (`ARM_STRICT` to `ARM_SAVE`); a refusal
+  leaves the lane exactly as it was; then the pick and Auto in one step under the agent's placement gate. The Arm record
+  (pick, its sha256, the rules' sha256, seats and sizes, stage, ChartBridge's version, contract, runtime) is in the lane file.
+- **An Arm stands until stopped**: no end at 17:00 ET and no reset to None for a lane; checked before each session
+  (`GO_PICK`, `GO_HOLD`, `GO_SEAT`, `GO_RUNTIME`, `GO_SIZE`: held for that session, the Arm stands). The flat times are
+  unchanged.
+- **Disarmed** by a Stop (`STOP_ANTHONY`), the kill switch (`STOP_KILL`), Legion's Demote (`STOP_FLAG`), a restart
+  (`STOP_RESTART`: every lane comes back disarmed, the saved Auto is never written or read for a lane), the roll at `rollAt`
+  (`STOP_ROLL`; the roll code itself is unchanged and never disarms), a change of its seats or their stage
+  (`STOP_LANE_CHANGE`), a changed pick file (`STOP_PICK_CHANGED`) and a changed runtime build (`STOP_RUNTIME_CHANGED`).
+  A disarm cancels the lane's own unfilled entries and keeps its position with its stop and target.
+- **`maxQty` below a lane's size refuses the Arm** (`ARM_SIZE`, Anthony 2026-12-15, "Refuse the Arm"), never a silent cap.
+- **The handshake**: `agentHello` takes `contract`; `welcome` carries `contract` and `lane`; no common contract is a
+  `reject` with `code` `CONTRACT` and the connection closes; a runner with no `contract` is served as before and never
+  trades a lane.
+- **Legion's feed** carries `contract` beside `format`, `lanes` (per lane its state, code, words, seats as counts and group
+  ids, pick, `rulesSha`, per-seat `sizes`, `armedAt`, `armedFor`) and `laneAlerts`, and the fills by change (`fillsFrom`,
+  `fillsTo`; a Legion that sends no cursor gets the full list as before). Legion's commands gain the five lane types.
+- **The order path is unchanged**: a lane's plan goes through plan checks 1 to 12, the owner lock, the shared gates and the
+  order path as every agent's; the module adds one refusal in plan check 2 for a lane that may not enter. Every shared file
+  but `ChartBridge.cs` (its version and one dispatch line for the lane messages) is the 0.8.3 file byte for byte
+  (`test/nt8-record.test.js`). Harness: `nt8/check/LaneHarness.cs`.
 
 ## ChartBridge 0.8.3 and chart 1.71.0 (2026-12-16): the calendar roll
 

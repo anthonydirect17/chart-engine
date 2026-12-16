@@ -5778,11 +5778,12 @@ the next try is 60 s later. `/diag` `heartbeat`: `{"on","path","everySec","runni
 (`path` the file config.txt names, `"default"` for the default file (its path holds the Windows user name), `null` when off; `lastWrite` UTC ms or `null`; `lastError` `null` after a good write). Read only: no
 order, no order path change; the feed to Legion is unchanged.
 
-### The lane contract (lane/1, the bot module; frozen, not yet built)
+### The lane contract (lane/1, the bot module; frozen, built in 0.9.0, not installed)
 
 The contract between Bot-Lab's pyramid runtime, Legion and ChartBridge's bot module for the rebuild, written first and
-frozen before any code: `nt8/LANE_CONTRACT.md` is the whole text and wins over this summary. Nothing in ChartBridge 0.8.3
-follows it yet; until the module ships (its own release, independent review and install card), every section above holds.
+frozen before any code: `nt8/LANE_CONTRACT.md` is the whole text and wins over this summary. ChartBridge 0.9.0 builds it
+(`nt8/ChartBridgeLanes.cs`, harness `nt8/check/LaneHarness.cs`); until 0.9.0 is installed (its independent review and
+install card), every PC runs 0.8.3 and every section above holds as there.
 No shared file changes for it (the order path and its gates, accounts, groups, the copier, Merge, the PIN, Cut half, the
 data side, the roll).
 
@@ -5810,7 +5811,10 @@ data side, the roll).
   connection closes; a runner without the key is served as today and never trades a lane.
 - **One size function**: the hard ceiling, then the firm's maximum, then the lane's rule; a shared gate that would cut it
   refuses the Arm (`ARM_SIZE`), never a silent cap.
-- **Legion's feed** gains `lanes` and `contract`, and fills by change from Legion's cursor (`fillsFrom`).
+- **Legion's feed** gains `lanes` and `contract`, and fills by change from Legion's cursor (`fillsFrom`). As built (contract
+  section 15): a lane row's `seats` is `{count, groups}`, with `rulesSha` and per-seat `sizes`; `laneAlerts` beside it; the
+  cursor comes back as a `#fillsFrom<TAB><id>` line in a commands answer or a top-level `fillsFrom` in a JSON answer, and
+  the feed says `fillsFrom` and `fillsTo`; no cursor, the full list as before.
 
 Checked by `test/lane-contract.test.js` (the two texts agree on the states and the codes).
 

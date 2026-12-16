@@ -4,9 +4,10 @@ Between Bot-Lab's pyramid runtime (the runner), Legion (Bot-Lab's command page o
 module. Written 2026-12-16 for the rebuild (plan of 2026-12-14, section 6, section 11 item 6, section 13 "ChartBridge
 (chart-engine): the bot module, no shared file touched", section 20). Approved by Anthony with the whole build.
 
-**Status: frozen as written, not yet built.** Nothing here is in the code of ChartBridge 0.8.3. Until the bot module ships
-(its own release, its own independent review, its own install card), every behaviour in `PROTOCOL.md` holds as it is. When
-the module ships, this file and `PROTOCOL.md` "The lane contract (lane/1)" are its spec. A change to anything below is
+**Status: frozen as written; built in ChartBridge 0.9.0, not installed.** The bot module is `nt8/ChartBridgeLanes.cs`
+(harness `nt8/check/LaneHarness.cs`). Until it is installed (its own independent review, its own install card), every PC runs
+0.8.3 and every behaviour in `PROTOCOL.md` holds as it is there. This file and `PROTOCOL.md` "The lane contract (lane/1)" are
+its spec; section 15 records what the build defined where this text left a shape open, and what it did not build. A change to anything below is
 `lane/2`, never an edit of `lane/1` (the handshake, section 7, tells the two apart).
 
 Anthony's rule over all of it: nothing changes for the discretionary side. The module is the bot side only (today
@@ -296,12 +297,42 @@ For the module's own review and install card. Each is today's path; the module c
 
 - **A changed pick file or runtime build** (Anthony 2026-12-16, "Disarm, you re-arm"): the lane is disarmed
   (`STOP_PICK_CHANGED`, `STOP_RUNTIME_CHANGED`), never held, and Legion alerts (section 5).
+- **`config.txt` `maxQty` below the lane's size** (Anthony 2026-12-15, "Refuse the Arm"): the Arm is refused with `ARM_SIZE`
+  and its reason, and the before-session check holds with `GO_SIZE`; never a silent cap (section 8).
+- **The roll and "never disarms"** (the ruling given with the build, 2026-12-16): the roll code never disarms; the bot
+  module disarms its own lanes at `rollAt` (`STOP_ROLL`, section 9).
 
 ## 14. Open questions for Anthony
 
-1. **The roll and "never disarms".** Section 20 of the plan says a blocked roll "never cancels, closes or disarms
-   anything"; section 11 item 6 says the bot module disarms its bots when the roll is due. This contract reads the two
-   together: the roll never disarms, the bot module disarms its own lanes at `rollAt`. This reading stands unless
+1. **Where the Arm's rules come from.** `laneArm` carries no rules and a roster file holds none (Bot-Lab works them out from
+   the spec files, `specrunner/cbrules.py`). The build takes the rules the lane holds when it is armed: the ones Legion's
+   Arm sends first with `agentRules` from the pick (refused while armed), checked by every rule check, their sha256 kept
+   as `rulesSha`; with no rules set the Arm is refused (`ARM_RULES`). Whether `lane/2` should tie the rules to the pick
+   itself (a rules sha Legion works out and the Arm names) is open. This reading stands unless
    Anthony says otherwise.
-2. **`config.txt` `maxQty` below the lane's size.** Section 8 refuses the Arm instead of capping, since the shared gates
-   stay as they are. The plan's walk says "config.txt's maxQty does not cap" a bot; is a refusal the meaning?
+2. **A benched seat.** `GO_SEAT` holds a lane whose seat is benched; the build also refuses the Arm (`ARM_SEAT`) while a seat
+   is benched, so nothing is armed that the next check would hold. Is that the meaning?
+
+## 15. Defined at the build (ChartBridge 0.9.0), and not built
+
+Shapes this text left open, as the build defines them (Bot-Lab's Legion side of `lane/1` reads the same):
+
+- **A lane is an agent of config.txt's `agents` line** with a lane file; the lane id is the agent id, so its runner connects
+  to `/agent/<id>` as today. `laneSave` with no `lane` takes the first agent of that line that is no lane, in Shadow, on
+  None and flat; with none free it is refused (`LANE_UNKNOWN`). `seats` holds one account or one `group:<id>`.
+- **`laneArm` on an armed lane** is refused (`LANE_ARMED`) before check 4: disarm first, then arm.
+- **The feed's lane row**: `seats` is `{"count": n, "groups": [group ids]}` (an account seat: `"groups": []`); the row also
+  carries `rulesSha` and `sizes`, per root each seat's size in seat order (one account: one; a group: its members in the
+  groups message's order), null while disarmed; never an account's name. The feed also carries `laneAlerts`: one
+  `{at, lane, code, why}` per disarm or hold, the last 50 within 24 hours.
+- **The fills by change.** Every fill gets an id: this run's base (its start, UTC ms times 1000) plus one a fill, so an id
+  from an earlier run is always below this run's base. The feed carries `fillsFrom` (the cursor it used, or null) and
+  `fillsTo` (the id of the last fill it carries, or the cursor). Legion acknowledges with its answer: in a commands answer
+  (first line `legion.commands/1`, with or without commands) a line `#fillsFrom<TAB><id>`, which an older ChartBridge skips
+  (it is no command id); in a JSON answer a top-level `"fillsFrom": <id>`. With a cursor of this run the feed carries only
+  the fills after it, in the order they came; with no cursor (a Legion that sends none) or one from another run, the last
+  24 hours as before. An answer with no cursor leaves the last one in force.
+- **Not built in 0.9.0:** the `GATE` and `PLAN_1` to `PLAN_12` codes on the agent channel's `reject` (plan refusals keep their
+  words; the lane messages and `CONTRACT` carry codes); the lane's `pc`, `mode` `off` and `day` fields in the feed (the
+  agent's strip carries its day); Legion dropping `agentRules`, `agentPick` and `agentMode` for lanes (a lane refuses
+  `agentPick`, `agentAccount`, `agentMode` `auto` and `copilot` itself).

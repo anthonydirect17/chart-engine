@@ -3070,7 +3070,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             else if (ChartBridgeLegion.BotsOnly && (type.StartsWith("copier", StringComparison.Ordinal) || type.StartsWith("bot", StringComparison.Ordinal))) client.Send("{\"type\":\"reject\"" + CidPart(text) + ",\"reason\":" + CbJson.Str("this PC trades bots only (botsOnly = true in config.txt): the copier and the personal bot are off here") + "}");   // 0.8.0
             else if (type.StartsWith("copier", StringComparison.Ordinal)) ChartBridgeGroups.CopierMessage(() => ChartBridgeCopier.OnMessage(client, type, text), type, text);   // 0.4.0 copier: copier*; 0.6.23: a copier account let go by hand goes on the lane rule's hand list
             else if (type.StartsWith("bot", StringComparison.Ordinal)) ChartBridgeBot.OnPageMessage(client, type, text);   // 0.4.0 bot: botMode, botKill, botSeen, botAnswer, botRails
-            else if (type.StartsWith("agent", StringComparison.Ordinal) || Array.IndexOf(ChartBridgeLanes.MessageTypes, type) >= 0) ChartBridgeAgents.OnPageMessage(client, type, text);   // 0.5.0 agents; 0.9.0: the lane messages (laneArm, laneDisarm, laneSave, laneDelete, laneDemote) behind the same guards: agentMode, agentKill, agentSeen, agentAnswer, agentAccount, agentRules
+            else if (type.StartsWith("agent", StringComparison.Ordinal) || Array.IndexOf(ChartBridgeLanes.MessageTypes, type) >= 0) ChartBridgeAgents.OnPageMessage(client, type, text);   // 0.5.0 agents (agentMode, agentKill, agentSeen, agentAnswer, agentAccount, agentRules); 0.9.0: the lane messages (laneArm, laneDisarm, laneSave, laneDelete, laneDemote) behind the same guards
         }
 
         // 0.8.0: a page message's own cid, for a refusal the page can match ("" when it sent none or it is not a plain string).

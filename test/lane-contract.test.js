@@ -20,9 +20,9 @@ const ARM = ['ARM_STRICT', 'LANE_UNKNOWN', 'CONTRACT', 'ARM_KILLED', 'ARM_EXPOSE
 const GO = ['GO_PICK', 'GO_HOLD', 'GO_SEAT', 'GO_RUNTIME', 'GO_SIZE'];
 const STOP = ['STOP_ANTHONY', 'STOP_KILL', 'STOP_FLAG', 'STOP_RESTART', 'STOP_ROLL', 'STOP_LANE_CHANGE', 'STOP_PICK_CHANGED', 'STOP_RUNTIME_CHANGED'];
 
-test('lane/1: the contract file exists, is frozen and says it is not built yet', () => {
+test('lane/1: the contract file exists, is frozen and says it is built in 0.9.0, not installed', () => {
   assert.match(contract, /^# The lane contract \(`lane\/1`\)/);
-  assert.match(contract, /\*\*Status: frozen as written, not yet built\.\*\*/);
+  assert.match(contract, /\*\*Status: frozen as written; built in ChartBridge 0\.9\.0, not installed\.\*\*/);
   assert.match(contract, /A change to anything below is\s+`lane\/2`, never an edit of `lane\/1`/);
   assert.ok(summary.length > 500, 'PROTOCOL.md carries the summary, before the calendar roll');
   assert.match(summary, /`nt8\/LANE_CONTRACT\.md` is the whole text and wins over this summary/);
@@ -85,6 +85,8 @@ test('lane/1: a changed pick file or runtime build disarms (Anthony 2026-12-16, 
 test('lane/1: the answered and the open questions', () => {
   const ans = contract.slice(contract.indexOf('## 13. Answered'), contract.indexOf('## 14.'));
   assert.match(ans, /"Disarm, you re-arm"/);
+  assert.match(ans, /"Refuse the Arm"/);
+  assert.match(ans.replace(/\s+/g, ' '), /the roll code never disarms; the bot module disarms its own lanes at `rollAt`/);
   const q = contract.slice(contract.indexOf('## 14. Open questions for Anthony'));
   assert.ok(contract.indexOf('## 14. Open questions for Anthony') > 0);
   assert.strictEqual((q.match(/^\d+\. \*\*/gm) || []).length, 2);
@@ -134,4 +136,30 @@ test('the roll date from the shared CME calendar: March 2027 rolls at the Sunday
   assert.ok(contract.includes('due from 2027-03-12 17:00; the session of 2027-03-15, opening Sunday 2027-03-14 18:00,\n  is on 06-27'));
   const dec26 = rows.find(r => r[0] === '2026-12');
   assert.deepStrictEqual(dec26.slice(1), ['2026-12-18', '2026-12-11', '2026-12-14', '2026-12-13'], 'December 2026, as PROTOCOL.md says');
+});
+
+// 0.9.0: what the build defined where lane/1 left a shape open (section 15), held to the code that builds it
+test('lane/1 as built (0.9.0): the feed row, the fills cursor, the handshake and the codes in the code', () => {
+  const s15 = contract.slice(contract.indexOf('## 15. Defined at the build')).replace(/\s+/g, ' ');
+  assert.ok(s15.includes('`seats` is `{"count": n, "groups": [group ids]}`'));
+  assert.ok(s15.includes('carries `rulesSha` and `sizes`'));
+  assert.ok(s15.includes('a line `#fillsFrom<TAB><id>`') && s15.includes('a top-level `"fillsFrom": <id>`'));
+  assert.ok(s15.includes('with no cursor (a Legion that sends none) or one from another run, the last 24 hours as before'));
+  const lanes = read('ChartBridgeLanes.cs'), legion = read('ChartBridgeLegion.cs'), agents = read('ChartBridgeAgents.cs');
+  // the 13 Arm codes in the code, in the contract's order
+  const at = ARM.map(c => lanes.indexOf('"' + c + '"', lanes.indexOf('// 1. ARM_STRICT')));
+  assert.ok(at.every(i => i > 0), 'every Arm code is in laneArm');
+  const order = ['ARM_STRICT', 'LANE_UNKNOWN', 'CONTRACT'].map(c => lanes.indexOf('code = "' + c + '"') >= 0 || lanes.indexOf('"' + c + '", "') >= 0);
+  assert.ok(order.every(Boolean));
+  const checks = ['// 4. ARM_KILLED', '// 5. ARM_EXPOSED', '// 6. ARM_STAGE', '// 7. ARM_SEAT', '// 8. ARM_PICK', '// 10. ARM_RULES', '// 11. ARM_SIZE', '// 12. ARM_ROLL', '// 13. ARM_SAVE'].map(c => lanes.indexOf(c));
+  assert.ok(checks.every((x, i) => x > 0 && (i === 0 || x > checks[i - 1])), 'checks 4 to 13 in order in the code');
+  for (const c of [...GO, ...STOP, 'LANE_FILE', 'LANE_ARMED']) assert.ok(lanes.includes('"' + c + '"'), c + ' is in the module');
+  for (const st of STATES) assert.ok(lanes.includes('st = "' + st + '"'), 'the state ' + st + ' is reported');
+  assert.match(legion, /"format\\":\\"legion\.pc\/1\\",\\"contract\\":\\"lane\/1\\"/);
+  assert.match(legion, /"laneArm", "laneDisarm", "laneSave", "laneDelete", "laneDemote"/);
+  assert.match(legion, /"\^#fillsFrom\\t\(/);
+  assert.match(lanes, /\\"seats\\":\{\\"count\\":/);
+  assert.match(lanes, /\\"groups\\":\[/);
+  assert.match(agents, /\{ "agentHello", new\[\] \{ "type", "name", "build", "contract" \} \}/);
+  assert.match(lanes, /public const string Contract = "lane\/1";/);
 });
