@@ -31,7 +31,7 @@
 # 0.6.27: /diag copyGate, what the PC updater asks before it copies a new ChartBridge by itself: counts only, never a name, read only (check/CopyGateHarness.cs).
 # 0.8.0: the heartbeat file a watcher on this PC reads: its shape, connection names only, the atomic replace, the off switch, a write error (check/HeartbeatHarness.cs).
 # 0.8.0 (the reset build items 10 to 12): the early close flat, the runner's expected position, the held list (check/OrderPathHarness.cs, run inside AgentHarness).
-# 0.8.1: the liquidity roll of NQ with MNQ and ES with MES: the December replay, holds, pins, restarts, the backstop, two PCs, per session (check/RollHarness.cs).
+# 0.8.3: the calendar roll of NQ with MNQ and ES with MES (0.8.1 rolled by liquidity): the December weekend, holds and the loud error, pins, a PC off through the roll, a 0.8.1 file, two PCs, per session, Legion's roll block (check/RollHarness.cs).
 # The build goes to $CHARTBRIDGE_ORDERS_EXE when set (kept); else to a path of its own for this run ($TMPDIR or /tmp, chartbridge-orders-<pid>.exe, deleted after), so parallel runs never share a build.
 out="${CHARTBRIDGE_ORDERS_EXE:-${TMPDIR:-/tmp}/chartbridge-orders-$$.exe}"
 cd "$(dirname "$0")/.." && mcs -langversion:5 -nowarn:67,169,219,414 -r:System.dll -r:System.Core.dll -out:"$out" \

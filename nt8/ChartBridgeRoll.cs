@@ -158,7 +158,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             lock (Sync)
             {
-                if (current == null) current = DateMonth(LiveSession(et));
+                if (current == null) { current = DateMonth(LiveSession(et)); Dirty = true; }   // saved, so a start after a missed roll catches up (rule 4)
                 return current;
             }
         }
@@ -211,7 +211,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             lock (Sync)
             {
                 ChartBridgeRollState st = new ChartBridgeRollState();
-                if (current == null) current = DateMonth(LiveSession(et));
+                if (current == null) { current = DateMonth(LiveSession(et)); Dirty = true; }
                 st.Current = current; st.Next = NextMonth(current);
                 st.Closed = ChartBridgeCme.Closed(et);
                 st.Session = ChartBridgeCme.CurrentSession(et);
@@ -307,6 +307,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
         }
         private static bool TryDay(string s, out DateTime d) { return DateTime.TryParseExact(s ?? "", "yyyy-MM-dd", Inv, DateTimeStyles.None, out d); }
+
         private static bool TryEt(string s, out DateTime d) { return DateTime.TryParseExact(s ?? "", "yyyy-MM-ddTHH:mm:ss", Inv, DateTimeStyles.None, out d); }
 
         // ---------------------------------------------------------- /diag

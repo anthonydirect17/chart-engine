@@ -1137,7 +1137,7 @@ NinjaTrader's and rebuilt from trades; null when not compared); and `accounts`: 
 `executions`, `orders`, `positions` (counts NinjaTrader holds) and `fillEvents`, `orderEvents`,
 `positionEvents` (events seen). Account names are in this local page; never copy them into reports.
 `heartbeat` (0.8.0: the heartbeat file, see The heartbeat file: the path in use, the last write, the last error).
-`roll` (0.8.1: the liquidity roll of NQ with MNQ and ES with MES, see The liquidity roll (0.8.1)).
+`roll` (0.8.3: the calendar roll of NQ with MNQ and ES with MES, see The calendar roll (0.8.3)).
 `copyGate` (0.6.27, plan step 5: what the PC updater, `nt8/update-pc.ps1`, asks before it copies a new ChartBridge into
 AddOns by itself; counts only, never a name; read only): `listed` (the accounts NinjaTrader lists, Backtest and Playback
 never counted), `notKnown` (every account ChartBridge knows as trading that is not listed and Connected now, listed or
@@ -1207,7 +1207,7 @@ sends each session's 1-minute bars to The Desk (`nt8/ChartBridgeBars.cs`).
   sessions that end sooner; full holidays of the trading hours template (`TradingHours.Holidays`) are skipped.
 - **Which contracts:** per root, the contract the chart uses for that session: `contract.<ROOT>` if set, else
   the front month by the chart's roll rule (8 days before the third-Friday expiry) on the session date (0.8.1: NQ, MNQ, ES
-  and MES by the liquidity roll, per session: see The liquidity roll (0.8.1)). Plus
+  and MES by the calendar roll, per session: see The calendar roll (0.8.3)). Plus
   any other contract of that root with fills in that session (from the watched accounts' executions;
   NinjaTrader keeps the current session's only, so after a restart older sessions get the front month only).
 - **The request:** `BarsRequest(instrument, from, to)`, 1 minute, `MarketDataType.Last`, the instrument's trading
@@ -2023,7 +2023,7 @@ Front month, per market (New York dates; `contract.<ROOT>` in `config.txt` still
    their first notice day, the last business day of the month before. Business days: Monday to Friday, not an NYSE holiday.
 
 The traded roots keep their rule exactly (checked for every day of 2026 and 2027). 0.8.1: NQ, MNQ, ES and MES no longer use
-it: they follow the liquidity roll (below); YM and RTY keep the index date rule. How each root was resolved is in the
+it: they follow the liquidity roll (0.8.1), the calendar roll from 0.8.3 (below); YM and RTY keep the index date rule. How each root was resolved is in the
 Output window at start and in `/diag` `markets`.
 
 Prior settlement: as in 0.3.7, with each market's own settlement time in place of 16:00 ET when it is earlier (CL 14:30,
@@ -5777,6 +5777,45 @@ Output window and the default is used); `heartbeatFile = off` turns it off (no t
 the next try is 60 s later. `/diag` `heartbeat`: `{"on","path","everySec","running","lastWrite","lastError","writes","failures"}`
 (`path` the file config.txt names, `"default"` for the default file (its path holds the Windows user name), `null` when off; `lastWrite` UTC ms or `null`; `lastError` `null` after a good write). Read only: no
 order, no order path change; the feed to Legion is unchanged.
+
+### The calendar roll (0.8.3)
+
+Anthony 2026-12-15, after neither trading PC rolled from 12-26 to 03-27 under the 0.8.1 liquidity roll (WORK starts NinjaTrader
+after the 18:00 open, so it never watched a whole session; the server was down for its one backstop break) and both were pinned
+by hand: "I just want to get this rollover thing settled and fixed in this next update", and on when: "Friday once the session
+closes". The 0.8.1 rule below is replaced; what it says about pins, the switch itself and per-session bars still holds. Code:
+`nt8/ChartBridgeRoll.cs`; tests: `nt8/check/RollHarness.cs`.
+
+For the pairs NQ (MNQ follows it) and ES (MES follows it); every other root keeps its own roll. A pair never splits.
+
+- **The date.** A contract's roll is due from 17:00 New York on the Friday a week before its expiry (the third Friday of its
+  month). The first session on the new contract is the first one after that Friday: the Monday of expiry week, opening
+  Sunday 18:00. For 12-26 (expiry 2026-12-18): due from 17:00 on 2026-12-11, 03-27 from the session of 2026-12-14. The
+  clock and the CME calendar only, so every PC picks the same contract for the same session. No volume is read.
+- **Only at a safe moment, with no F5.** With the market closed (the weekend, a 17:00 to 18:00 break, an early halt), no
+  position and no order that may still fill in the old contract of either root on any account (a row that cannot be read
+  counts), no agent in Auto and the personal bot in Shadow, and the new contract found in NinjaTrader for every root to
+  switch. Looked at every 15 s while the market is closed. The switch is the 0.8.1 switch (live, every page reloads).
+- **Held.** Said at once to every page, the Output window, `/diag` and Legion's feed, with the reason. From 30 minutes before
+  the next open it is an error (loud). A session that opens on the old contract past its roll session says so loudly once,
+  and the roll is tried again at every break until it is made. Nothing is cancelled, closed or disarmed.
+- **A PC off at the roll.** At the start, a record still on the old contract with its roll past due starts on the calendar's
+  contract (before the contracts are resolved), the roll recorded for its own first session with why `calendar at start`, and
+  the line says so. A position or an order left in the old contract is then said loudly (page, Output window, `/diag`
+  `leftover`, Legion) and left as it is.
+- **Past expiry.** Once the old contract's last session is over, the roll is made at the next break whatever holds it, and its
+  line is an error naming what held it (as 0.8.1).
+- **Pins.** `contract.<ROOT>` in config.txt wins for that root (never switched). A pin that names a contract the calendar has
+  rolled past is said once a session as a warning, in `/diag` `pinWarning` and in Legion's feed: remove the line and press F5
+  in a session break.
+- **Kept.** `contract-roll.txt` (written whole, with a last good copy): per pair the contract in use, a due roll and the rolls
+  made. A pair's first contract is saved at once, so a later start can catch up. A 0.8.1 file reads: its volume and session
+  fields are ignored, and a due `liquidity` or `backstop` counts as due.
+- **`/diag` `roll`:** per pair `roots`, `switched`, `pinned`, `pending`, `held` (counts only, never an account's name), `loud`,
+  `pinWarning`, `leftover`, `current`, `next`, `expiry`, `rollAt`, `rollSession`, `due`, `dueSession`, `rolls`,
+  `lastRollLine`. New York times.
+- **Legion's feed** carries `roll`: per pair `current`, `rollAt`, `due`, `held` (counts only), `loud`, `pinned`, `pinWarning`,
+  `leftover`. Legion raises its alert from `held`, `loud`, `pinWarning` and `leftover`.
 
 ### The liquidity roll (0.8.1)
 

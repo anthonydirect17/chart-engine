@@ -1,5 +1,31 @@
 # Changelog
 
+## ChartBridge 0.8.3 and chart 1.71.0 (2026-12-16): the calendar roll
+
+ChartBridge 0.8.3 is copied by the PC updater and needs F5 in NinjaTrader once flat. The page (1.71.0) is unchanged and works
+with any ChartBridge from 0.6.2: `live/COMPAT.json` `minChartBridge` stays 0.6.2.
+
+### ChartBridge 0.8.3
+
+- **The calendar roll replaces the liquidity roll** (Anthony 2026-12-15, after neither trading PC moved to 03-27): NQ with MNQ
+  and ES with MES roll from 17:00 New York on the Friday a week before expiry, in that weekend break, so the Sunday 18:00 open
+  trades the new contract on every PC. No volume watch and no F5 (`nt8/PROTOCOL.md`, The calendar roll (0.8.3)).
+- **A blocked roll is loud and retried:** a position, a working order or a trader in Auto holds it, said at once with why;
+  an error from 30 minutes before the open; a session on the old contract says so; tried again at every break. It never
+  touches an order.
+- **A PC off at the roll starts on the new contract** and says what is left in the old one (a position or a working order,
+  left as it is).
+- **A pin the calendar has rolled past is said** (page, `/diag`, Legion), with how to remove it.
+- **Legion's feed carries a `roll` block** per pair (counts only, never an account's name) for its alerts.
+- The order path is the 0.8.2 file byte for byte (`test/nt8-record.test.js`). Two harness checks that pinned the version
+  number by hand (left at 0.8.1 by 0.8.2) now follow the current version.
+
+### Installing on a pinned PC
+
+Both trading PCs are pinned to 03-27 for NQ, MNQ, ES and MES by hand. After 0.8.3 is in: remove the four `contract.` lines
+from config.txt, press F5 in the 17:00 to 18:00 break with nothing open, and check `/diag` `roll`: `current` 03-27 for both
+pairs, `pinned` empty, `pinWarning` null.
+
 ## ChartBridge 0.8.2 and chart 1.70.0 (2026-12-11): Flow on the right bar, Legion's panel only without a token
 
 ChartBridge 0.8.2 is copied by the PC updater and needs F5 in NinjaTrader once flat. The page (1.70.0) works with any
