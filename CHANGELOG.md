@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased (the bot module's contract, written first; no code change)
+
+- **The lane contract, `lane/1`** (`nt8/LANE_CONTRACT.md`, summary in `nt8/PROTOCOL.md` "The lane contract"): the lane, the
+  Arm record, coded errors and the version handshake between Bot-Lab's pyramid runtime, Legion and ChartBridge's bot module
+  of the rebuild, frozen before the module is built. An Arm stands until stopped, every bot comes back disarmed after a
+  restart, and the lanes disarm when the calendar roll is due, said to Legion. No ChartBridge file changes; 0.8.3 runs as
+  it is. `test/lane-contract.test.js` holds the two texts together and pins the roll date the lanes disarm at (March 2027:
+  due 2027-03-12 17:00, the new contract opens Sunday 2027-03-14 18:00) against the shared CME calendar.
+
 ## ChartBridge 0.8.3 and chart 1.71.0 (2026-12-16): the calendar roll
 
 ChartBridge 0.8.3 is copied by the PC updater and needs F5 in NinjaTrader once flat. The page (1.71.0) is unchanged and works

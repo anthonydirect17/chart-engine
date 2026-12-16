@@ -5778,6 +5778,40 @@ the next try is 60 s later. `/diag` `heartbeat`: `{"on","path","everySec","runni
 (`path` the file config.txt names, `"default"` for the default file (its path holds the Windows user name), `null` when off; `lastWrite` UTC ms or `null`; `lastError` `null` after a good write). Read only: no
 order, no order path change; the feed to Legion is unchanged.
 
+### The lane contract (lane/1, the bot module; frozen, not yet built)
+
+The contract between Bot-Lab's pyramid runtime, Legion and ChartBridge's bot module for the rebuild, written first and
+frozen before any code: `nt8/LANE_CONTRACT.md` is the whole text and wins over this summary. Nothing in ChartBridge 0.8.3
+follows it yet; until the module ships (its own release, independent review and install card), every section above holds.
+No shared file changes for it (the order path and its gates, accounts, groups, the copier, Merge, the PIN, Cut half, the
+data side, the roll).
+
+- **The lane** is one object in one file (`lane-<id>.txt`): `id`, `pc`, `stage` (`eval`, `funded`, `live`, stored once),
+  `seats`, `pick` and `pickSha`, `rules` (always the pick's own), `mode` (`off`, `shadow`, `auto`), `arm`, `day`.
+- **The state** is one of `empty`, `setting up`, `armed waiting`, `live`, `holding`, `flat time`, `day stopped`,
+  `stood down`, `killed`, `held`, `stopped`, with `since`, `code` and `why`.
+- **One Arm, all or nothing** (`laneArm`): the pick's rules, the pick and Auto in one step, or refused whole with a code
+  (`ARM_STRICT`, `LANE_UNKNOWN`, `CONTRACT`, `ARM_KILLED`, `ARM_EXPOSED`, `ARM_STAGE`, `ARM_SEAT`, `ARM_PICK`,
+  `ARM_PICK_SHA`, `ARM_RULES`, `ARM_SIZE`, `ARM_ROLL`, `ARM_SAVE`). The Arm record keeps the pick, its sha256, the rules'
+  sha256, seats and sizes, the stage, ChartBridge's version, the contract and the runtime's build.
+- **An Arm stands until stopped** (replaces Auto ending at 17:00 ET, 0.6.18); before each session ChartBridge re-checks
+  the GO, the holds, the seats, the runtime's contract and build and the size (`GO_PICK`, `GO_HOLD`, `GO_SEAT`,
+  `GO_RUNTIME`, `GO_SIZE`: `held` for that session, the Arm stands). The timers are unchanged: flat by 16:00 at the latest.
+- **Disarmed** (`stopped`) by Anthony (`STOP_ANTHONY`), the kill switch (`STOP_KILL`), a flag (`STOP_FLAG`), a restart
+  (`STOP_RESTART`: every bot comes back disarmed; the 0.6.16 restore is not used for a lane), the roll (`STOP_ROLL`) and a
+  change of the lane (`STOP_LANE_CHANGE`).
+- **The roll**: at the calendar roll's `rollAt` the module disarms each armed lane trading a root of that pair and tells
+  Legion; `laneArm` is refused (`ARM_ROLL`) until the roll is made. The roll itself is unchanged and never disarms anyone.
+- **Coded errors**: `reject` gains `code` before `reason`; a shared gate's refusal is `GATE`, a plan check's `PLAN_1` to
+  `PLAN_12`. Nothing matches English text.
+- **The handshake**: `agentHello` and `welcome` gain `contract` (`lane/1`); no common contract is `CONTRACT` and the
+  connection closes; a runner without the key is served as today and never trades a lane.
+- **One size function**: the hard ceiling, then the firm's maximum, then the lane's rule; a shared gate that would cut it
+  refuses the Arm (`ARM_SIZE`), never a silent cap.
+- **Legion's feed** gains `lanes` and `contract`, and fills by change from Legion's cursor (`fillsFrom`).
+
+Checked by `test/lane-contract.test.js` (the two texts agree on the states and the codes).
+
 ### The calendar roll (0.8.3)
 
 Anthony 2026-12-15, after neither trading PC rolled from 12-26 to 03-27 under the 0.8.1 liquidity roll (WORK starts NinjaTrader
