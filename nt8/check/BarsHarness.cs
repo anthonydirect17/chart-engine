@@ -280,11 +280,11 @@ public static partial class BarsHarness
     static void Contracts()
     {
         ChartBridgeConfig.ContractOverride.Clear();
-        ChartBridgeRoll.Reset();   // 0.8.1: no roll recorded: the date rule (2 trading days before expiry; the old 8 days before is gone)
+        ChartBridgeRoll.Reset();   // no roll recorded: the date rule (0.8.3: the session after the Friday a week before expiry; 0.8.1: 2 trading days before; the old 8 days before is gone)
         Check(ChartBridgeBars.FrontContract("MNQ", D(2026, 12, 9)) == "MNQ 12-26", "bars: front month a week before the December expiry: MNQ 12-26");
         Check(ChartBridgeBars.FrontContract("MNQ", D(2026, 12, 10)) == "MNQ 12-26", "bars (0.8.1): no roll 8 days before expiry any more (the old rule's day, 2026-12-10): MNQ 12-26");
-        Check(ChartBridgeBars.FrontContract("MNQ", D(2026, 12, 15)) == "MNQ 12-26" && ChartBridgeBars.FrontContract("MNQ", D(2026, 12, 16)) == "MNQ 03-27",
-              "bars (0.8.1): with no roll recorded, 03-27 from the session 2 trading days before the expiry (2026-12-16), 12-26 before it");
+        Check(ChartBridgeBars.FrontContract("MNQ", D(2026, 12, 11)) == "MNQ 12-26" && ChartBridgeBars.FrontContract("MNQ", D(2026, 12, 14)) == "MNQ 03-27",
+              "bars (0.8.3): with no roll recorded, 03-27 from the session after the Friday a week before the expiry (2026-12-14), 12-26 before it");
         Check(ChartBridgeBars.FrontContract("ES", D(2026, 9, 30)) == "ES 12-26", "bars: ES on 2026-09-30: ES 12-26");
         ChartBridgeConfig.ContractOverride["NQ"] = "NQ 03-27";
         Check(ChartBridgeBars.FrontContract("NQ", D(2026, 9, 30)) == "NQ 03-27", "bars: contract.NQ in config.txt wins, as on the chart");
@@ -292,7 +292,7 @@ public static partial class BarsHarness
         List<DateTime> s = new List<DateTime> { D(2026, 9, 10), D(2026, 9, 9) };
         List<BarsJob> fills = new List<BarsJob>
         {
-            new BarsJob { Session = D(2026, 9, 10), Root = "MNQ", Contract = "MNQ 09-26" },   // the front month itself (0.8.1: 09-26 until 2 trading days before its expiry)
+            new BarsJob { Session = D(2026, 9, 10), Root = "MNQ", Contract = "MNQ 09-26" },   // the front month itself (0.8.3: 09-26 through the session of 2026-09-11, the Friday a week before its expiry)
             new BarsJob { Session = D(2026, 9, 10), Root = "MNQ", Contract = "MNQ 09-26" },   // twice
             new BarsJob { Session = D(2026, 9, 10), Root = "MNQ", Contract = "MNQ 12-26" },   // traded the next contract that day
             new BarsJob { Session = D(2026, 9, 10), Root = "CL", Contract = "CL 11-26" },     // not one of our roots
