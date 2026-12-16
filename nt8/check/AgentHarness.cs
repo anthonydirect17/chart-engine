@@ -233,6 +233,7 @@ public static partial class AgentHarness
             PropAccounts();   // prop accounts: Auto through the 17:00 reset and one restore after a restart; the personal account, Sim and a no-setting install as before
             GoLive35();       // plan step 3.5 (0.6.25): one direction per firm, one PC per firm, the GO size is the file's
             OrderPath080();   // 0.8.0, the reset build items 10 to 12: the early close flat, the runner's expected position, the held list (check/OrderPathHarness.cs)
+            Lanes();          // 0.9.0: the bot module, the lane contract lane/1 (check/LaneHarness.cs)
         }
         catch (Exception ex) { Check(false, "agent harness threw: " + ex); }
         finally

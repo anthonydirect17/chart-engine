@@ -271,6 +271,21 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (size > cap) cut = root + " " + size + " would be cut to " + cap + " by " + capWhy + " (a cut refuses the Arm, never a silent cap)";
             return size;
         }
+        // The feed's per-seat sizes (section 15): per root, each seat's size in the seat's order (one account: one; a group: its members
+        // in the groups message's order, which Legion already has), never an account's name.
+        public static string SeatSizesJson(string seat, List<string[]> sizes)
+        {
+            List<string> order = Members(seat);
+            StringBuilder b = new StringBuilder("{");
+            bool first = true;
+            foreach (string root in sizes.Select(z => z[1]).Distinct().OrderBy(x => x, StringComparer.Ordinal))
+            {
+                List<string> vals = sizes.Where(z => z[1] == root).OrderBy(z => { int i = order.FindIndex(m => string.Equals(m, z[0], StringComparison.OrdinalIgnoreCase)); return i < 0 ? int.MaxValue : i; }).Select(z => z[2]).ToList();
+                b.Append(first ? "" : ",").Append(CbJson.Str(root)).Append(":[").Append(string.Join(",", vals)).Append(']');
+                first = false;
+            }
+            return b.Append('}').ToString();
+        }
         public static string SizesJson(List<string[]> sizes)
         {
             // counts only to Legion: per root the smallest and largest size and how many seats, never an account's name
@@ -456,20 +471,22 @@ namespace NinjaTrader.NinjaScript.AddOns
             {
                 ChartBridgeAgent a = ChartBridgeAgents.Get(l.Id);
                 if (a != null) a.LaneState();
-                string st, code, why, seat, pick, pickSha, armedFor;
+                string st, code, why, seat, pick, pickSha, armedFor, rulesSha = null, sizes = "null";
                 double since, armedAt;
                 int seats;
                 lock (Sync)
                 {
                     st = l.State; code = l.Code; why = l.Why; since = l.Since; seat = l.Seat; pick = l.Pick; pickSha = l.PickSha; armedFor = l.Arm != null ? l.ArmedFor : null;
                     armedAt = l.Arm != null ? l.Arm.ArmedAt : -1;
+                    if (l.Arm != null) { rulesSha = l.Arm.RulesSha; sizes = SeatSizesJson(l.Seat, l.Arm.Sizes); }
                 }
                 seats = Members(seat).Count;
                 b.Append(first ? "" : ",").Append("{\"id\":").Append(CbJson.Str(l.Id)).Append(",\"stage\":").Append(l.Stage == null ? "null" : CbJson.Str(l.Stage))
                  .Append(",\"state\":").Append(CbJson.Str(st)).Append(",\"since\":").Append(since.ToString("0", CultureInfo.InvariantCulture))
                  .Append(",\"code\":").Append(code == null ? "null" : CbJson.Str(code)).Append(",\"why\":").Append(why == null ? "null" : CbJson.Str(why))
-                 .Append(",\"seats\":{\"count\":").Append(seats.ToString(CultureInfo.InvariantCulture)).Append(",\"group\":")
-                 .Append(seat != null && seat.StartsWith("group:", StringComparison.Ordinal) ? CbJson.Str(seat.Substring(6)) : "null").Append('}')
+                 .Append(",\"seats\":{\"count\":").Append(seats.ToString(CultureInfo.InvariantCulture)).Append(",\"groups\":[")
+                 .Append(seat != null && seat.StartsWith("group:", StringComparison.Ordinal) ? CbJson.Str(seat.Substring(6)) : "").Append("]}")
+                 .Append(",\"rulesSha\":").Append(rulesSha == null ? "null" : CbJson.Str(rulesSha)).Append(",\"sizes\":").Append(sizes)
                  .Append(",\"pick\":").Append(pick == null ? "null" : CbJson.Str(pick)).Append(",\"pickSha\":").Append(pickSha == null ? "null" : CbJson.Str(pickSha))
                  .Append(",\"armedAt\":").Append(armedAt >= 0 ? armedAt.ToString("0", CultureInfo.InvariantCulture) : "null")
                  .Append(",\"armedFor\":").Append(armedFor == null ? "null" : CbJson.Str(armedFor)).Append(",\"contract\":").Append(CbJson.Str(Contract)).Append('}');
