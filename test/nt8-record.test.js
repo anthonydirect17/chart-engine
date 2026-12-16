@@ -691,7 +691,17 @@ test('0.9.1: Anthony\'s rulings of 2026-12-16 and the review of c5068d7: only Ch
   const lineNow = /            if \(source != "page" && source != "copier" && !HandAccepted && !ShortDayRuleOffForCheck\) \{[^\n]*\n/.exec(g);
   const ruleNow = /        \/\/ 0\.9\.1 \(Anthony's rule 3, 2026-12-16: no trades on short days\)[\s\S]*?\n        \}\n\n(?=        private static List<ChartBridgeOrders\.GroupHolding> Holdings)/.exec(g);
   assert.ok(freshNow && lineNow && ruleNow, 'the three 0.9.1 places in ChartBridgeGroups.cs');
-  assert.strictEqual(sha(g.replace(freshNow[0], '        public const double FirmFreshMs = 10 * 60 * 1000;\n').replace(lineNow[0], '').replace(ruleNow[0], '')),
+  // the Live lane (Bot-Lab rules 5a): The Desk's live type (prop on a bots-only PC), our own account outside the firm guards
+  const liveNow = [
+    [/public bool Archived, HasRules, LiveTyped; public Dictionary<string, string> Rules; \}   \/\/ 0\.9\.1[^\n]*\n/, 'public bool Archived, HasRules; public Dictionary<string, string> Rules; }   // HighClose (unreleased, the floor fix): The Desk\'s highest close as its JSON text, null when it gives none\n'],
+    [/                r\.LiveTyped = r\.Kind == "live";[^\n]*\n/, ''],
+    [/ \|\| r\.LiveTyped\)\)/, '))'],
+    [/            if \(OwnLive\(name\)\) return false;[^\n]*\n/, ''],
+    [/        \/\/ 0\.9\.1 \(Bot-Lab notes\/RULES\.md section 5a, the Live lane\)[\s\S]*?\n        \}\n\n(?=        \/\/ ONE PC PER FIRM)/, ''],
+  ];
+  let g0 = g;
+  for (const [re, was] of liveNow) { assert.ok(re.test(g0), 'the Live lane place ' + re); g0 = g0.replace(re, was); }
+  assert.strictEqual(sha(g0.replace(freshNow[0], '        public const double FirmFreshMs = 10 * 60 * 1000;\n').replace(lineNow[0], '').replace(ruleNow[0], '')),
                      'cf1a49c5d54662c6cfb4d1d28a5dd5a6a1ee10ceb3c06365317c41317d44e9a1', 'ChartBridgeGroups.cs is the 0.9.0 file but the three listed places');
   assert.doesNotMatch(ruleNow[0] + lineNow[0], /Flatten\(|Cancel\(|Submit\(|Change\(|CreateOrder\(/, 'the short day rule only refuses a new entry');
   // the module still never orders by itself

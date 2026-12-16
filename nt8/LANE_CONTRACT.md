@@ -397,6 +397,16 @@ when in doubt it does not trade and says why in one plain sentence. 0.9.1 brings
 - **The plan kinds a lane may send** are the agent channel's, under the lane's own rules (held by the Arm's `rulesSha`): a
   limit entry always, a market entry with `marketEntry`, a stop entry with `stopEntry`, and with `noTarget` an entry with a stop
   and no fixed target (`targetTicks` 0), closed by its stop, its time stop (`timeStopSec`), its managed exits or the flat time.
+- **The Live lane** (Bot-Lab `notes/RULES.md` section 5a): a lane of stage `live` holds a firm's Live account or one of
+  Anthony's own small live accounts (a group whose Type he sets to `live` by hand), never the personal account (ChartBridge's
+  prop rule leaves it out). It is armed and sized as any lane: the plan's own size, at most the hard ceiling (4 minis or 40
+  micros) and the account's own limits, and a cut is a refusal (`ARM_SIZE`). No prop rule binds it: the consistency rule never
+  applies to a Live (or funded) account; a daily loss limit applies only when one is set on the account's group (leave it
+  empty for our own accounts); our own account's floor is its group's fixed drawdown (the seed). Our own account is of no
+  firm: when its group is typed `live` and The Desk's account ledger (read at least once) gives it no firm, neither one PC per
+  firm nor one direction per firm binds it, and a stale ledger cannot hold it. A firm's Live account has its firm in the ledger
+  and keeps its firm's rules, freshness included. On a bots-only PC with no personal account, an account The Desk types `live`
+  is prop (the lane rule never moves it).
 - **The calendar's end** (the review): from 30 days before the shared CME calendar ends (2027-12-31), `/diag` and Legion's feed
   carry `calendarWarning`, one plain line (null before); after the end it says the calendar ended. Never a block before the end.
 - **Plain words**: every code that refuses an Arm, holds a lane or disarms it carries one plain sentence (no code names in it) in

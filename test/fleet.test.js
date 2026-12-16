@@ -43,7 +43,8 @@ test('fleet: the day stop mark is the smaller of the plan\'s value and the consi
   assert.deepStrictEqual(F.dayMark({ target: 1250, consistency: 50 }, 'eval', 0), { mark: 625, from: '50% of the $1,250 target' });
   // the C# it mirrors: the same condition and the same rounding
   const cs = read('nt8', 'ChartBridgeAgents.cs');
-  assert.match(cs, /if \(stage != "funded" && n != null && n\.R != null && n\.R\.Consistency > 0 && n\.R\.Target > 0\)/);
+  assert.match(cs, /internal static bool ConsistencyApplies\(string stage\) \{ return stage != "funded" && stage != "live"; \}/);
+  assert.match(cs, /if \(ConsistencyApplies\(stage\) && n != null && n\.R != null && n\.R\.Consistency > 0 && n\.R\.Target > 0\)/);
   assert.match(cs, /double c = Math\.Round\(n\.R\.Consistency \/ 100\.0 \* n\.R\.Target, 2\);/);
 });
 

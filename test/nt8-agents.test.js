@@ -345,7 +345,8 @@ test('0.6.19 the day\'s profit stop: the plan\'s dayStopDollars, the smaller of 
   assert.strictEqual((acode.match(/NoteDayStop\(/g) || []).length, 3, 'set in two places only: a plan placed in auto, and an accepted proposal placed');
   const mark = bodies(acode, 'DayMark');
   assert.match(mark, /if \(plan > 0\) \{ m = plan;/);
-  assert.match(mark, /if \(stage != "funded" && n != null && n\.R != null && n\.R\.Consistency > 0 && n\.R\.Target > 0\)/, 'the consistency mark only off a funded account, and only with both numbers');
+  assert.match(acode, /internal static bool ConsistencyApplies\(string stage\) \{ return stage != "funded" && stage != "live"; \}/);
+  assert.match(mark, /if \(ConsistencyApplies\(stage\) && n != null && n\.R != null && n\.R\.Consistency > 0 && n\.R\.Target > 0\)/, '0.9.1: ConsistencyApplies (never funded, never Live); the consistency mark only off a funded account, and only with both numbers');
   assert.match(mark, /double c = Math\.Round\(n\.R\.Consistency \/ 100\.0 \* n\.R\.Target, 2\);\s*if \(c > 0 && \(m == 0 \|\| c < m\)\)/, 'the smaller of the two');
   const check = bodies(acode, 'CheckDayStop');
   assert.match(check, /double\? day = DayNumber\(n, x\.Name, mark\);\s*if \(!\(mark > 0\) \|\| !day\.HasValue \|\| day\.Value < mark - 1e-9\) continue;/, 'no mark, or a number not known: no check');

@@ -5281,6 +5281,9 @@ namespace NinjaTrader.NinjaScript.AddOns
             AgentLog(v > 0 ? "the day's profit stop from plan " + p.Id + ": " + DayDollars(v) : "plan " + p.Id + " names no day profit stop: the account's own mark only");
         }
 
+        // 0.9.1 (Bot-Lab rules 5a): the consistency rule is a prop rule: never on a funded account, and never on a Live one (a firm's
+        // Live account or Anthony's own, run like funded without the prop rules).
+        internal static bool ConsistencyApplies(string stage) { return stage != "funded" && stage != "live"; }
         // The mark for one account now (0: none) and what set it. n: the account's numbers (its rules and its group with them).
         private double DayMark(ChartBridgeGroups.Numbers n, out string from) { double plan; lock (Sync) plan = dayStop; return DayMark(n, plan, out from); }
         // plan: the day stop to count as the plan's (the session's, or the one a plan now being checked names)
@@ -5290,7 +5293,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             double m = 0;
             if (plan > 0) { m = plan; from = "the plan's day stop"; }
             string stage = n != null && n.G != null ? n.G.AccountType : null;
-            if (stage != "funded" && n != null && n.R != null && n.R.Consistency > 0 && n.R.Target > 0)
+            if (ConsistencyApplies(stage) && n != null && n.R != null && n.R.Consistency > 0 && n.R.Target > 0)
             {
                 double c = Math.Round(n.R.Consistency / 100.0 * n.R.Target, 2);
                 if (c > 0 && (m == 0 || c < m)) { m = c; from = n.R.Consistency.ToString("0.##", CultureInfo.InvariantCulture) + "% of the profit target (the consistency rule)"; }

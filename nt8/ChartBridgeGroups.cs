@@ -2659,7 +2659,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         //    leaves once flat with no working orders (or at once when NinjaTrader no longer lists it).
         //  Anything else is left as it is. Every move, and every refusal once, is a line on its lane (the groups message's laneLog, the
         //  Output window); nothing silent. config.txt laneRule = off stops it (default on).
-        public sealed class LaneRow { public string Account, Kind, Outcome, HighClose; public bool Archived, HasRules; public Dictionary<string, string> Rules; }   // HighClose (unreleased, the floor fix): The Desk's highest close as its JSON text, null when it gives none
+        public sealed class LaneRow { public string Account, Kind, Outcome, HighClose; public bool Archived, HasRules, LiveTyped; public Dictionary<string, string> Rules; }   // 0.9.1: LiveTyped, The Desk types it live (prop on a bots-only PC; the lane rule never moves it)   // HighClose (unreleased, the floor fix): The Desk's highest close as its JSON text, null when it gives none
         private static readonly Dictionary<string, List<KeyValuePair<long, string>>> LaneLog = new Dictionary<string, List<KeyValuePair<long, string>>>(StringComparer.Ordinal);
         private static readonly HashSet<string> LaneSaid = new HashSet<string>(StringComparer.Ordinal);   // a refusal said once (account|reason)
         private static readonly string[] LaneRuleKeys = { "size", "dailyLoss", "drawdown", "drawdownType", "lockAt", "target", "consistency", "maxMinis", "maxMicros", "typeId" };
@@ -2709,6 +2709,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 Func<string, bool> B = k => { ChartBridgeBot.Val v; return d.TryGetValue(k, out v) && v.K == 'b' && v.T == "true"; };
                 LaneRow r = new LaneRow { Account = S("account"), Kind = S("kind"), Outcome = S("outcome"), Archived = B("archived"), HasRules = B("hasRules") };
                 if (string.IsNullOrEmpty(r.Account)) continue;
+                r.LiveTyped = r.Kind == "live";   // 0.9.1 (Bot-Lab rules 5a, the Live lane): prop on a bots-only PC, never moved by the lane rule
                 if (r.Kind != "eval" && r.Kind != "funded") r.Kind = null;
                 if (r.HasRules)
                 {
@@ -2949,7 +2950,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             HashSet<string> ledger = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (LaneRow r in rows)
-                if (r != null && !string.IsNullOrEmpty(r.Account) && (r.Kind == "eval" || r.Kind == "funded"))
+                if (r != null && !string.IsNullOrEmpty(r.Account) && (r.Kind == "eval" || r.Kind == "funded" || r.LiveTyped))
                 {
                     ledger.Add(r.Account);
                     Account la = Find(r.Account);
@@ -3463,7 +3464,22 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (string.IsNullOrEmpty(name) || ChartBridgeBranches.IsNone(name)) return false;
             if (ChartBridgeBranches.PersonalNamed && ChartBridgeBranches.IsPersonal(name)) return false;
             if (ChartBridgeOrders.IsNeverTradable(name)) return false;
+            if (OwnLive(name)) return false;   // 0.9.1: Anthony's own live account is of no firm: no firm guard binds it
             return ChartBridgeBranches.IsProp(name) || InLedger(name) || FirmIn(firmReading, name) != null;
+        }
+
+        // 0.9.1 (Bot-Lab notes/RULES.md section 5a, the Live lane): one of Anthony's own small live accounts (about $2,000 of our own
+        // money, run like a funded account) belongs to no prop firm, so neither one PC per firm nor one direction per firm binds it,
+        // and a stale firm reading cannot hold it. It is told by two things together: Anthony typed its group live by hand, and The
+        // Desk's account ledger, read at least once, gives it no firm (a firm's Live account has its firm there, so its firm's
+        // rules, freshness included, still bind it). Never read: not known, the firm guards hold as before.
+        public static bool OwnLive(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            string g = GroupOf(name);
+            if (g == null || TypeOf(g) != "live") return false;
+            FirmReading r = firmReading;
+            return r != null && FirmIn(r, name) == null;
         }
 
         // ONE PC PER FIRM for a trader's seats (the pick, Auto and its restore): null when every prop seat is of one firm and that

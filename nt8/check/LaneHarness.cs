@@ -602,6 +602,52 @@ public static partial class AgentHarness
             arm("pk3");
         });
 
+        Part("lanes 0.9.1 (Bot-Lab rules 5a): a Live lane on our own account, sized like funded with no prop rule", () =>
+        {
+            FieldInfo frF = typeof(ChartBridgeGroups).GetField("firmReading", BindingFlags.NonPublic | BindingFlags.Static);
+            FieldInfo lpF = typeof(ChartBridgeGroups).GetField("ledgerProp", BindingFlags.NonPublic | BindingFlags.Static);
+            FieldInfo ltF = typeof(ChartBridgeGroups).GetField("laneTyped", BindingFlags.NonPublic | BindingFlags.Static);
+            object firmsWas = frF.GetValue(null), ledgerWas = lpF.GetValue(null), typedWas = ltF.GetValue(null);
+            try
+            {
+                P("{\"type\":\"laneDisarm\",\"cid\":\"lv0\",\"lane\":\"manrae\",\"flatten\":false}");
+                File.WriteAllText(Path.Combine(Dir, "groups.txt"), ChartBridgeGroups.Header + "\n#\ngroup\tg5\tLaneEval\ton\t1000\t2000\tintraday\t3000\t50000\t-\t-\teval\t-\t-\nmember\tPROP-1\tg5\ngroup\tg8\tOwnLive\ton\t1000\t2000\tintraday\t3000\t50000\t-\t-\tlive\t-\t-\nmember\tPROP-2\tg8\n");
+                ChartBridgeGroups.StartNow();
+                // a firm reading 20 minutes old that gives PROP-1 its firm and PROP-2 none (our own account)
+                ChartBridgeGroups.FirmsForCheck(new Dictionary<string, string> { { "PROP-1", "Made-up Lucid" } }, new Dictionary<string, string> { { "Made-up Lucid", ChartBridgeGroups.FirmHere() } }, UtcMsNow() - 20 * 60000);
+                Check(ChartBridgeGroups.OwnLive("PROP-2") && !ChartBridgeGroups.OwnLive("PROP-1") && !ChartBridgeGroups.FirmScope("PROP-2"), "our own live account (typed live by hand, no firm in the ledger) is of no firm: no firm guard binds it");
+                P("{\"type\":\"laneSave\",\"cid\":\"lv1\",\"lane\":\"manrae\",\"stage\":\"live\",\"seats\":[\"PROP-2\"]}");
+                Check(!Rejected("lv1"), "a Live lane saved on our own account: " + PageReject());
+                P(LaneRules().Replace("\"maxQtyNQ\":2", "\"maxQtyNQ\":4").Replace("\"maxQtyMNQ\":4", "\"maxQtyMNQ\":40"));
+                P(ArmMsg("lv2", "lanepick.json", ShaOf(pickPath), null, "[\"PROP-2\"]", "live"));
+                Check(Last(page, "laneArmed").Contains("\"cid\":\"lv2\"") && Last(page, "laneArmed").Contains("\"stage\":\"live\"") && Last(page, "laneArmed").Contains("\"NQ\":{\"seats\":1,\"min\":4,\"max\":4}"),
+                      "laneArm takes a Live lane on our own account, sized by the plan's rule up to the hard ceiling (4 minis), a stale firm reading no bar to it: " + PageReject() + Last(page, "laneArmed"));
+                Tick();
+                Order o = PlacedOn(prop2, Good(NewId()));
+                Check(o != null, "its entry goes: no firm guard, no firm freshness: " + AgentReject());
+                Settle(prop2); Advance(1000);
+                Check(!ChartBridgeAgent.ConsistencyApplies("live") && !ChartBridgeAgent.ConsistencyApplies("funded") && ChartBridgeAgent.ConsistencyApplies("eval"), "no consistency rule on a Live account (nor funded); an eval keeps it");
+                // a firm's Live account (its firm in the ledger) keeps its firm's rules, freshness included
+                ChartBridgeGroups.FirmsForCheck(new Dictionary<string, string> { { "PROP-1", "Made-up Lucid" }, { "PROP-2", "Made-up Lucid" } }, new Dictionary<string, string> { { "Made-up Lucid", ChartBridgeGroups.FirmHere() } }, UtcMsNow() - 20 * 60000);
+                A(Good(NewId()));
+                Check(AgentReject().Contains("was last read 20 minutes ago") && !ChartBridgeGroups.OwnLive("PROP-2"), "a firm's Live account: its firm's rules still bind it (a stale reading holds a trader): " + AgentReject());
+                P("{\"type\":\"laneDisarm\",\"cid\":\"lv3\",\"lane\":\"manrae\",\"flatten\":false}");
+                // on a bots-only PC with no personal account, The Desk typing an account live makes it prop (the lane rule never moves it)
+                string w;
+                List<ChartBridgeGroups.LaneRow> rows = ChartBridgeGroups.LaneRows("{\"v\":1,\"accounts\":[{\"account\":\"PROP-2\",\"kind\":\"live\"},{\"account\":\"PROP-1\",\"kind\":\"eval\"}]}", out w);
+                typeof(ChartBridgeGroups).GetMethod("NoteTyped", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new object[] { rows });
+                Check(rows != null && rows[0].LiveTyped && rows[0].Kind == null && ChartBridgeGroups.InLedger("PROP-2") && ChartBridgeGroups.InLedger("PROP-1"), "The Desk's live type: in the ledger's prop accounts, never a lane rule kind: " + w);
+            }
+            finally
+            {
+                frF.SetValue(null, firmsWas); lpF.SetValue(null, ledgerWas); ltF.SetValue(null, typedWas);
+                LaneGroups("eval");
+                P("{\"type\":\"laneSave\",\"cid\":\"lv4\",\"lane\":\"manrae\",\"stage\":\"eval\",\"seats\":[\"PROP-1\"]}");
+                P(LaneRules());
+                arm("lv5");
+            }
+        });
+
         Part("lanes 0.9.1 (22b): an armed lane flat between sessions does not hold an update", () =>
         {
             int others = ChartBridgeAgents.ArmedCount() - (M.ArmedForCopy() ? 1 : 0);
