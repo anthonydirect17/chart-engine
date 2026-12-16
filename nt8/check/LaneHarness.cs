@@ -6,6 +6,9 @@
 //   (STOP_ANTHONY, STOP_KILL, STOP_FLAG, STOP_RESTART, STOP_ROLL, STOP_LANE_CHANGE, STOP_PICK_CHANGED, STOP_RUNTIME_CHANGED); LANE_FILE;
 //   the lane guards on the agent's own messages; a lane's plan through the unchanged plan checks; Legion's feed (contract, lanes,
 //   laneAlerts, the fills by change) and its lane commands.
+// 0.9.1 (Anthony's rulings of 2026-12-16): a short day holds the lane (GO_SHORT_DAY); the pick file checked on every pass (22d); an
+//   armed lane flat between sessions does not hold an update (22b); a late runner releases a GO_RUNTIME hold by itself (23f); the
+//   words of every code one plain sentence.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -129,7 +132,7 @@ public static partial class AgentHarness
                 Check(!Rejected("lr"), "the lane's rules set while disarmed: " + PageReject());
                 ChartBridgeOrders.ReadConfig("maxQty.NQ", "1");
                 P(ArmMsg("c11", "lanepick.json", sha));
-                Check(Coded("c11") == "ARM_SIZE" && PageReject().Contains("never a silent cap") && untouched(), "11 ARM_SIZE: config.txt's gate 3 (maxQty.NQ 1) would cut the lane's 2: refused, never capped: " + PageReject());
+                Check(Coded("c11") == "ARM_SIZE" && PageReject().Contains("never cut silently") && untouched(), "11 ARM_SIZE: config.txt's gate 3 (maxQty.NQ 1) would cut the lane's 2: refused, never capped: " + PageReject());
                 ChartBridgeOrders.ReadConfig("maxQty.NQ", "5");
                 DateTime etWas = et;
                 ChartBridgeRoll.PairOf("NQ").LiveMonth(new DateTime(2026, 12, 9, 10, 0, 0));   // the record: 12-26 in use
@@ -216,7 +219,7 @@ public static partial class AgentHarness
                 Silent(1000);
                 Check(LaneState() == "held/GO_RUNTIME" && ModeNow() == "auto", "no runtime connected 30 minutes before the open: held GO_RUNTIME, the Arm stands: " + LaneState());
                 LaneRunner("sample-build-1", "lane/9");
-                Check(LaneState() == "held/GO_RUNTIME" && LaneJson().Contains("named no contract"), "a runner with no common contract: held GO_RUNTIME: " + LaneJson());
+                Check(LaneState() == "held/GO_RUNTIME" && LaneJson().Contains("speaks a version of the lane rules this ChartBridge does not"), "a runner with no common contract: held GO_RUNTIME: " + LaneJson());
                 LaneRunner("sample-build-1", "lane/1");
                 Advance(1000);
                 Check(LaneJson().Contains("\"armedFor\":\"2026-10-15\"") && LaneState() != "held/GO_RUNTIME", "a lane/1 runtime says hello before the open: the hold goes, checked again: " + LaneState());
@@ -279,7 +282,7 @@ public static partial class AgentHarness
                 A(Good(NewId()));
                 Check(AgentReject().Contains("STOP_LANE_CHANGE") && AgentReject().Contains("rules changed"), "B2: rules not the Arm's: a plan refused: " + AgentReject());
                 Tick();
-                Check(LaneState() == "stopped/STOP_LANE_CHANGE" && LaneJson().Contains("its rules changed since the Arm") && ModeNow() == "shadow", "B2: and disarmed (STOP_LANE_CHANGE), said to Legion: " + LaneState());
+                Check(LaneState() == "stopped/STOP_LANE_CHANGE" && LaneJson().Contains("trading rules changed since it was armed") && ModeNow() == "shadow", "B2: and disarmed (STOP_LANE_CHANGE), said to Legion: " + LaneState());
                 P(LaneRules());
                 Check(!Rejected("lr"), "the rules set again while disarmed: " + PageReject());
             });
@@ -414,6 +417,8 @@ public static partial class AgentHarness
                 }
                 finally { ChartBridgeLegion.ResetConfig(); ChartBridgeLegion.Clear(); }
             });
+
+            Lanes091(rf, pickPath);
         }
         finally
         {
@@ -426,5 +431,95 @@ public static partial class AgentHarness
             ChartBridgeRoster.FolderSetting = "";
             et = new DateTime(2026, 10, 9, 10, 0, 0);
         }
+    }
+
+    // 0.9.1 (Anthony's rulings of 2026-12-16): each part fails on 0.9.0 and passes on 0.9.1. Runs after Lanes' own parts (the lane deleted,
+    // et on Friday 2026-10-16 10:00), forward in time only.
+    static void Lanes091(string rf, string pickPath)
+    {
+        Action<string> arm = cid => { int n = Count(page, "laneArmed"); P(ArmMsg(cid, "lanepick.json", ShaOf(pickPath))); Check(Count(page, "laneArmed") == n + 1, "0.9.1: armed (" + cid + "): " + PageReject()); Tick(); };
+        Part("lanes 0.9.1: setup (a lane again, a lane/1 runtime)", () =>
+        {
+            P("{\"type\":\"agentAccount\",\"cid\":\"n0\",\"agent\":\"manrae\",\"account\":null}");
+            P("{\"type\":\"laneSave\",\"cid\":\"n1\",\"stage\":\"eval\",\"seats\":[\"PROP-1\"]}");
+            Check(!Rejected("n1") && ChartBridgeLanes.IsLane("manrae"), "0.9.1: the lane saved again: " + PageReject());
+            LaneRunner("sample-build-1", "lane/1");
+            arm("n2");
+            Check(LaneState() == "live", "0.9.1: armed and live on Friday 2026-10-16 10:00: " + LaneState());
+        });
+
+        Part("lanes 0.9.1 (22d): the pick file checked on every pass, mid-session", () =>
+        {
+            File.WriteAllText(pickPath, "{\"format\":\"specrunner.roster/1\",\"bot\":\"sample\",\"note\":\"changed mid-session\"}");
+            Tick();
+            Check(LaneState() == "stopped/STOP_PICK_CHANGED" && ModeNow() == "shadow" && LaneJson().Contains("changed since the lane was armed"),
+                  "22d: the pick changed at 10:00, mid-session: disarmed at the next pass (0.9.0 waited for the check before the next session): " + LaneState());
+            arm("n3");
+            Check(LaneState() == "live", "22d: armed again on the changed file: " + LaneState());
+            string keep = File.ReadAllText(pickPath);
+            File.Delete(pickPath);
+            Tick();
+            Check(LaneState() == "stopped/STOP_PICK_CHANGED" && ModeNow() == "shadow" && LaneJson().Contains("is gone from the roster folder"), "22d: the pick file gone: disarmed at once: " + LaneState());
+            File.WriteAllText(pickPath, keep);
+            arm("n4");
+            Tick(); Tick();
+            Check(LaneState() == "live" && ModeNow() == "auto", "22d: the same file on every pass: nothing happens: " + LaneState());
+        });
+
+        Part("lanes 0.9.1 (22b): an armed lane flat between sessions does not hold an update", () =>
+        {
+            int others = ChartBridgeAgents.ArmedCount() - (M.ArmedForCopy() ? 1 : 0);
+            Check(M.ArmedForCopy(), "22b: armed in the session: it holds an update");
+            et = new DateTime(2026, 10, 16, 17, 30, 0);   // Friday after the close: the weekend
+            Advance(1000);
+            Check(ModeNow() == "auto" && !M.ArmedForCopy() && ChartBridgeAgents.ArmedCount() == others && ChartBridgeServer.CopyGateJson(false).Contains("\"agentsArmed\":" + others),
+                  "22b: armed, flat, the market closed: it does not hold an update (0.9.0 counted it): " + ChartBridgeServer.CopyGateJson(false));
+            SetPos(prop1, mnq, 1);
+            Check(M.ArmedForCopy(), "22b: a position on its seat between sessions: it holds the update");
+            Settle(prop1);
+            Check(!M.ArmedForCopy(), "22b: flat again: it does not");
+            Restart();
+            Check(LaneState() == "stopped/STOP_RESTART" && ModeNow() == "shadow", "22b: after the update (a restart) the lane comes back disarmed: re-armed by hand: " + LaneState());
+        });
+
+        Part("lanes 0.9.1 (23f): a late runner releases a hold for no runtime by itself", () =>
+        {
+            LaneRunner("sample-build-1", "lane/1");
+            arm("n5");
+            Silent(6000);   // the runtime goes away
+            et = new DateTime(2026, 10, 18, 17, 30, 0);   // Sunday, 30 minutes before the open of the session of 2026-10-19
+            Silent(1000);
+            Check(LaneState() == "held/GO_RUNTIME" && LaneJson().Contains("not running and ready 30 minutes before the open"), "23f: no runtime near the open: held GO_RUNTIME: " + LaneState());
+            et = new DateTime(2026, 10, 19, 10, 0, 0);   // after the open, still no runtime
+            Silent(1000);
+            Check(LaneState() == "held/GO_RUNTIME", "23f: still held after the open: " + LaneState());
+            LaneRunner("sample-build-1", "lane/1");
+            Advance(1000);
+            Check(LaneState() == "live" && LaneJson().Contains("after the open, so the hold for a missing bot program was released by itself") && LaneJson().Contains("\"armedFor\":\"2026-10-19\""),
+                  "23f: a lane/1 runtime says hello after the open: the hold is released by itself and the feed says so (0.9.0 held it all session): " + LaneJson());
+            Order o = PlacedOn(prop1, Good(NewId()));
+            Check(o != null, "23f: and it trades: " + AgentReject());
+            Settle(prop1); Tick();
+        });
+
+        Part("lanes 0.9.1 (rule 3): a short day holds the lane (GO_SHORT_DAY), the Arm stands", () =>
+        {
+            et = new DateTime(2026, 11, 25, 17, 30, 0);   // the break before the session of 2026-11-26 (Thanksgiving, a holiday halt)
+            Advance(1000);
+            Check(LaneState() == "held/GO_SHORT_DAY" && ModeNow() == "auto" && FileText("lane-manrae.txt").Contains("armedAt") && LaneJson().Contains(ChartBridgeGroups.ShortDayWords),
+                  "rule 3: a short day: held GO_SHORT_DAY with its one sentence, the Arm stands: " + LaneJson());
+            Check(ChartBridgeLanes.AlertsJson(clock).Contains("\"code\":\"GO_SHORT_DAY\""), "rule 3: said to Legion (laneAlerts)");
+            et = new DateTime(2026, 11, 26, 10, 0, 0);
+            Advance(1000);
+            A(Good(NewId()));
+            Check(AgentReject().Contains("GO_SHORT_DAY") && prop1.Orders.Count(x => ChartBridgeAgents.IsEntryName(x.Name) && IsLive(x)) == 0, "rule 3: a plan on the short day: refused with the code, nothing placed: " + AgentReject());
+            et = new DateTime(2026, 11, 29, 17, 30, 0);   // Sunday before the open of 2026-11-30, a full session
+            Advance(1000);
+            et = new DateTime(2026, 11, 30, 10, 0, 0);
+            Advance(1000);
+            Check(LaneState() == "live" && LaneJson().Contains("\"armedFor\":\"2026-11-30\""), "rule 3: the next full session: live again with no new Arm: " + LaneState());
+            P("{\"type\":\"laneDisarm\",\"cid\":\"n9\",\"lane\":\"manrae\",\"flatten\":false}");
+            Check(LaneState() == "stopped/STOP_ANTHONY" && LaneJson().Contains("Anthony disarmed the lane"), "the end: disarmed, said in one plain sentence: " + LaneState());
+        });
     }
 }

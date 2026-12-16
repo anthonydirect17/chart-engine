@@ -2621,7 +2621,8 @@ namespace NinjaTrader.NinjaScript.AddOns
         internal bool ModeIs(string m) { lock (Sync) return mode == m; }
         // 0.6.27 (plan step 5): armed for the PC updater's copy gate (/diag copyGate): any mode but shadow, or a saved Auto that a start is
         // about to give back (autoRestorePending). Read only.
-        internal bool ArmedForCopy() { lock (Sync) return mode != "shadow" || autoRestorePending; }
+        // 0.9.1 (Anthony's ruling 22b): an armed lane flat between sessions does not count (LaneFlatBetweenSessions, ChartBridgeLanes.cs).
+        internal bool ArmedForCopy() { bool armed; lock (Sync) armed = mode != "shadow" || autoRestorePending; return armed && !LaneFlatBetweenSessions(); }
         internal bool RuleAllows(bool market) { lock (Sync) return rulesBroken == null && (market ? rules.MarketEntry : rules.NoTarget); }
         internal bool StopAllowed() { lock (Sync) return rulesBroken == null && rules.StopEntry; }   // 0.7.0
         internal void ForgetAuto(string why) { lock (PlaceGate) DropAutoIntent(why); }

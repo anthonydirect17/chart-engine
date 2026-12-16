@@ -33,6 +33,7 @@
 # 0.8.0 (the reset build items 10 to 12): the early close flat, the runner's expected position, the held list (check/OrderPathHarness.cs, run inside AgentHarness).
 # 0.8.3: the calendar roll of NQ with MNQ and ES with MES (0.8.1 rolled by liquidity): the December weekend, holds and the loud error, pins, a PC off through the roll, a 0.8.1 file, two PCs, per session, Legion's roll block (check/RollHarness.cs).
 # 0.9.0: the bot module, the lane contract lane/1: the lane, laneArm's 13 checks, the disarms, the before-session check, the handshake, Legion's lanes and fills by change (check/LaneHarness.cs, run inside AgentHarness).
+# 0.9.1 (Anthony's rulings of 2026-12-16): the firm reading fresh for 2 minutes (check/AgentHarness.cs), no automated entry on a short day (check/OrderPathHarness.cs), the lane held GO_SHORT_DAY, the pick on every pass, a lane flat between sessions and the copy gate, a late runner's release (check/LaneHarness.cs Lanes091).
 # The build goes to $CHARTBRIDGE_ORDERS_EXE when set (kept); else to a path of its own for this run ($TMPDIR or /tmp, chartbridge-orders-<pid>.exe, deleted after), so parallel runs never share a build.
 out="${CHARTBRIDGE_ORDERS_EXE:-${TMPDIR:-/tmp}/chartbridge-orders-$$.exe}"
 cd "$(dirname "$0")/.." && mcs -langversion:5 -nowarn:67,169,219,414 -r:System.dll -r:System.Core.dll -out:"$out" \

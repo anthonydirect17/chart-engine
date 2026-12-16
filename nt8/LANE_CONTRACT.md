@@ -352,3 +352,33 @@ Shapes this text left open, as the build defines them (Bot-Lab's Legion side of 
   words; the lane messages and `CONTRACT` carry codes); the lane's `pc`, `mode` `off` and `day` fields in the feed (the
   agent's strip carries its day); Legion dropping `agentRules`, `agentPick` and `agentMode` for lanes (a lane refuses
   `agentPick`, `agentAccount`, `agentMode` `auto` and `copilot` itself).
+
+## 16. Added in ChartBridge 0.9.1 (Anthony's rulings of 2026-12-16; built, not installed)
+
+Anthony's bot rules stay the rules: a bot trades only what was armed and stops and says so when the code or the pick changes;
+it keeps the trading rules (flat by 15:55, never through 17:00 to 18:00, no short days); it never breaks the account's limits;
+when in doubt it does not trade and says why in one plain sentence. 0.9.1 brings the module and the order path in line:
+
+- **One PC per firm, the takeover gap** (rule 2): a trader's new entry on a prop account needs The Desk's account ledger read in
+  the last 2 minutes (two missed reads of the once a minute poll; 10 minutes in 0.9.0). Exits always go; Anthony's own ticket
+  uses the last reading whatever its age, as before.
+- **No new entry on a short day** (rule 3): on a session the shared CME calendar closes early (an early close or a holiday
+  halt), the order path refuses every new entry of the bot, an agent, a lane and the copier all session, in one sentence: "No new
+  entry today: a short day (an early close or a holiday halt); exits, flattens and stops still work". A session date the shared
+  calendar does not cover is never guessed a full one: no new entry there either. Anthony's own ticket is never held by it; exits,
+  flattens and stops always work; the early close flat stays as the backstop for a position carried in. The before-session check
+  holds an armed lane for such a session with `GO_SHORT_DAY` (state `held`, the Arm stands; checked again before the next
+  session).
+- **The pick on every pass** (ruling 22d): the armed pick file is read on every pass of the lane watcher (the roster's 2 s limit),
+  not only before the session and at a hello: other bytes than the Arm's `pickSha`, or the file gone from the roster folder,
+  disarm at once (`STOP_PICK_CHANGED`). A roster folder that cannot be read decides nothing on a pass (the before-session check
+  holds `GO_PICK` for it).
+- **An update between sessions** (ruling 22b, "after an update ALWAYS re-arm by hand"): an armed lane does not hold a ChartBridge
+  update (the PC updater's copy gate, `/diag` `copyGate` `agentsArmed`) while it is flat between sessions: the market closed (the
+  17:00 to 18:00 break, the weekend, a holiday or a halt), no position, working entry or proposal of its own and every seat idle.
+  The update restarts ChartBridge and every lane comes back disarmed (`STOP_RESTART`); Anthony re-arms by hand.
+- **A late runner** (ruling 23f): a lane held `GO_RUNTIME` because no runtime said hello by the check near the open is released
+  by itself when a `lane/1` runtime says hello later in that session; the check before the session runs again, and the lane's
+  `why` in the feed says the hold was released and when. A runner with no common contract still holds the lane for the session.
+- **Plain words**: every code that refuses an Arm, holds a lane or disarms it carries one plain sentence (no code names in it) in
+  `reason` or `why`; the technical detail goes to the Output window. The codes are unchanged; no check was removed.

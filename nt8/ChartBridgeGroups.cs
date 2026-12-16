@@ -1530,6 +1530,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
             catch (Exception) { exit = false; }
             if (exit) return null;
+            if (source != "page" && !ShortDayRuleOffForCheck) { Func<DateTime> sc = ShortDayClockForCheck; string shortDay = ShortDayWhy(ChartBridgeCme.TradingDay(sc != null ? sc() : ChartBridgeAgents.NowEt())); if (shortDay != null) return shortDay; }   // 0.9.1 (Anthony's rule 3): no new entry by the bot, an agent, a lane or the copier on a short day; his own ticket is never held by it
             string firmWhy = FirmEntryWhy(source, a, root, isBuy, opposite, !advisory);   // plan step 3.5 (0.6.25): one direction per firm, one PC per firm; logged only for a real order attempt (advisory: plan check 10b)
             if (firmWhy != null) return HeldFirm(source, a.Name, root, qty, advisory, firmWhy, out firmWord);   // 0.8.0 (item 12): its word, and Legion's held list
             EnsureLoaded();
@@ -1560,6 +1561,22 @@ namespace NinjaTrader.NinjaScript.AddOns
                 return null;
             }
             catch (Exception ex) { return "ChartBridge could not read group " + g.Name + "'s positions and orders (" + ex.Message + "): the entry is refused"; }
+        }
+
+        // 0.9.1 (Anthony's rule 3, 2026-12-16: no trades on short days): on a session the shared CME calendar closes early (an early
+        // close or a holiday halt, ChartBridgeCme.EarlyClose by the session's date) nothing automated takes a new entry all session:
+        // the bot, every agent and lane, and the copier (EntryCheck, after an exit of the account's own position has passed, so exits,
+        // flattens and stops always go). Anthony's own ticket ("page") is never held by it. A session date the shared calendar does not
+        // cover is never guessed to be a full one: no new entry there either. The early close flat (0.8.0 item 10) stays as the
+        // backstop for a position carried in. Null when the session is a full one the calendar covers, else the one plain sentence.
+        internal static Func<DateTime> ShortDayClockForCheck;   // the harness only: its New York clock for this rule (null in NinjaTrader: the agents' clock, New York time)
+        internal static bool ShortDayRuleOffForCheck;   // the harness only: puts a position on before the early close flat is tested (never set in NinjaTrader)
+        public const string ShortDayWords = "No new entry today: a short day (an early close or a holiday halt); exits, flattens and stops still work";
+        public static string ShortDayWhy(DateTime session)
+        {
+            if (!ChartBridgeCme.CalendarCovers(session))
+                return "No new entry today: ChartBridge's CME holiday calendar does not reach " + session.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ", so a short day cannot be ruled out; exits, flattens and stops still work";
+            return ChartBridgeCme.EarlyClose(session).HasValue ? ShortDayWords : null;
         }
 
         private static List<ChartBridgeOrders.GroupHolding> Holdings(List<string> members)
@@ -3300,7 +3317,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             private readonly Dictionary<string, string> shown = new Dictionary<string, string>(StringComparer.Ordinal);    // folded firm -> the first way The Desk wrote it
             public string Shown(string firm) { string k = FoldFirm(firm), s; if (k == null) return null; if (!shown.TryGetValue(k, out s)) shown[k] = s = ShowFirm(firm); return s; }
         }
-        public const double FirmFreshMs = 10 * 60 * 1000;
+        public const double FirmFreshMs = 2 * 60 * 1000;   // 0.9.1 (Anthony's rule 2, 2026-12-16: "a PC that cannot confirm it still owns the firm takes no new entries"): two missed reads of the once a minute poll (10 minutes before)
         public static bool FirmHarnessManual;            // test hook: the harness gives the reading (FirmsForCheck) and no poll runs
         private static volatile FirmReading firmReading;
         private static volatile string firmLastError;

@@ -46,8 +46,12 @@ test('lane/1: every code is in the contract\'s Arm checks, its held and stopped 
   }
   const all = new Set(contract.match(/`[A-Z][A-Z0-9_]+`/g).map(s => s.slice(1, -1)).filter(s => /_|^GATE$|^CONTRACT$/.test(s)));
   // ARM_OFF and ARM_APPLY: the two refusals the build defined beside the 13 (section 15, the review of 8181a69)
-  for (const c of all) if (!/^PLAN_/.test(c)) assert.ok([...ARM, ...GO, ...STOP, 'LANE_FILE', 'LANE_ARMED', 'GATE', 'ARM_OFF', 'ARM_APPLY'].includes(c), 'no code outside the lists: ' + c);
+  for (const c of all) if (!/^PLAN_/.test(c)) assert.ok([...ARM, ...GO, ...STOP, 'LANE_FILE', 'LANE_ARMED', 'GATE', 'ARM_OFF', 'ARM_APPLY', 'GO_SHORT_DAY'].includes(c), 'no code outside the lists: ' + c);
   for (const c of ['ARM_OFF', 'ARM_APPLY']) assert.ok(contract.indexOf('`' + c + '`') > contract.indexOf('## 15. Defined at the build'), c + ' only in section 15');
+  // 0.9.1 (Anthony's rule 3, 2026-12-16): GO_SHORT_DAY, the one hold added since, only in section 16, beside its one sentence
+  assert.ok(contract.indexOf('`GO_SHORT_DAY`') > contract.indexOf('## 16. Added in ChartBridge 0.9.1'), 'GO_SHORT_DAY only in section 16');
+  assert.ok(contract.replace(/\s+/g, ' ').includes('"No new entry today: a short day (an early close or a holiday halt); exits, flattens and stops still work"'));
+  assert.ok(read('ChartBridgeGroups.cs').includes('public const string ShortDayWords = "No new entry today: a short day (an early close or a holiday halt); exits, flattens and stops still work";'), 'the contract\'s sentence is the code\'s');
 });
 
 test('lane/1: an Arm stands until stopped, every bot comes back disarmed, the roll disarms the lanes and the roll never disarms', () => {

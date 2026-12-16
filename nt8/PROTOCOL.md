@@ -1150,7 +1150,9 @@ listed account that was not Connected always counted; WORK lists 100 old account
 one never does), `positions` (Connected accounts, ticked or not, with a position in any
 contract, long, short or a quantity), `working` (Connected accounts with an order that may still fill: any state that is
 not done), `botArmed` (the personal bot in any mode but shadow), `agentsArmed` (agents in any mode but shadow, or about to
-get a saved Auto back), `editor` (`"open"`, `"closed"` or `"unknown"`: a NinjaScript Editor window of this NinjaTrader,
+get a saved Auto back; 0.9.1, Anthony's ruling 22b: not an armed lane flat between sessions, the market closed with no position,
+working entry or proposal of its own and every seat idle: the update restarts ChartBridge and every lane comes back disarmed,
+re-armed by hand), `editor` (`"open"`, `"closed"` or `"unknown"`: a NinjaScript Editor window of this NinjaTrader,
 read from inside it, its own window list on its UI thread for at most 1 s, by the window's type or title; `"unknown"` when
 the list cannot be read). The editor is read only when asked: `GET /diag?copyGate=1` (the PC updater's ask, and only the
 updater's); a plain `/diag`, such as the page's once a minute, never touches NinjaTrader's UI thread and says `"editor":
@@ -4451,7 +4453,8 @@ Bot-Lab's `specrunner/` (its plan step 3.5 build); nothing here sizes a trader's
   - and each new entry on a prop account whose firm runs on another PC or has none set (a firm moved to another PC while
     a trader is in Auto: its next entry is refused there). A trader with no prop seat (personal, Sim, None) is not bound.
   Anthony's own ticket and the copier are not bound to a PC (item 79).
-- **Not known:** with no reading, a reading older than 10 minutes, or an account with no firm, a trader's (and the bot's)
+- **Not known:** with no reading, a reading older than 2 minutes (0.9.1, Anthony's rule 2 of 2026-12-16: two missed reads of
+  the once a minute poll; 10 minutes before), or an account with no firm, a trader's (and the bot's)
   new entry on a prop account is refused ("could not tell" is never a yes). Anthony's own ticket and his copier go when the
   firm cannot be known (the 0.6.6 ruling's side for an unreadable `groups.txt`), and use the last reading whatever its age.
 - **The GO size is the file's** (law 9.3): a roster file that carries Anthony's GO (`live`, Bot-Lab's `_check_live`) is served
@@ -5817,6 +5820,12 @@ data side, the roll).
   cursor comes back as a `#fillsFrom<TAB><id>` line in a commands answer or a top-level `fillsFrom` in a JSON answer, and
   the feed says `fillsFrom` and `fillsTo`; no cursor, the full list as before.
 
+- **Added in 0.9.1** (Anthony's rulings of 2026-12-16, contract section 16): a short day holds an armed lane (`GO_SHORT_DAY`)
+  and the order path refuses every automated entry that day; the armed pick file is checked on every pass of the watcher (changed
+  or gone: `STOP_PICK_CHANGED` at once); an armed lane flat between sessions no longer holds an update (`copyGate`), which
+  brings every lane back disarmed; a `GO_RUNTIME` hold for no runtime at the open is released by itself by a later `lane/1`
+  hello that session; every refusal, hold and disarm carries one plain sentence (the detail in the Output window).
+
 Checked by `test/lane-contract.test.js` (the two texts agree on the states and the codes).
 
 ### The calendar roll (0.8.3)
@@ -5947,6 +5956,13 @@ at 13:10 by its rules (the CME early close at 13:15 less 5 minutes)").
   `CalendarTo`: 2024-01-01 to 2027-12-31). `test/nt8-early-close.test.js` holds them to the shared file row for row, so a
   new shared calendar fails that test until the table is copied again. Outside the range nothing is cut, as Bot-Lab's engine
   and runner do (no early close is guessed).
+- **0.9.1 (Anthony's rule 3, 2026-12-16: no trades on short days):** on such a session no automated source takes a new entry
+  at all: `ChartBridgeGroups.EntryCheck` (after an exit of the account's own position has passed) refuses the bot, every agent and
+  lane, and the copier all session with "No new entry today: a short day (an early close or a holiday halt); exits, flattens and
+  stops still work"; a session date the shared calendar does not cover is never guessed a full one ("... does not reach
+  <date>, so a short day cannot be ruled out ..."). Anthony's own ticket is never held by it. The cut times above still apply
+  to the flat, the backstop for a position carried in. An armed lane is held for the session with `GO_SHORT_DAY`
+  (`LANE_CONTRACT.md` section 16).
 - The strip `agent` gains `"earlyClose":{"covered":true,"close":"13:15","entryUntil":"13:09","flatAt":"13:10"}` (the times in
   force) only on such a session, and `"earlyClose":{"covered":false,"close":null,"entryUntil":null,"flatAt":null}` on a session
   past the shared calendar (nothing is cut there, and Legion can say the calendar does not cover it). `/diag` `agents.<id>.earlyClose`: `{"today":"13:15" or null,"covered":true|false,"calendarTo":"2027-12-31"}`.

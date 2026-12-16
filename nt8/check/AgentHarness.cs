@@ -4023,12 +4023,14 @@ public static partial class AgentHarness
         Check(why.Contains("the market is closed now"), "0.5.2: Friday 18:30: the market is closed until Sunday 18:00: " + why);
         why = RefusedAt(new DateTime(2026, 12, 25, 10, 0, 0));
         Check(why.Contains("the market is closed now"), "0.5.2: Christmas Day (a CME holiday, no session): the market is closed: " + why);
-        Check(PlacesAt(new DateTime(2026, 12, 24, 12, 0, 0)), "0.5.2: Christmas Eve (an NYSE early close) at 12:00: open, placed");
+        why = RefusedAt(new DateTime(2026, 12, 24, 12, 0, 0));
+        Check(why.Contains(ChartBridgeGroups.ShortDayWords) && !why.Contains("the market is closed now"), "0.5.2, 0.9.1 (Anthony's rule 3): Christmas Eve (an early close) at 12:00: the market is open, but a short day: no new entry: " + why);
         why = RefusedAt(new DateTime(2026, 12, 24, 13, 20, 0));
         Check(why.Contains("the market is closed now"), "0.5.2: Christmas Eve after the 13:15 halt: the market is closed: " + why);
         why = RefusedAt(new DateTime(2026, 11, 26, 13, 5, 0));
         Check(why.Contains("the market is closed now"), "0.5.2: Thanksgiving after the 13:00 halt: the market is closed: " + why);
-        Check(PlacesAt(new DateTime(2026, 11, 26, 12, 0, 0)), "0.5.2: Thanksgiving before the 13:00 halt: open, placed");
+        why = RefusedAt(new DateTime(2026, 11, 26, 12, 0, 0));
+        Check(why.Contains(ChartBridgeGroups.ShortDayWords) && !why.Contains("the market is closed now"), "0.5.2, 0.9.1 (Anthony's rule 3): Thanksgiving before the 13:00 halt: open, but a short day: no new entry: " + why);
 
         // a position held from 22:00 across midnight stays; the flatten comes at 15:55
         FullFresh(new DateTime(2026, 10, 8, 22, 0, 0));
@@ -4092,7 +4094,10 @@ public static partial class AgentHarness
         et = fill.AddMinutes(-10);
         Advance(1000);
         if (ModeNow() != "auto") Mode("manrae", "auto");   // F4: the clock moved to another trading day, where Auto is set again
-        Order e = PlacedOn(sime, Good(NewId()));
+        ChartBridgeGroups.ShortDayRuleOffForCheck = true;   // 0.9.1: a short day takes no new entry; this case is the halt's flatten of a position carried in
+        Order e;
+        try { e = PlacedOn(sime, Good(NewId())); }
+        finally { ChartBridgeGroups.ShortDayRuleOffForCheck = false; }
         Check(e != null, label + ": placed before the halt");
         if (e == null) return;
         et = fill;
@@ -8624,11 +8629,21 @@ public static partial class AgentHarness
             Check((Gate("agent:manrae", prop1, "MNQ", true) ?? "").Contains("has not been read") && Gate("page", prop1, "MNQ", true) == null, "unknown: nothing read at all: a trader refused, his ticket goes");
             ChartBridgeGroups.FirmErrorForCheck("made-up: The Desk did not answer");
             Check(ChartBridgeGroups.SeatsFirmWhy(new[] { "PROP-1" }).Contains("made-up: The Desk did not answer"), "unknown: the read's failure is named");
+            // 0.9.1 (Anthony's rule 2, 2026-12-16): a PC that cannot confirm it still owns the firm takes no new entries: two missed reads
+            // of the once a minute poll (2 minutes) is stale; 0.9.0 waited 10 minutes. His own ticket uses the last reading whatever its age.
+            Check(ChartBridgeGroups.FirmFreshMs == 2 * 60 * 1000, "0.9.1 rule 2: the firm reading is fresh for 2 minutes: " + ChartBridgeGroups.FirmFreshMs);
+            Firms(true, Here, 3 * 60000);
+            Check((Gate("agent:demob", prop2, "MNQ", true) ?? "").Contains("was last read 3 minutes ago") && Gate("page", prop2, "MNQ", true) == null,
+                  "0.9.1 rule 2: a 3 minute old reading (two missed reads): a trader takes no new entry; his own ticket goes: " + Gate("agent:demob", prop2, "MNQ", true));
+            Mode("manrae", "auto");
+            Check(PageReject().Contains("auto refused: The Desk's account ledger (each prop account's firm and its PC) was last read 3 minutes ago") && ModeNow() == "shadow", "0.9.1 rule 2: Auto refused on a 3 minute old reading: " + PageReject());
+            Firms(true, Here, 90000);
+            Check(!(Gate("agent:demob", prop2, "MNQ", true) ?? "").Contains("was last read"), "0.9.1 rule 2: a reading 90 s old (one read missed at most) is still fresh: " + Gate("agent:demob", prop2, "MNQ", true));
             // a stale reading: a trader refused; his own ticket still uses it for the direction
             Firms(true, Here, ChartBridgeGroups.FirmFreshMs + 60000);
             SetPos(prop1, mnq, 1);
             Mode("manrae", "auto");
-            Check(PageReject().Contains("auto refused: The Desk's account ledger (each prop account's firm and its PC) was last read 11 minutes ago") && ModeNow() == "shadow", "stale: Auto refused on an 11 minute old reading: " + PageReject());
+            Check(PageReject().Contains("auto refused: The Desk's account ledger (each prop account's firm and its PC) was last read 3 minutes ago") && ModeNow() == "shadow", "stale: Auto refused on a 3 minute old reading (the fresh time and a minute): " + PageReject());
             Check((Gate("agent:demob", prop2, "MNQ", true) ?? "").Contains("was last read") && (Gate("page", prop2, "MNQ", false) ?? "").Contains("Firm " + Lucid + " is long"),
                   "stale: a trader refused; his ticket's sell on PROP-2 still meets the firm's direction");
             Check(ChartBridgeGroups.SeatsFirmWhy(new[] { "MINE-1", "SIM-E", "Sim101", "-" }) == null, "unknown: a trader with no prop seat (personal, Sim, None) is not bound");

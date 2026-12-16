@@ -640,11 +640,63 @@ test('0.9.0: the bot module (lane/1): only ChartBridge.cs (its version and one d
   assert.match(read('check/orders.sh'), /check\/LaneHarness\.cs/);
 });
 
+test('0.9.1: Anthony\'s rulings of 2026-12-16: only ChartBridge.cs (its version), ChartBridgeLanes.cs (the bot module), ChartBridgeAgents.cs (ArmedForCopy, one line) and ChartBridgeGroups.cs (the firm reading\'s freshness, the short day line in EntryCheck and its rule) change; every other add-on file is the 0.9.0 file byte for byte, the order path among them', () => {
+  if (!/public const string Version = "0\.9\.1";/.test(read('ChartBridge.cs'))) return;   // a later release may change them
+  const sha = t => crypto.createHash('sha256').update(t).digest('hex');
+  const want = {
+    'ChartBridgeAccounts.cs': '6ba01a33e340e885d455d42fbb0a29fa078aca84918599a4598ace3c01db23df',
+    'ChartBridgeBars.cs': '8e6be0a8de33123c96614e6647c5f4494c61f788c2c41b4bc683263aba0fc693',
+    'ChartBridgeBot.cs': '22cf279f67321db64029c8b647c913674cfc208809aac48f5b96911998d8777b',
+    'ChartBridgeCopier.cs': '72e1782b10e6689de51cd2f39535c0791347ec363ffbca6dcf0d6fd83fe00412',
+    'ChartBridgeLegion.cs': '40f823ae312f9585d326087ca637e12e44ddb075650c564891e413001298145c',
+    'ChartBridgeMerge.cs': 'c760c7b875ea5a318270958711107ac26faff88503323808f93e59bc37e1261a',
+    'ChartBridgeOrderRecord.cs': 'de33b77a1d774d2ce8d11a5f3a8e927f1ff085c7d8f47259ff6a542d18ccc1f1',
+    'ChartBridgeOrders.cs': '4e01b0f56f802dd9430d1689fb12cdcde3a5d886daf1d88f7971a986f5c09d16',
+    'ChartBridgePin.cs': '8c6b28abf30cc716b7175fa3c1fd4e1cb9ca0c9407a19a03357830028481e3eb',
+    'ChartBridgeRoll.cs': '1cd39102fd2e68f33a57413a10791006ab04db16d7e200fc4c579b6e359656e2',
+    'ChartBridgeStops.cs': 'f2d74c58a904a5ba448ca5ebceb05f25b01d55642ddfdf1323b0c7dbf95f5d3c',
+    'ChartBridgeStrategies.cs': '5540baeb3e1272a3a995cb2ff71330608e39351c2a636c2da451c435c59efffb',
+    'ChartBridgeTape.cs': 'b5150cf7dbea2244da11d49511d163b4666a2403b9e21ebd10ea44a25da87fd1',
+    'ChartBridgeTicks.cs': '0825a417cf632d9430198609e3fd9931ee016e631948e1baddb5ad9529b25019',
+    'ChartBridgeV3.cs': '4ea9774ee3d30e619d1b849965b68565c24eed8f276194deaf93ee23242261dc',
+  };
+  const addons = JSON.parse(read('install-files.json')).addons.map(f => f.replace(/^nt8\//, ''));
+  assert.deepStrictEqual(addons.filter(f => !want[f]).sort(), ['ChartBridge.cs', 'ChartBridgeAgents.cs', 'ChartBridgeGroups.cs', 'ChartBridgeLanes.cs'], 'every add-on file is checked or named as changed');
+  for (const [f, h] of Object.entries(want)) assert.strictEqual(sha(read(f).replace(/\r/g, '')), h, f + ' is the 0.9.0 file');
+  // ChartBridge.cs: the 0.9.0 file but its version line
+  const cb = read('ChartBridge.cs').replace(/\r/g, '');
+  const vNow = /        public const string Version = "0\.9\.1";   \/\/ 0\.9\.1 [^\n]*? 0\.9\.0 \(the rebuild's bot module[^\n]*\n/.exec(cb);
+  assert.ok(vNow, 'the 0.9.1 version line, its note before 0.9.0\'s');
+  assert.strictEqual(sha(cb.replace(vNow[0], 'VERSIONLINE\n')), '3d52558f011148824345fc9c5f7f445d0a272762e60aa1ebf8ba6964ecce829f', 'ChartBridge.cs is the 0.9.0 file but the version line');
+  // ChartBridgeAgents.cs: the 0.9.0 file but ArmedForCopy (22b: an armed lane flat between sessions does not hold an update)
+  const ag = read('ChartBridgeAgents.cs').replace(/\r/g, '');
+  const agNow = '        // 0.9.1 (Anthony\'s ruling 22b): an armed lane flat between sessions does not count (LaneFlatBetweenSessions, ChartBridgeLanes.cs).\n        internal bool ArmedForCopy() { bool armed; lock (Sync) armed = mode != "shadow" || autoRestorePending; return armed && !LaneFlatBetweenSessions(); }\n';
+  const agWas = '        internal bool ArmedForCopy() { lock (Sync) return mode != "shadow" || autoRestorePending; }\n';
+  assert.ok(ag.split(agNow).length === 2, 'ArmedForCopy, once');
+  assert.strictEqual(sha(ag.replace(agNow, agWas)), '63da2e5f8b78e86bde958f74ba7192753e9975e8fbb78db9fc4c2f6cf0e5db9f', 'ChartBridgeAgents.cs is the 0.9.0 file but ArmedForCopy');
+  // ChartBridgeGroups.cs: the 0.9.0 file but three places, each listed: the freshness (rule 2), the short day line in EntryCheck and
+  // its rule (rule 3); every other line of the order path is the 0.9.0 line
+  const g = read('ChartBridgeGroups.cs').replace(/\r/g, '');
+  const freshNow = /        public const double FirmFreshMs = 2 \* 60 \* 1000;   \/\/ 0\.9\.1 [^\n]*\n/.exec(g);
+  const lineNow = /            if \(source != "page" && !ShortDayRuleOffForCheck\) \{[^\n]*\n/.exec(g);
+  const ruleNow = /        \/\/ 0\.9\.1 \(Anthony's rule 3, 2026-12-16: no trades on short days\)[\s\S]*?\n        \}\n\n(?=        private static List<ChartBridgeOrders\.GroupHolding> Holdings)/.exec(g);
+  assert.ok(freshNow && lineNow && ruleNow, 'the three 0.9.1 places in ChartBridgeGroups.cs');
+  assert.strictEqual(sha(g.replace(freshNow[0], '        public const double FirmFreshMs = 10 * 60 * 1000;\n').replace(lineNow[0], '').replace(ruleNow[0], '')),
+                     'cf1a49c5d54662c6cfb4d1d28a5dd5a6a1ee10ceb3c06365317c41317d44e9a1', 'ChartBridgeGroups.cs is the 0.9.0 file but the three listed places');
+  assert.doesNotMatch(ruleNow[0] + lineNow[0], /Flatten\(|Cancel\(|Submit\(|Change\(|CreateOrder\(/, 'the short day rule only refuses a new entry');
+  // the module still never orders by itself
+  const lanes = read('ChartBridgeLanes.cs');
+  assert.doesNotMatch(lanes, /\.(Submit|Change|Cancel|Flatten|CreateOrder)\(|ChartBridgeOrders\.(Place|Submit|Flatten|Cancel)/);
+  assert.doesNotMatch(lanes, /[\u2013\u2014]/, 'no em or en dashes');
+  assert.match(lanes, /code = "GO_SHORT_DAY"; why = shortDay;/);
+  assert.match(read('check/LaneHarness.cs'), /Lanes091\(rf, pickPath\);/);
+});
+
 /* the review of 93 (NOTE 10): a pin test that returns early reads "ok"; that is how 0.6.20 lost this one. A ChartBridge version
    this file does not know now FAILS, so each release re-pins on purpose (add the version below with its listed changes). */
 test('the pin tests know this ChartBridge version (a new release re-pins on purpose)', () => {
   const v = (/public const string Version = "([0-9.]+)";/.exec(read('ChartBridge.cs')) || [])[1];
-  assert.ok(['0.6.19', '0.6.20', '0.6.21', '0.6.22', '0.6.23', '0.6.24', '0.6.25', '0.6.26', '0.6.27', '0.6.28', '0.7.0', '0.7.1', '0.7.2', '0.8.0', '0.8.1', '0.8.2', '0.8.3', '0.9.0'].includes(v), 'ChartBridge ' + v + ' is not pinned here: re-pin test/nt8-record.test.js for it');
+  assert.ok(['0.6.19', '0.6.20', '0.6.21', '0.6.22', '0.6.23', '0.6.24', '0.6.25', '0.6.26', '0.6.27', '0.6.28', '0.7.0', '0.7.1', '0.7.2', '0.8.0', '0.8.1', '0.8.2', '0.8.3', '0.9.0', '0.9.1'].includes(v), 'ChartBridge ' + v + ' is not pinned here: re-pin test/nt8-record.test.js for it');
 });
 
 test('0.6.19: the day\'s profit stop: only ChartBridgeAgents.cs changed; every other add-on file but ChartBridge.cs (its version) is the 0.6.18 file byte for byte, the groups and the order path included', () => {
