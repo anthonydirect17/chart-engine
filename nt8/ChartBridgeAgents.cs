@@ -337,6 +337,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             RefreshFiles();
             lock (SdLock) { sdIoSince = double.NaN; sdIoAlarmed = false; }
             LoadStandDowns();   // 0.6.2: the group stand-downs, before any agent can enter
+            ChartBridgeLanes.Load();   // 0.9.0: the lanes (lane-<id>.txt), every one disarmed (STOP_RESTART), before any agent starts
             foreach (ChartBridgeAgent a in list) a.Start();
             RecoverTags();
             if (withTimer) timer = new Timer(delegate { try { Check(); } catch (Exception ex) { ChartBridgeServer.Log("agent check error: " + ex.Message); } }, null, (int)CheckEveryMs, (int)CheckEveryMs);
@@ -1160,6 +1161,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (!ChartBridgeOrders.Enabled) { PageReject(client, cid, id, "trading is off in config.txt"); return; }
                 if (!client.Trader || !ChartBridgeOrders.OriginAllowed(client.Origin)) { PageReject(client, cid, id, "this connection may not trade; reload ChartBridge's page"); return; }
                 if (!ChartBridgeV3.IsV3(client)) { PageReject(client, cid, id, "agent messages are protocol v3: send {\"type\":\"client\",\"v\":3} first"); return; }
+                if (Array.IndexOf(ChartBridgeLanes.MessageTypes, type) >= 0) { ChartBridgeLanes.OnPageMessage(client, type, text); return; }   // 0.9.0: the lane contract (lane/1), its own strict parse (seats is a list) and coded rejects
                 if (d == null) { PageReject(client, cid, id, why); return; }
                 string[] keys;
                 if (!PageKeys.TryGetValue(type, out keys)) { PageReject(client, cid, id, "unknown message type " + type); return; }
@@ -1213,7 +1215,7 @@ namespace NinjaTrader.NinjaScript.AddOns
     }
 
     // ---------------------------------------------------------------- one agent
-    public sealed class ChartBridgeAgent
+    public sealed partial class ChartBridgeAgent   // 0.9.0: partial, its lane side in ChartBridgeLanes.cs (the bot module, lane/1)
     {
         public readonly string Id;
         private readonly int clientId;
@@ -2602,7 +2604,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         // compare it with the trading day now and end Auto on a mismatch, so Auto never outlives 17:00 ET even when the PC slept
         // through the whole break and the reset never ran (no daily-reset.txt, or a plan in the seconds after a wake).
         private string autoDay;
-        private bool AutoDayEnded() { string now = ChartBridgeBranches.DueDay(NowEt()); lock (Sync) return mode == "auto" && autoDay != now; }
+        private bool AutoDayEnded() { if (IsLaneAgent()) return false; string now = ChartBridgeBranches.DueDay(NowEt()); lock (Sync) return mode == "auto" && autoDay != now; }   // 0.9.0: a lane's Arm stands until stopped (lane/1 section 5)
         // Ends Auto when its trading day is over (the same words and steps as the 17:00 reset). True when it did.
         private bool EndAutoIfDayEnded()
         {
@@ -2636,6 +2638,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             string m;
             lock (Sync) { m = mode; autoRestorePending = false; }
+            if (IsLaneAgent()) { DropAutoIntent("a lane's Auto is never saved (lane/1: every lane comes back disarmed after a restart)"); return; }   // 0.9.0
             if (m == "auto" && ChartBridgeBranches.PropKnown && AllSeatsProp())   // 0.8.1: or the ledger decides (a bots-only PC)
             {
                 string err = ChartBridgeFiles.SaveAutoIntent(AutoFile, "agent " + Id, KeyNow());
@@ -2802,6 +2805,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (kill.HasValue) Log("agent " + Id + ": its kill switch is still on (" + KilledWords(kill.Value) + "; kept through the restart): every agent order is refused until it is released on the page");
             // prop accounts: a saved Auto intent is looked for only when a personal account is picked (no pick: as 0.6.15)
             string intent = ChartBridgeBranches.PersonalNamed || ChartBridgeBranches.LedgerDecides ? ChartBridgeFiles.AutoIntent(AutoFile) : null;   // 0.8.1: or a bots-only PC (the ledger decides)
+            if (intent != null && IsLaneAgent()) { DropAutoIntent("a lane is never restored after a restart (lane/1)"); intent = null; }   // 0.9.0: no restore for a lane
             lock (Sync) autoRestorePending = intent != null;
             if (intent != null) Log("agent " + Id + ": a saved Auto is there (agent-" + Id + "-auto.txt): Auto comes back once, only if its account is the same, prop, known, flat and idle, and the kill switch is off");
             Log("agent channel ON for " + Id + ": it may connect at ws://localhost:" + ChartBridgeConfig.Port + "/agent/" + Id + " (account " + AccountWords() + " (" + AcctMark() + ")" + (League ? ", a league seat" : "") + ", starting in shadow)");
@@ -3747,7 +3751,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         private static readonly Dictionary<string, string[]> AgentKeys = new Dictionary<string, string[]>
         {
-            { "agentHello", new[] { "type", "name", "build" } },
+            { "agentHello", new[] { "type", "name", "build", "contract" } },   // 0.9.0: contract, the lane contracts the runner speaks (lane/1)
             { "beat", new[] { "type" } },
             { "subscribe", new[] { "type", "root", "days", "tickHours", "sub" } },
             { "plan", new[] { "type", "id", "root", "side", "kind", "price", "limitPrice", "qty", "stopTicks", "targetTicks", "expireSec", "riskDollars", "setup", "reason", "confidence", "seatsRev", "sizes", "dayStopDollars", "dayLossDollars", "firstTicks", "firstQty", "secondTicks", "secondQty", "beTicks", "timeStopSec", "stopPrice", "targetR", "firstR", "secondR", "beR", "rangeTicks", "rangeBehind", "atrBarMinutes", "atrMult", "firstLevels", "firstMinR", "firstCapR" } },   // 0.6.0: seatsRev, sizes; 0.7.0: the managed exits, the time stop and the stop at a price
@@ -3922,7 +3926,26 @@ namespace NinjaTrader.NinjaScript.AddOns
             string had;
             lock (Sync) had = helloed ? build : null;
             if (had != null && had != bd) { string w = "agentHello cannot change the build on this connection (it said build " + had + "): reconnect to run another build"; ToAgent(Reject(null, w)); Log("agent " + Id + " hello refused: " + w); AgentLog("hello refused: " + w); return; }
-            lock (Sync) { helloed = true; welcomeSent = false; snapshotSent = false; name = nm; build = bd; }   // a second hello too: its welcome first
+            // 0.9.0 (lane/1 section 7): contract, the runner's comma list; no common contract is refused (CONTRACT) and the connection
+            // closes; no contract key is a runner before lane/1, served exactly as before and never trading a lane
+            Val cv;
+            string chosen = null;
+            if (d.TryGetValue("contract", out cv))
+            {
+                string cw = null;
+                chosen = cv.K == 's' ? ChooseContract(cv.T, out cw) : null;
+                if (cv.K != 's') cw = "contract must be a comma list like lane/1";
+                if (chosen == null)
+                {
+                    ToAgent("{\"type\":\"reject\",\"id\":null,\"code\":\"CONTRACT\",\"reason\":" + CbJson.Str(cw) + "}");
+                    Log("agent " + Id + " hello refused: " + cw); AgentLog("hello refused: " + cw);
+                    ChartBridgeClient gone;
+                    lock (Sync) gone = client;
+                    if (gone != null) Lose(gone, "agent " + Id + "'s runner speaks no contract of this ChartBridge (CONTRACT)", true);
+                    return;
+                }
+            }
+            lock (Sync) { helloed = true; welcomeSent = false; snapshotSent = false; name = nm; build = bd; helloContract = chosen; }   // a second hello too: its welcome first
             List<string> served = ServedRoots();   // welcome.instruments and the snapshot cover exactly these roots (section 10)
             ToAgent(WelcomeJson(served));
             lock (Sync) welcomeSent = true;   // only now may agentState go (review D4, E3: helloed stays set for the mute check and ticks)
@@ -3930,6 +3953,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             Snapshot(served);
             lock (Sync) snapshotSent = true;   // 0.5.8: accountState goes after the snapshot
             SendAccountState(true);
+            LaneHello(bd);   // 0.9.0: a lane's changed runtime build or pick file disarms (lane/1 section 5)
             Log("agent " + Id + " (\"" + nm + "\", build " + bd + ") said hello");
             AgentLog("hello: \"" + nm + "\", build " + bd);
             Notify();
@@ -4222,6 +4246,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             // the review of 90 (F4): Auto set in an earlier trading day ends here too, before anything is placed (a plan in the
             // seconds after a wake, before the pass has run)
             if (EndAutoIfDayEnded()) return "the trading day ended (17:00 ET): Auto is off for agent " + Id + "; set Auto again on the Agent tab";
+            string lane = LaneEntryProblem();   // 0.9.0: a lane enters only armed, checked for this session, from a lane/1 runtime (adds to check 2)
+            if (lane != null) return lane;
             if (sd != null) return sd;
             string wait = PendingWords();   // 0.6.3 (review round 2, LOW C)
             if (wait != null) return wait;
@@ -5063,6 +5089,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (EvalExpected(now)) Notify();   // 0.8.0 (item 11): the runner's expected positions against the broker's, a flag only
             TryRestoreAuto();   // prop accounts: the one Auto restore of this start (nothing to do without a saved intent)
             EndAutoIfDayEnded();   // the review of 90 (F4): Auto ends with its trading day, whether or not the 17:00 reset ran
+            LaneCheck(now);   // 0.9.0: a lane's watcher: a disarm (kill, a Stop, the roll, its seats), the before-session check, its state
             ChartBridgeClient silent = null, mute = null;
             bool none, strip = false;
             lock (Sync)
@@ -5485,6 +5512,8 @@ namespace NinjaTrader.NinjaScript.AddOns
         // ---------------------------------------------------------- messages from the page
         public string OnPage(string type, Dictionary<string, Val> d)
         {
+            string lg = LaneGuard(type, d);   // 0.9.0: a lane goes to Auto only by laneArm, its pick by the Arm, its seats by laneSave
+            if (lg != null) return lg;
             if (type == "agentMode") return SetMode(d);
             if (type == "agentKill") return SetKill(d);
             if (type == "agentSeen") return Seen(d);
@@ -6009,6 +6038,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             lock (PlaceGate)
             {
                 if (ChartBridgeBranches.DroppedWhileRetrying("agent:" + Id)) return null;   // 0.6.3 (review round 2, MED A): chosen on the page meanwhile
+                if (IsLaneAgent()) return null;   // 0.9.0: a lane keeps its seats and its Arm through the 17:00 reset (lane/1 section 5); its flat time is unchanged
                 string acct = Account;
                 EndAutoAtReset();   // Anthony 2026-11-11: Auto ends with the trading day, on every kind of account (N4); nothing is kept through the reset
                 if (NoneNow()) return null;
@@ -6536,7 +6566,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
             ins.Append(']');
             return "{\"type\":\"welcome\",\"version\":" + CbJson.Str(ChartBridgeServer.Version) + ",\"agent\":" + CbJson.Str(Id) + ",\"mode\":" + CbJson.Str(m) + ",\"account\":" + ChartBridgeBranches.Json(Account) +
-                   ",\"sim\":" + (SimNow() ? "true" : "false") + ",\"league\":" + (League ? "true" : "false") + ",\"killed\":" + (Killed ? "true" : "false") + ",\"rules\":" + NoteWelcomeRules(EnforcedRulesJson(r)) + ",\"instruments\":" + ins + SeatsWelcomeFields() + PickWelcomeField() +
+                   ",\"sim\":" + (SimNow() ? "true" : "false") + ",\"league\":" + (League ? "true" : "false") + ",\"killed\":" + (Killed ? "true" : "false") + ",\"rules\":" + NoteWelcomeRules(EnforcedRulesJson(r)) + ",\"instruments\":" + ins + SeatsWelcomeFields() + PickWelcomeField() + LaneWelcomeFields() +
                    ",\"strategies\":" + (ChartBridgeOrders.AgentStrategiesOn ? "true" : "false") + "}";   // 0.6.21: pick, only when one is picked; 0.7.0 (the review, N2): Order Strategies on or off (managed exits and a stop at a price need them)
         }
 

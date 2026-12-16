@@ -77,7 +77,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         }
 
         // ---------------------------------------------------------- Legion's commands (the controls)
-        public static readonly string[] Commands = { "agentMode", "agentPick", "agentAccount", "agentStopAll", "agentFlattenOff", "accountGroup", "memberBench", "agentRules", "groupSave" };   // Anthony 2026-12-05: agentRules, the build's own rules sent by Legion's Arm from its roster file; groupSave, a new lane (Legion sends a new group only)
+        public static readonly string[] Commands = { "agentMode", "agentPick", "agentAccount", "agentStopAll", "agentFlattenOff", "accountGroup", "memberBench", "agentRules", "groupSave", "laneArm", "laneDisarm", "laneSave", "laneDelete", "laneDemote" };   // 0.9.0: the five lane commands of lane/1 (LANE_CONTRACT.md section 6)   // Anthony 2026-12-05: agentRules, the build's own rules sent by Legion's Arm from its roster file; groupSave, a new lane (Legion sends a new group only)
         public const string CommandsHead = "legion.commands/1";
         public const int MaxCommands = 50, KeepIds = 500, MaxAcks = 100;
         private static readonly System.Text.RegularExpressions.Regex IdRx = new System.Text.RegularExpressions.Regex("^[A-Za-z0-9_-]{1,40}$");
@@ -346,7 +346,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         public static string Core(string accounts, string groups, IEnumerable<string> agents, string bot) { return Core(accounts, groups, agents, bot, "[]", "{}"); }
         public static string Core(string accounts, string groups, IEnumerable<string> agents, string bot, string fills, string quotes)
         {
-            StringBuilder b = new StringBuilder("\"format\":\"legion.pc/1\"");
+            StringBuilder b = new StringBuilder("\"format\":\"legion.pc/1\",\"contract\":\"lane/1\"");   // 0.9.0: the lane contract beside the format (lane/1 section 7)
             b.Append(",\"pc\":").Append(CbJson.Str(ChartBridgeBars.PcName()))
              .Append(",\"version\":").Append(CbJson.Str(ChartBridgeServer.Version))
              .Append(",\"accounts\":").Append(string.IsNullOrEmpty(accounts) ? "null" : accounts)
@@ -358,7 +358,9 @@ namespace NinjaTrader.NinjaScript.AddOns
              .Append(",\"acks\":").Append(AcksJson())
              .Append(",\"held\":").Append(HeldJson(NowMs()))   // 0.8.0 (item 12): entries held back by a limit
              .Append(",\"botsOnly\":").Append(BotsOnly ? "true" : "false")
-             .Append(",\"roll\":").Append(ChartBridgeRoll.LegionJson());   // 0.8.3: the calendar roll per pair (held, loud, a stale pin, a leftover)
+             .Append(",\"roll\":").Append(ChartBridgeRoll.LegionJson())   // 0.8.3: the calendar roll per pair (held, loud, a stale pin, a leftover)
+             .Append(",\"lanes\":").Append(LanesJson())   // 0.9.0: each lane's state, code and words (lane/1 section 6), counts and group ids only
+             .Append(",\"laneAlerts\":").Append(LaneAlertsJson());   // 0.9.0: one line per disarm or hold, for Legion's alerts
             return b.ToString();
         }
 
@@ -379,6 +381,8 @@ namespace NinjaTrader.NinjaScript.AddOns
         }
 
         private static void Note(string text) { lock (Sync) why = text; }
+        private static string LanesJson() { try { return ChartBridgeLanes.FeedJson(); } catch (Exception) { return "[]"; } }
+        private static string LaneAlertsJson() { try { return ChartBridgeLanes.AlertsJson(NowMs()); } catch (Exception) { return "[]"; } }
 
         // Sends the core when it changed or the heartbeat is due, one send at a time (a slow Legion never stacks sends up).
         public static bool MaybeSend(string core)

@@ -1,0 +1,943 @@
+// ChartBridge's bot module: the lanes (ChartBridge 0.9.0, the lane contract lane/1). Part of the ChartBridge add-on; install it with
+// the other files. The spec is nt8/LANE_CONTRACT.md (frozen as written) and nt8/PROTOCOL.md, "The lane contract (lane/1)".
+//
+// A lane is one bot trading one eval, one group of evals, one funded account or (later) one live account, on this PC. Here a lane is
+// an agent of config.txt's agents line (its runner connects to /agent/<id> as today, one connection a lane) with a lane file,
+// lane-<id>.txt next to config.txt: its stage, its seat (one account or group:<id>), its pick and the Arm record. The agent does the
+// trading exactly as before: every plan goes through its plan checks 1 to 12, the owner lock, the shared gates and the order path,
+// unchanged; this file only decides WHEN the lane may enter (armed, the before-session check passed, its runtime speaking lane/1) and
+// adds one refusal to the agent's checks for a lane that may not. It never places an order of its own; a disarm cancels the lane's
+// own unfilled entries through the agent's own cancel, and laneDisarm with flatten runs the agent's own flatten.
+//
+//   laneArm      one step, all or nothing: the 13 checks of LANE_CONTRACT.md section 4 in order (the first that fails refuses the
+//                whole Arm with its code and nothing changes), then the pick and Auto under the agent's placement gate.
+//   An Arm stands until stopped (no end at 17:00 ET for a lane); it is checked before each session (GO_PICK, GO_HOLD, GO_SEAT,
+//   GO_RUNTIME, GO_SIZE): a failed check holds the lane for that session, the Arm stands.
+//   Disarmed (stopped, mode shadow, unfilled entries cancelled, a position kept with its stop and target, the Arm record cleared from
+//   the file, one line to Legion) by: laneDisarm and every Stop of Anthony's (STOP_ANTHONY), the kill switch (STOP_KILL), Legion's
+//   Demote (STOP_FLAG), a restart (STOP_RESTART: every lane starts disarmed, no restore), the roll at rollAt (STOP_ROLL), a change of
+//   its stage or seats (STOP_LANE_CHANGE), a changed pick file (STOP_PICK_CHANGED) and a changed runtime build (STOP_RUNTIME_CHANGED).
+//   The roll itself is never changed: the module reads the roll's decision (ChartBridgeRoll, read only) and disarms its own lanes.
+// Written in C# 5 syntax (NinjaTrader 8 compiles NinjaScript as C# 5).
+#region Using declarations
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using NinjaTrader.Cbi;
+#endregion
+
+namespace NinjaTrader.NinjaScript.AddOns
+{
+    // The Arm record (LANE_CONTRACT.md section 4), kept in the lane file while armed.
+    public sealed class ChartBridgeLaneArm
+    {
+        public double ArmedAt;
+        public string ArmedBy, Pick, PickSha, RulesSha, Stage, ChartBridge, Contract, Runtime;
+        public List<string> Seats = new List<string>();
+        public List<string[]> Sizes = new List<string[]>();   // account, root, contracts (the size function's answer at the Arm)
+        public ChartBridgeLaneArm Copy()
+        {
+            return new ChartBridgeLaneArm { ArmedAt = ArmedAt, ArmedBy = ArmedBy, Pick = Pick, PickSha = PickSha, RulesSha = RulesSha, Stage = Stage, ChartBridge = ChartBridge,
+                                            Contract = Contract, Runtime = Runtime, Seats = Seats.ToList(), Sizes = Sizes.Select(x => (string[])x.Clone()).ToList() };
+        }
+        public string Json()
+        {
+            StringBuilder b = new StringBuilder("{");
+            b.Append("\"armedAt\":").Append(ArmedAt.ToString("0", CultureInfo.InvariantCulture))
+             .Append(",\"armedBy\":").Append(CbJson.Str(ArmedBy ?? "page"))
+             .Append(",\"pick\":").Append(CbJson.Str(Pick ?? "")).Append(",\"pickSha\":").Append(CbJson.Str(PickSha ?? ""))
+             .Append(",\"rulesSha\":").Append(CbJson.Str(RulesSha ?? ""))
+             .Append(",\"seats\":[").Append(string.Join(",", Seats.Select(s => CbJson.Str(ChartBridgeLanes.SeatWords(s))))).Append(']')
+             .Append(",\"sizes\":").Append(ChartBridgeLanes.SizesJson(Sizes))
+             .Append(",\"stage\":").Append(CbJson.Str(Stage ?? "")).Append(",\"chartBridge\":").Append(CbJson.Str(ChartBridge ?? ""))
+             .Append(",\"contract\":").Append(CbJson.Str(Contract ?? "")).Append(",\"runtime\":").Append(Runtime == null ? "null" : CbJson.Str(Runtime)).Append('}');
+            return b.ToString();
+        }
+    }
+
+    // One lane (LANE_CONTRACT.md section 2). Its fields change only under ChartBridgeLanes.Sync.
+    public sealed class ChartBridgeLane
+    {
+        public string Id, Stage, Seat, Pick, PickSha;
+        public ChartBridgeLaneArm Arm;
+        public string StopCode, StopWhy;           // the last disarm (state stopped while not armed)
+        public double StopSince;
+        public string HeldCode, HeldWhy, HeldSession;   // the before-session check's failure, for that session only
+        public double HeldSince;
+        public string CheckedSession, ArmedFor;   // the session the before-session check ran for, and the one it passed for
+        public string FileBroken;                 // LANE_FILE: lane-<id>.txt could not be read (never its .bak on its own)
+        public string State = "empty", Code, Why;
+        public double Since;
+    }
+
+    public static class ChartBridgeLanes
+    {
+        public const string Contract = "lane/1";
+        public const int MaxAlerts = 50;
+        public const double AlertKeepMs = 24 * 3600 * 1000.0;
+        public static readonly string[] States = { "empty", "setting up", "armed waiting", "live", "holding", "flat time", "day stopped", "stood down", "killed", "held", "stopped" };
+        public static readonly string[] ArmCodes = { "ARM_STRICT", "LANE_UNKNOWN", "CONTRACT", "ARM_KILLED", "ARM_EXPOSED", "ARM_STAGE", "ARM_SEAT", "ARM_PICK", "ARM_PICK_SHA", "ARM_RULES", "ARM_SIZE", "ARM_ROLL", "ARM_SAVE" };
+        public static readonly string[] Stages = { "eval", "funded", "live" };
+        public static readonly string[] MessageTypes = { "laneArm", "laneDisarm", "laneSave", "laneDelete", "laneDemote" };
+        internal static readonly object Sync = new object();
+        private static readonly Dictionary<string, ChartBridgeLane> Lanes = new Dictionary<string, ChartBridgeLane>(StringComparer.Ordinal);
+        private static readonly List<string> Alerts = new List<string>();   // {"at","lane","code","why"} for Legion's alerts, newest last
+        private static readonly List<double> AlertAt = new List<double>();
+        public static Func<string> SaveFaultForCheck;   // the harness: a non-null answer fails a lane file write (unused in NinjaTrader)
+
+        public static string FileName(string id) { return "lane-" + id + ".txt"; }
+        public static string PathOf(string id) { return Path.Combine(ChartBridgeConfig.Folder, FileName(id)); }
+        public static bool IsLane(string id) { if (id == null) return false; lock (Sync) return Lanes.ContainsKey(id); }
+        public static ChartBridgeLane Get(string id) { ChartBridgeLane l; if (id == null) return null; lock (Sync) return Lanes.TryGetValue(id, out l) ? l : null; }
+        public static List<ChartBridgeLane> All() { lock (Sync) return Lanes.Values.OrderBy(x => x.Id, StringComparer.Ordinal).ToList(); }
+        public static bool Armed(string id) { ChartBridgeLane l = Get(id); lock (Sync) return l != null && l.Arm != null; }
+        public static string SeatWords(string seat) { return seat != null && seat.StartsWith("group:", StringComparison.Ordinal) ? seat : "account"; }   // never an account's name to Legion
+        public static void Clear() { lock (Sync) { Lanes.Clear(); Alerts.Clear(); AlertAt.Clear(); } }
+        internal static void Add(ChartBridgeLane l) { lock (Sync) Lanes[l.Id] = l; }      // laneSave, a new lane
+        internal static void Remove(string id) { lock (Sync) Lanes.Remove(id); }        // laneDelete
+
+        // ---------------------------------------------------------- the lane file
+        // lane-<id>.txt: "# ..." lines, then "key<TAB>value" lines: contract, stage, seat, pick, pickSha, and while armed the Arm record
+        // (armedAt, armedBy, armPick, armPickSha, rulesSha, armSeat, size<TAB>account<TAB>root<TAB>n, armStage, chartBridge, armContract,
+        // runtime). Written whole through a temp file with the last good copy kept as .bak (ChartBridgeFiles.WriteLines, the 0.6.3 rule).
+        internal static List<string> FileLines(ChartBridgeLane l)
+        {
+            List<string> x = new List<string> { "# ChartBridge lane " + l.Id + " (lane/1): written by ChartBridge from Legion's lane commands; never edit it by hand", "contract\t" + Contract };
+            x.Add("stage\t" + (l.Stage ?? "-"));
+            x.Add("seat\t" + (l.Seat ?? "-"));
+            x.Add("pick\t" + (l.Pick ?? "-"));
+            x.Add("pickSha\t" + (l.PickSha ?? "-"));
+            ChartBridgeLaneArm a = l.Arm;
+            if (a != null)
+            {
+                x.Add("armedAt\t" + a.ArmedAt.ToString("0", CultureInfo.InvariantCulture));
+                x.Add("armedBy\t" + (a.ArmedBy ?? "page"));
+                x.Add("armPick\t" + a.Pick);
+                x.Add("armPickSha\t" + a.PickSha);
+                x.Add("rulesSha\t" + a.RulesSha);
+                foreach (string s in a.Seats) x.Add("armSeat\t" + s);
+                foreach (string[] z in a.Sizes) x.Add("size\t" + z[0] + "\t" + z[1] + "\t" + z[2]);
+                x.Add("armStage\t" + a.Stage);
+                x.Add("chartBridge\t" + a.ChartBridge);
+                x.Add("armContract\t" + a.Contract);
+                x.Add("runtime\t" + (a.Runtime ?? "-"));
+            }
+            return x;
+        }
+        internal static string Save(ChartBridgeLane l)
+        {
+            Func<string> f = SaveFaultForCheck;
+            string fault = f != null ? f() : null;
+            if (fault != null) return fault;
+            try { ChartBridgeAgent.WriteWhole(PathOf(l.Id), FileLines(l)); return null; }
+            catch (Exception ex) { return ex.GetType().Name + ": " + ex.Message; }
+        }
+        private static readonly Regex SeatRx = new Regex("^(group:g[1-9][0-9]{0,8}|[A-Za-z0-9][A-Za-z0-9 ._@#-]{0,79})$");
+        private static readonly Regex HexRx = new Regex("^[0-9a-f]{64}$");
+        // Reads a lane file. Null when it reads, else why not (the lane then holds with LANE_FILE; its .bak is never taken by itself).
+        internal static string Read(string id, ChartBridgeLane into)
+        {
+            string path = PathOf(id);
+            string[] lines;
+            try { lines = File.ReadAllLines(path); }
+            catch (Exception ex) { return FileName(id) + " could not be read (" + ex.GetType().Name + ")"; }
+            ChartBridgeLaneArm a = new ChartBridgeLaneArm();
+            bool armed = false, contract = false;
+            HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string raw in lines)
+            {
+                string line = raw.TrimEnd('\r');
+                if (line.Length == 0 || line.StartsWith("#", StringComparison.Ordinal)) continue;
+                string[] p = line.Split('\t');
+                string k = p[0], v = p.Length > 1 ? p[1] : null;
+                if (k != "armSeat" && k != "size" && !seen.Add(k)) return FileName(id) + ": " + k + " is written twice";
+                if (k == "size") { if (p.Length != 4) return FileName(id) + ": a size line is not size, account, root, contracts"; }
+                else if (p.Length != 2) return FileName(id) + ": the line " + k + " is not key<TAB>value";
+                switch (k)
+                {
+                    case "contract": if (v != Contract) return FileName(id) + ": its contract is " + v + ", not " + Contract; contract = true; break;
+                    case "stage": if (v != "-" && Array.IndexOf(Stages, v) < 0) return FileName(id) + ": stage " + v + " is not eval, funded or live"; into.Stage = v == "-" ? null : v; break;
+                    case "seat": if (v != "-" && !SeatRx.IsMatch(v)) return FileName(id) + ": the seat is not an account name or group:<id>"; into.Seat = v == "-" ? null : v; break;
+                    case "pick": if (v != "-" && !ChartBridgeRoster.PlainName(v)) return FileName(id) + ": the pick is not a roster file's plain name"; into.Pick = v == "-" ? null : v; break;
+                    case "pickSha": if (v != "-" && !HexRx.IsMatch(v)) return FileName(id) + ": pickSha is not a sha256"; into.PickSha = v == "-" ? null : v; break;
+                    case "armedAt": { double t; if (!double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out t)) return FileName(id) + ": armedAt is not a time"; a.ArmedAt = t; armed = true; break; }
+                    case "armedBy": a.ArmedBy = v; armed = true; break;
+                    case "armPick": a.Pick = v; armed = true; break;
+                    case "armPickSha": a.PickSha = v; armed = true; break;
+                    case "rulesSha": a.RulesSha = v; armed = true; break;
+                    case "armSeat": a.Seats.Add(v); armed = true; break;
+                    case "size": a.Sizes.Add(new[] { p[1], p[2], p[3] }); armed = true; break;
+                    case "armStage": a.Stage = v; armed = true; break;
+                    case "chartBridge": a.ChartBridge = v; armed = true; break;
+                    case "armContract": a.Contract = v; armed = true; break;
+                    case "runtime": a.Runtime = v == "-" ? null : v; armed = true; break;
+                    default: return FileName(id) + ": unknown key " + k;
+                }
+            }
+            if (!contract) return FileName(id) + " names no contract (lane/1)";
+            if (armed && (a.Pick == null || a.PickSha == null || a.Seats.Count == 0 || a.Stage == null)) return FileName(id) + ": its Arm record is cut short";
+            into.Arm = armed ? a : null;
+            return null;
+        }
+
+        // ---------------------------------------------------------- start: every lane comes back disarmed (STOP_RESTART), no restore
+        public static void Load()
+        {
+            List<string> was = new List<string>();
+            lock (Sync) { Lanes.Clear(); }
+            foreach (string id in ChartBridgeAgents.Ids())
+            {
+                string path = PathOf(id);
+                bool there, leftOver;
+                try { there = File.Exists(path); leftOver = !there && (File.Exists(ChartBridgeFiles.BackupOf(path)) || File.Exists(path + ".tmp")); } catch (Exception) { there = false; leftOver = true; }
+                if (!there && !leftOver) continue;
+                ChartBridgeLane l = new ChartBridgeLane { Id = id };
+                string bad = there ? Read(id, l) : FileName(id) + " is missing but its last good copy or a temp file is there: put the right one in place by hand (ChartBridge never takes it by itself)";
+                double now = ChartBridgeAgents.Now();
+                if (bad != null)
+                {
+                    l.FileBroken = bad; l.Arm = null;
+                    ChartBridgeServer.Log("lane " + id + ": " + bad + ": the lane holds (LANE_FILE); its exits always work");
+                    lock (Sync) Lanes[id] = l;
+                    Alert(id, "LANE_FILE", bad);
+                    continue;
+                }
+                bool armed = l.Arm != null;
+                l.Arm = null;
+                l.StopCode = "STOP_RESTART"; l.StopSince = now;
+                l.StopWhy = armed ? "ChartBridge or the PC started again: every lane comes back disarmed (it was armed before); re-arm in Legion" : "ChartBridge or the PC started again: every lane comes back disarmed";
+                if (armed)
+                {
+                    was.Add(id);
+                    string err = Save(l);   // the Arm record cleared from the file
+                    if (err != null) ChartBridgeServer.Log("lane " + id + ": its Arm record could not be cleared from " + FileName(id) + " (" + err + "): it is disarmed all the same");
+                }
+                lock (Sync) Lanes[id] = l;
+                if (armed) Alert(id, "STOP_RESTART", l.StopWhy);
+            }
+            if (was.Count > 0) ChartBridgeServer.Log("lanes armed before this start, now disarmed (STOP_RESTART): " + string.Join(", ", was) + "; re-arm each in Legion");
+        }
+
+        // One line to Legion (the feed's laneAlerts) and the Output window.
+        internal static void Alert(string lane, string code, string why)
+        {
+            double now = ChartBridgeAgents.Now();
+            lock (Sync)
+            {
+                Alerts.Add("{\"at\":" + now.ToString("0", CultureInfo.InvariantCulture) + ",\"lane\":" + CbJson.Str(lane) + ",\"code\":" + CbJson.Str(code) + ",\"why\":" + CbJson.Str(why ?? "") + "}");
+                AlertAt.Add(now);
+                while (Alerts.Count > MaxAlerts) { Alerts.RemoveAt(0); AlertAt.RemoveAt(0); }
+            }
+        }
+        public static string AlertsJson(double now)
+        {
+            lock (Sync)
+            {
+                while (AlertAt.Count > 0 && now - AlertAt[0] > AlertKeepMs) { AlertAt.RemoveAt(0); Alerts.RemoveAt(0); }
+                return "[" + string.Join(",", Alerts) + "]";
+            }
+        }
+
+        // ---------------------------------------------------------- the seats and the size function (section 8)
+        // A seat's accounts: one account, or every member of the group (benched members included: they are seats too).
+        public static List<string> Members(string seat)
+        {
+            if (seat == null) return new List<string>();
+            if (seat.StartsWith("group:", StringComparison.Ordinal)) return ChartBridgeGroups.MembersOf(seat.Substring(6)) ?? new List<string>();
+            return new List<string> { seat };
+        }
+        // The stage a seat's accounts are typed: a group seat its group's Type; an account its group's Type (null: in no group).
+        public static string StageOf(string seat, string account)
+        {
+            if (seat != null && seat.StartsWith("group:", StringComparison.Ordinal)) return ChartBridgeGroups.TypeOf(seat.Substring(6));
+            string g = ChartBridgeGroups.GroupOf(account);
+            return g == null ? null : ChartBridgeGroups.TypeOf(g);
+        }
+        // For each account and root: the smallest of the hard ceiling, the firm's maximum (The Desk's maxMinis and maxMicros, the firm
+        // guard's source) and the lane's rule. cut: why the shared gates would cut it (config.txt gate 3, the agent's cap), else null.
+        public static int SizeFor(string agent, string account, string root, int rule, out string cut)
+        {
+            cut = null;
+            int size = Math.Min(ChartBridgeAgents.HardCeiling(root), rule);
+            ChartBridgeOrders.FirmMax fm = ChartBridgeOrders.FirmMaxFor(ChartBridgeGroups.RulesOf(account), root, 0);
+            if (fm != null) size = Math.Min(size, fm.Left);
+            string capWhy;
+            int cap = ChartBridgeOrders.AgentEntryCap(agent, root, out capWhy);
+            if (size > cap) cut = root + " " + size + " would be cut to " + cap + " by " + capWhy + " (a cut refuses the Arm, never a silent cap)";
+            return size;
+        }
+        public static string SizesJson(List<string[]> sizes)
+        {
+            // counts only to Legion: per root the smallest and largest size and how many seats, never an account's name
+            StringBuilder b = new StringBuilder("{");
+            bool first = true;
+            foreach (IGrouping<string, string[]> g in sizes.GroupBy(z => z[1]).OrderBy(g => g.Key, StringComparer.Ordinal))
+            {
+                List<int> n = g.Select(z => { int v; return int.TryParse(z[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out v) ? v : 0; }).ToList();
+                b.Append(first ? "" : ",").Append(CbJson.Str(g.Key)).Append(":{\"seats\":").Append(n.Count.ToString(CultureInfo.InvariantCulture))
+                 .Append(",\"min\":").Append(n.Min().ToString(CultureInfo.InvariantCulture)).Append(",\"max\":").Append(n.Max().ToString(CultureInfo.InvariantCulture)).Append('}');
+                first = false;
+            }
+            return b.Append('}').ToString();
+        }
+
+        // ---------------------------------------------------------- the roll (section 9), read only
+        // A pair's roll is due and not yet made on this PC: the contract in use is past its rollAt (17:00 New York on the Friday a week
+        // before expiry). The decision's own record is read, never changed (Current is null only before the roll code first ran:
+        // then the date rule's month, not stored).
+        public static string RollDue(string root, DateTime et)
+        {
+            string lead = ChartBridgeRoll.LeadOf(root);
+            if (lead == null) return null;
+            ChartBridgeRollPair p = ChartBridgeRoll.PairOf(lead);
+            if (p == null) return null;
+            string cur = p.Current ?? ChartBridgeRollPair.DateMonth(ChartBridgeRollPair.LiveSession(et));
+            if (cur == null || et < ChartBridgeRollPair.RollAt(cur)) return null;
+            return "the " + lead + " and " + p.Micro + " roll to " + ChartBridgeRollPair.NextMonth(cur) + " is due";
+        }
+
+        // ---------------------------------------------------------- page and Legion messages
+        private static readonly Dictionary<string, string[]> Keys = new Dictionary<string, string[]>
+        {
+            { "laneArm", new[] { "type", "cid", "lane", "pick", "pickSha", "seats", "stage", "contract" } },
+            { "laneDisarm", new[] { "type", "cid", "lane", "flatten" } },
+            { "laneSave", new[] { "type", "cid", "lane", "stage", "seats" } },
+            { "laneDelete", new[] { "type", "cid", "lane" } },
+            { "laneDemote", new[] { "type", "cid", "lane" } },
+        };
+        private static readonly Regex SeatsRx = new Regex("\"seats\"\\s*:\\s*\\[([^\\[\\]{}]*)\\]");
+        private static readonly Regex SeatItemRx = new Regex("^\\s*\"([^\"\\\\]{1,86})\"\\s*$");
+        private static readonly Regex CidRx = new Regex("\"cid\"\\s*:\\s*\"([A-Za-z0-9_.:-]{1,80})\"");
+
+        // The flat message with its one list (seats) taken out. Null with why when it is not one flat object of the type's keys.
+        internal static Dictionary<string, ChartBridgeAgent.Val> ParseStrict(string type, string text, out List<string> seats, out string why)
+        {
+            seats = null;
+            why = null;
+            string flat = text;
+            MatchCollection ms = SeatsRx.Matches(text);
+            if (ms.Count > 1) { why = "seats is written twice"; return null; }
+            if (ms.Count == 1)
+            {
+                seats = new List<string>();
+                string inner = ms[0].Groups[1].Value;
+                if (inner.Trim().Length > 0)
+                    foreach (string item in inner.Split(','))
+                    {
+                        Match m = SeatItemRx.Match(item);
+                        if (!m.Success || !SeatRx.IsMatch(m.Groups[1].Value)) { why = "seats is a list of account names or group:<id>, plain strings"; return null; }
+                        seats.Add(m.Groups[1].Value);
+                    }
+                flat = text.Substring(0, ms[0].Index) + "\"seats\":\"-\"" + text.Substring(ms[0].Index + ms[0].Length);
+            }
+            Dictionary<string, ChartBridgeAgent.Val> d = ChartBridgeAgent.Parse(flat, 200, out why);
+            if (d == null) return null;
+            string[] keys;
+            if (!Keys.TryGetValue(type, out keys)) { why = "unknown message type " + type; return null; }
+            string odd = ChartBridgeAgent.UnknownKey(d, keys);
+            if (odd != null) { why = "unknown key \"" + odd + "\" in " + type; return null; }
+            ChartBridgeAgent.Val sv;
+            if (d.TryGetValue("seats", out sv) && seats == null) { why = "seats must be a list"; return null; }
+            foreach (KeyValuePair<string, ChartBridgeAgent.Val> kv in d)
+                if (kv.Key != "flatten" && kv.Key != "seats" && kv.Value.K != 's') { why = kv.Key + " must be a plain string"; return null; }
+            return d;
+        }
+
+        public static void OnPageMessage(ChartBridgeClient client, string type, string text)
+        {
+            Match cm = CidRx.Match(text ?? "");
+            string cid = cm.Success ? cm.Groups[1].Value : null;
+            try
+            {
+                List<string> seats;
+                string why;
+                Dictionary<string, ChartBridgeAgent.Val> d = ParseStrict(type, text, out seats, out why);
+                if (d == null) { Reject(client, cid, "ARM_STRICT", type + " refused: " + why); return; }
+                if (type != "laneDisarm" && !ChartBridgeAgents.RateOk(client.Actions)) { Reject(client, cid, "ARM_STRICT", "too many order actions (more than " + ChartBridgeAgents.MaxActionsPerSecond + " a second)"); return; }
+                string by = client.Id <= -1000000 ? (cid ?? "legion") : "page";   // a Legion command runs as a page of its own with a negative id
+                if (type == "laneArm") { OnArm(client, cid, d, seats, by); return; }
+                if (type == "laneSave") { OnSave(client, cid, d, seats); return; }
+                string id = ChartBridgeAgent.S(d, "lane");
+                ChartBridgeLane l = Get(id);
+                ChartBridgeAgent a = ChartBridgeAgents.Get(id ?? "");
+                if (l == null || a == null) { Reject(client, cid, "LANE_UNKNOWN", "there is no lane " + (id ?? "(none)") + " on this PC"); return; }
+                if (type == "laneDisarm")
+                {
+                    bool flatten = false;
+                    ChartBridgeAgent.Val fv;
+                    if (d.TryGetValue("flatten", out fv) && (fv.K != 'b' || !bool.TryParse(fv.T, out flatten))) { Reject(client, cid, "ARM_STRICT", "flatten must be true or false"); return; }
+                    string said = a.LaneDisarm("STOP_ANTHONY", "disarmed by Anthony (laneDisarm" + (flatten ? ", with its flatten" : "") + ")", flatten);
+                    client.Send(ChartBridgeAgents.PressStatus("Lane " + id + ": " + said, cid));
+                    return;
+                }
+                if (type == "laneDemote")
+                {
+                    string said = a.LaneDisarm("STOP_FLAG", "a flag fired: Legion's Demote (the lane stays in Shadow until it is armed again)", false);
+                    client.Send(ChartBridgeAgents.PressStatus("Lane " + id + ": " + said, cid));
+                    return;
+                }
+                if (type == "laneDelete")
+                {
+                    string w = a.LaneDelete();
+                    if (w != null) { Reject(client, cid, w.Substring(0, w.IndexOf(' ')), w.Substring(w.IndexOf(' ') + 1)); return; }
+                    client.Send(ChartBridgeAgents.PressStatus("Lane " + id + " deleted (lane-" + id + ".txt removed); agent " + id + " stays in Shadow", cid));
+                }
+            }
+            catch (Exception ex)
+            {
+                ChartBridgeServer.Log("lane message error: " + ex.Message);
+                Reject(client, cid, "ARM_SAVE", "ChartBridge error: " + ex.Message);
+            }
+        }
+
+        internal static void Reject(ChartBridgeClient client, string cid, string code, string reason)
+        {
+            client.Send("{\"type\":\"reject\"" + (cid != null ? ",\"cid\":" + CbJson.Str(cid) : "") + ",\"code\":" + CbJson.Str(code) + ",\"reason\":" + CbJson.Str(reason) + "}");
+        }
+
+        private static void OnArm(ChartBridgeClient client, string cid, Dictionary<string, ChartBridgeAgent.Val> d, List<string> seats, string by)
+        {
+            // 1. ARM_STRICT: every key of laneArm there (cid may be left out), plain strings, seats the one list
+            foreach (string k in new[] { "lane", "pick", "pickSha", "seats", "stage", "contract" })
+                if (!d.ContainsKey(k)) { Reject(client, cid, "ARM_STRICT", "laneArm needs " + k); return; }
+            if (seats == null || seats.Count == 0) { Reject(client, cid, "ARM_STRICT", "laneArm needs seats: a list of one account or one group:<id>"); return; }
+            string id = ChartBridgeAgent.S(d, "lane"), pick = ChartBridgeAgent.S(d, "pick"), sha = ChartBridgeAgent.S(d, "pickSha"), stage = ChartBridgeAgent.S(d, "stage"), contract = ChartBridgeAgent.S(d, "contract");
+            // 2. LANE_UNKNOWN
+            ChartBridgeLane l = Get(id);
+            ChartBridgeAgent a = ChartBridgeAgents.Get(id ?? "");
+            if (l == null || a == null) { Reject(client, cid, "LANE_UNKNOWN", "there is no lane " + (id ?? "(none)") + " on this PC"); return; }
+            // 3. CONTRACT
+            if (contract != Contract) { Reject(client, cid, "CONTRACT", "laneArm speaks " + (contract ?? "(none)") + "; this ChartBridge speaks " + Contract); return; }
+            // the pick's file is read outside the placement gate, with its 2 s limit (as Auto's pick check, the review of 93 FIX 3)
+            string fileSha = null, pickBad = ChartBridgeRoster.PlainName(pick) ? ChartBridgeRoster.PickCheckTimed(pick, out fileSha) : "not a roster file's plain name";
+            string code, said;
+            ChartBridgeLaneArm rec = a.LaneArm(l, pick, sha, seats, stage, by, pickBad, fileSha, out code, out said);
+            if (rec == null) { Reject(client, cid, code, said); return; }
+            client.Send("{\"type\":\"laneArmed\"" + (cid != null ? ",\"cid\":" + CbJson.Str(cid) : "") + ",\"lane\":" + CbJson.Str(id) + ",\"arm\":" + rec.Json() + "}");
+            client.Send(ChartBridgeAgents.PressStatus("Lane " + id + " armed: " + said, cid));
+        }
+
+        private static readonly Regex AccountRx = new Regex("^[A-Za-z0-9][A-Za-z0-9 ._@#-]{0,79}$");
+        private static void OnSave(ChartBridgeClient client, string cid, Dictionary<string, ChartBridgeAgent.Val> d, List<string> seats)
+        {
+            string id = ChartBridgeAgent.S(d, "lane"), stage = ChartBridgeAgent.S(d, "stage");
+            if (stage == null || Array.IndexOf(Stages, stage) < 0) { Reject(client, cid, "ARM_STAGE", "laneSave needs stage: eval, funded or live"); return; }
+            if (seats == null || seats.Count != 1) { Reject(client, cid, "ARM_SEAT", "laneSave needs seats: a list of one account or one group:<id>"); return; }
+            ChartBridgeAgent a;
+            bool fresh = id == null;
+            if (fresh)
+            {
+                // a new lane takes the first agent of config.txt's agents line that is no lane, in Shadow, killed or not, on None
+                a = ChartBridgeAgents.All().FirstOrDefault(x => !IsLane(x.Id) && x.FreeForLane());
+                if (a == null) { Reject(client, cid, "LANE_UNKNOWN", "no agent of config.txt's agents line is free for a new lane (each is a lane, or not on None in Shadow): add an id to agents and restart ChartBridge"); return; }
+                id = a.Id;
+            }
+            else
+            {
+                a = ChartBridgeAgents.Get(id);
+                if (a == null || !IsLane(id)) { Reject(client, cid, "LANE_UNKNOWN", "there is no lane " + id + " on this PC"); return; }
+            }
+            string w = a.LaneSave(fresh, stage, seats[0]);
+            if (w != null) { Reject(client, cid, w.Substring(0, w.IndexOf(' ')), w.Substring(w.IndexOf(' ') + 1)); return; }
+            client.Send(ChartBridgeAgents.PressStatus("Lane " + id + " saved: " + stage + " on " + SeatWords(seats[0]) + (fresh ? " (a new lane, agent " + id + ")" : ""), cid));
+        }
+
+        // ---------------------------------------------------------- Legion's feed: the lanes, counts and group ids only
+        public static string FeedJson()
+        {
+            StringBuilder b = new StringBuilder("[");
+            bool first = true;
+            foreach (ChartBridgeLane l in All())
+            {
+                ChartBridgeAgent a = ChartBridgeAgents.Get(l.Id);
+                if (a != null) a.LaneState();
+                string st, code, why, seat, pick, pickSha, armedFor;
+                double since, armedAt;
+                int seats;
+                lock (Sync)
+                {
+                    st = l.State; code = l.Code; why = l.Why; since = l.Since; seat = l.Seat; pick = l.Pick; pickSha = l.PickSha; armedFor = l.Arm != null ? l.ArmedFor : null;
+                    armedAt = l.Arm != null ? l.Arm.ArmedAt : -1;
+                }
+                seats = Members(seat).Count;
+                b.Append(first ? "" : ",").Append("{\"id\":").Append(CbJson.Str(l.Id)).Append(",\"stage\":").Append(l.Stage == null ? "null" : CbJson.Str(l.Stage))
+                 .Append(",\"state\":").Append(CbJson.Str(st)).Append(",\"since\":").Append(since.ToString("0", CultureInfo.InvariantCulture))
+                 .Append(",\"code\":").Append(code == null ? "null" : CbJson.Str(code)).Append(",\"why\":").Append(why == null ? "null" : CbJson.Str(why))
+                 .Append(",\"seats\":{\"count\":").Append(seats.ToString(CultureInfo.InvariantCulture)).Append(",\"group\":")
+                 .Append(seat != null && seat.StartsWith("group:", StringComparison.Ordinal) ? CbJson.Str(seat.Substring(6)) : "null").Append('}')
+                 .Append(",\"pick\":").Append(pick == null ? "null" : CbJson.Str(pick)).Append(",\"pickSha\":").Append(pickSha == null ? "null" : CbJson.Str(pickSha))
+                 .Append(",\"armedAt\":").Append(armedAt >= 0 ? armedAt.ToString("0", CultureInfo.InvariantCulture) : "null")
+                 .Append(",\"armedFor\":").Append(armedFor == null ? "null" : CbJson.Str(armedFor)).Append(",\"contract\":").Append(CbJson.Str(Contract)).Append('}');
+                first = false;
+            }
+            return b.Append(']').ToString();
+        }
+
+        internal static string Sha256(string text)
+        {
+            using (SHA256 h = SHA256.Create()) return string.Concat(h.ComputeHash(Encoding.UTF8.GetBytes(text ?? "")).Select(x => x.ToString("x2")));
+        }
+    }
+
+    // ---------------------------------------------------------------- the agent side of a lane (its private state, under its gates)
+    public sealed partial class ChartBridgeAgent
+    {
+        private bool laneApplying;      // the Arm's own pick and Auto, and laneSave's own account change: the lane guards let them through
+        private string helloContract;   // the contract this connection's agentHello chose (lane/1), or null: a runner before lane/1
+        private string laneDisarmWhy;   // set by a disarm in progress, so the watcher never names a second cause
+
+        internal ChartBridgeLane LaneNow() { return ChartBridgeLanes.Get(Id); }
+        internal bool IsLaneAgent() { return ChartBridgeLanes.IsLane(Id); }
+        internal string HelloContract() { lock (Sync) return client != null && helloed ? helloContract : null; }
+        internal bool FreeForLane() { string m; lock (Sync) m = mode; return m == "shadow" && NoneNow() && !Exposed(); }
+
+        // A refusal for the agent's own page messages on a lane (null: it may go): Auto and Copilot only by laneArm, the pick only by the
+        // Arm, the account only by laneSave, the rules not while armed.
+        internal string LaneGuard(string type, Dictionary<string, Val> d)
+        {
+            ChartBridgeLane l = LaneNow();
+            if (l == null || laneApplying) return null;
+            bool armed;
+            lock (ChartBridgeLanes.Sync) armed = l.Arm != null;
+            if (type == "agentMode")
+            {
+                string m = S(d, "mode");
+                if (m == "copilot") return "agent " + Id + " is lane " + Id + ": copilot is not a lane mode (lane/1)";
+                if (m == "auto") return "agent " + Id + " is lane " + Id + ": a lane goes to Auto only by its Arm (laneArm, all or nothing)";
+                return null;
+            }
+            if (type == "agentPick") return "agent " + Id + " is lane " + Id + ": a lane's pick is set by its Arm (laneArm)";
+            if (type == "agentAccount") return "agent " + Id + " is lane " + Id + ": a lane's seats change by laneSave";
+            if (type == "agentRules" && armed) return "LANE_ARMED: lane " + Id + " is armed: its rules change only while disarmed";
+            return null;
+        }
+
+        // ---------------------------------------------------------- laneSave and laneDelete (codes first: "CODE words")
+        internal string LaneSave(bool fresh, string stage, string seat)
+        {
+            lock (PlaceGate)
+            {
+                ChartBridgeLane l = fresh ? new ChartBridgeLane { Id = Id } : LaneNow();
+                if (l == null) return "LANE_UNKNOWN there is no lane " + Id;
+                bool armed;
+                lock (ChartBridgeLanes.Sync) armed = l.Arm != null;
+                if (armed) return "LANE_ARMED lane " + Id + " is armed: its stage and seats change only while disarmed";
+                if (Exposed()) return "ARM_EXPOSED lane " + Id + " has a position, a working entry or a proposal: its seats change when it is flat";
+                List<string> members = ChartBridgeLanes.Members(seat);
+                if (seat.StartsWith("group:", StringComparison.Ordinal) && ChartBridgeGroups.NameOf(seat.Substring(6)) == null) return "ARM_SEAT there is no group " + seat.Substring(6);
+                if (members.Count == 0) return "ARM_SEAT the seat has no accounts";
+                foreach (string m in members) if (ChartBridgeLanes.StageOf(seat, m) != stage) return "ARM_STAGE an account of the seat is not typed " + stage + " (its group's Type)";
+                foreach (ChartBridgeLane o in ChartBridgeLanes.All())
+                    if (o.Id != Id && o.Seat != null && ChartBridgeLanes.Members(o.Seat).Intersect(members, StringComparer.OrdinalIgnoreCase).Any()) return "ARM_SEAT an account of the seat is lane " + o.Id + "'s already";
+                string oldSeat = l.Seat, oldStage = l.Stage;
+                string key = KeyNow();
+                bool same = key == seat;
+                if (!same)
+                {
+                    Dictionary<string, Val> ad = new Dictionary<string, Val>();
+                    if (seat.StartsWith("group:", StringComparison.Ordinal)) ad["group"] = new Val { K = 's', T = seat.Substring(6) }; else ad["account"] = new Val { K = 's', T = seat };
+                    laneApplying = true;
+                    string w;
+                    try { w = SetAccountLocked(ad); } finally { laneApplying = false; }
+                    if (w != null) return "ARM_SEAT " + w;
+                }
+                lock (ChartBridgeLanes.Sync) { l.Stage = stage; l.Seat = seat; }
+                string err = ChartBridgeLanes.Save(l);
+                if (err != null)
+                {
+                    lock (ChartBridgeLanes.Sync) { l.Stage = oldStage; l.Seat = oldSeat; }
+                    if (!same && key != null)
+                    {
+                        Dictionary<string, Val> back = new Dictionary<string, Val>();
+                        if (key.StartsWith("group:", StringComparison.Ordinal)) back["group"] = new Val { K = 's', T = key.Substring(6) }; else back["account"] = ChartBridgeBranches.IsNone(key) ? new Val { K = 'z' } : new Val { K = 's', T = key };
+                        laneApplying = true;
+                        try { SetAccountLocked(back); } finally { laneApplying = false; }
+                    }
+                    return "ARM_SAVE " + ChartBridgeLanes.FileName(Id) + " could not be written (" + err + "): nothing changed";
+                }
+                if (fresh) ChartBridgeLanes.Add(l);
+                lock (ChartBridgeLanes.Sync) l.FileBroken = null;
+                string t = "lane " + Id + " saved: " + stage + " on " + ChartBridgeLanes.SeatWords(seat) + (fresh ? " (new)" : "");
+                Log(t); AgentLog(t);
+                Notify();
+                return null;
+            }
+        }
+
+        internal string LaneDelete()
+        {
+            lock (PlaceGate)
+            {
+                ChartBridgeLane l = LaneNow();
+                if (l == null) return "LANE_UNKNOWN there is no lane " + Id;
+                LaneState();
+                string st;
+                lock (ChartBridgeLanes.Sync) st = l.State;
+                if (st != "empty" && st != "stopped") return "LANE_ARMED lane " + Id + " is " + st + ": it is deleted only when empty, or stopped and flat";
+                if (Exposed()) return "ARM_EXPOSED lane " + Id + " has a position, a working entry or a proposal: it is deleted when flat";
+                try { string p = ChartBridgeLanes.PathOf(Id); if (File.Exists(p)) File.Delete(p); if (File.Exists(ChartBridgeFiles.BackupOf(p))) File.Delete(ChartBridgeFiles.BackupOf(p)); }
+                catch (Exception ex) { return "ARM_SAVE " + ChartBridgeLanes.FileName(Id) + " could not be removed (" + ex.GetType().Name + "): the lane stays"; }
+                ChartBridgeLanes.Remove(Id);
+                Log("lane " + Id + " deleted"); AgentLog("lane deleted");
+                Notify();
+                return null;
+            }
+        }
+
+        // ---------------------------------------------------------- laneArm: the 13 checks in order, then one step (section 4)
+        internal ChartBridgeLaneArm LaneArm(ChartBridgeLane l, string pick, string pickSha, List<string> seats, string stage, string by, string pickBad, string fileSha, out string code, out string said)
+        {
+            code = null; said = null;
+            lock (PlaceGate)
+            {
+                bool armedNow;
+                lock (ChartBridgeLanes.Sync) armedNow = l.Arm != null;
+                if (armedNow) { code = "LANE_ARMED"; said = "lane " + Id + " is armed already: disarm it first (Stop), then arm"; return null; }
+                // 4. ARM_KILLED
+                if (Killed) { code = "ARM_KILLED"; said = "lane " + Id + "'s kill switch is on: release it first"; return null; }
+                // 5. ARM_EXPOSED: no position, working order or open proposal of the lane on any seat
+                bool seatBusy = false;
+                foreach (string m in seats.SelectMany(ChartBridgeLanes.Members)) { Account acct = FindAccount(m); if (acct != null && !ChartBridgeBranches.Idle(acct)) seatBusy = true; }
+                if (Exposed() || seatBusy) { code = "ARM_EXPOSED"; said = "lane " + Id + " or a seat has a position, a working order or an open proposal: an Arm never takes over a position it did not open"; return null; }
+                // 6. ARM_STAGE
+                string fileBroken;
+                lock (ChartBridgeLanes.Sync) fileBroken = l.FileBroken;
+                if (stage != l.Stage) { code = "ARM_STAGE"; said = "the Arm names stage " + (stage ?? "(none)") + "; lane " + Id + "'s stage is " + (l.Stage ?? "not set (laneSave)"); return null; }
+                if (seats.Count != 1 || seats[0] != l.Seat) { code = "ARM_SEAT"; said = "the Arm's seats are not lane " + Id + "'s seats (" + (l.Seat == null ? "none: laneSave first" : ChartBridgeLanes.SeatWords(l.Seat)) + ")"; return null; }
+                List<string> members = ChartBridgeLanes.Members(l.Seat);
+                foreach (string m in members) if (ChartBridgeLanes.StageOf(l.Seat, m) != stage) { code = "ARM_STAGE"; said = "an account of the seat is not typed " + stage + " (its group's Type)"; return null; }
+                // 7. ARM_SEAT: prop by ChartBridge's own rule (or the ledger's on a bots-only PC), listed, connected, not the personal
+                // account, not benched; the agent on these very seats; the account's own tradable checks and one PC per firm
+                string sw = SeatsProblem(l.Seat, members);
+                if (sw == null && KeyNow() != l.Seat) sw = "agent " + Id + " is on " + KeyWords(KeyNow()) + ", not the lane's seat (laneSave again)";
+                if (sw == null) sw = AutoProblem() ?? ChartBridgeGroups.SeatsFirmWhy(SeatNames());
+                if (sw != null) { code = "ARM_SEAT"; said = sw; return null; }
+                // 8. ARM_PICK, 9. ARM_PICK_SHA
+                if (pickBad != null) { code = "ARM_PICK"; said = (pick ?? "(none)") + " cannot be armed: " + pickBad; return null; }
+                if (!Sha256Text(pickSha) || fileSha != pickSha) { code = "ARM_PICK_SHA"; said = pick + "'s sha256 now is not the pickSha the Arm names: read the roster again and arm"; return null; }
+                // 10. ARM_RULES: the rules as applied (agentRules from the pick, by Legion's Arm) pass every rule check
+                Rules r = RulesNow();
+                string rb;
+                bool rulesThere;
+                lock (Sync) rb = rulesBroken;
+                try { rulesThere = File.Exists(RulesFile); } catch (Exception) { rulesThere = false; }
+                string rp = rb ?? (!rulesThere ? "no rules were set for lane " + Id + " (Legion's Arm sends the pick's own rules, agentRules, first)" : RulesProblem(r));
+                if (rp != null) { code = "ARM_RULES"; said = rp; return null; }
+                // 11. ARM_SIZE: the size function gives every seat at least 1 and the shared gates would not cut it
+                List<string[]> sizes = new List<string[]>();
+                foreach (string m in members)
+                    foreach (string root in r.Roots)
+                    {
+                        string cut;
+                        int n = ChartBridgeLanes.SizeFor(Id, m, root, r.QtyFor(root), out cut);
+                        if (n < 1) { code = "ARM_SIZE"; said = "the size function gives a seat 0 contracts of " + root + " (the firm's maximum, the hard ceiling or the rule)"; return null; }
+                        if (cut != null) { code = "ARM_SIZE"; said = cut; return null; }
+                        sizes.Add(new[] { m, root, n.ToString(CultureInfo.InvariantCulture) });
+                    }
+                // 12. ARM_ROLL
+                DateTime et = NowEt();
+                foreach (string root in r.Roots) { string due = ChartBridgeLanes.RollDue(root, et); if (due != null) { code = "ARM_ROLL"; said = due + " and not yet made on this PC: arm after the roll"; return null; } }
+                // 13. ARM_SAVE: the lane file with the Arm record
+                string run;
+                lock (Sync) run = client != null && helloed && helloContract == ChartBridgeLanes.Contract ? build : null;
+                ChartBridgeLaneArm rec = new ChartBridgeLaneArm { ArmedAt = Now(), ArmedBy = by, Pick = pick, PickSha = pickSha, RulesSha = ChartBridgeLanes.Sha256(RulesText(r)), Seats = seats.ToList(), Sizes = sizes,
+                                                                  Stage = stage, ChartBridge = ChartBridgeServer.Version, Contract = ChartBridgeLanes.Contract, Runtime = run };
+                string oldPick, oldSha, oldStop, oldStopWhy;
+                lock (ChartBridgeLanes.Sync) { oldPick = l.Pick; oldSha = l.PickSha; oldStop = l.StopCode; oldStopWhy = l.StopWhy; l.Arm = rec; l.Pick = pick; l.PickSha = pickSha; }
+                string err = fileBroken != null ? "the lane file could not be read (" + fileBroken + ")" : ChartBridgeLanes.Save(l);
+                if (err != null)
+                {
+                    lock (ChartBridgeLanes.Sync) { l.Arm = null; l.Pick = oldPick; l.PickSha = oldSha; }
+                    code = "ARM_SAVE"; said = ChartBridgeLanes.FileName(Id) + " could not be written with the Arm record (" + err + "): nothing armed";
+                    return null;
+                }
+                // then, as one step under the placement gate: rules set (they are), pick set, mode auto
+                string was;
+                lock (Sync) was = pick;
+                string pw = null, mw = null;
+                laneApplying = true;
+                try
+                {
+                    pw = SetPickLocked(pick, null);
+                    if (pw == null)
+                    {
+                        Dictionary<string, Val> md = new Dictionary<string, Val> { { "mode", new Val { K = 's', T = "auto" } }, { "pick", new Val { K = 's', T = pick } }, { "pickSha", new Val { K = 's', T = pickSha } } };
+                        mw = SetModeLocked(md, pick, fileSha, null);
+                    }
+                }
+                finally { laneApplying = false; }
+                if (pw != null || mw != null)
+                {
+                    // all or nothing: the pick as it was, the file as it was, nothing armed
+                    laneApplying = true;
+                    try { if (PickNow() != was) SetPickLocked(was, null); } finally { laneApplying = false; }
+                    lock (ChartBridgeLanes.Sync) { l.Arm = null; l.Pick = oldPick; l.PickSha = oldSha; l.StopCode = oldStop; l.StopWhy = oldStopWhy; }
+                    ChartBridgeLanes.Save(l);
+                    code = "ARM_SEAT"; said = "the Arm could not be applied: " + (pw ?? mw) + "; nothing armed";
+                    return null;
+                }
+                string session = ChartBridgeBranches.DueDay(et);
+                lock (ChartBridgeLanes.Sync) { l.StopCode = null; l.StopWhy = null; l.HeldCode = null; l.HeldWhy = null; l.HeldSession = null; l.CheckedSession = LaneSession(et); l.ArmedFor = l.CheckedSession; }
+                lock (Sync) laneDisarmWhy = null;
+                said = pick + " on " + ChartBridgeLanes.SeatWords(l.Seat) + " (" + stage + "), " + members.Count + " seat" + (members.Count == 1 ? "" : "s") + "; it stands until stopped (session " + session + ")";
+                Log("lane " + Id + " armed: " + said); AgentLog("armed: " + said);
+                LaneState();
+                Notify();
+                return rec.Copy();
+            }
+        }
+
+        // A seat's problem for the Arm (ARM_SEAT) and the before-session check (GO_SEAT), or null.
+        private string SeatsProblem(string seat, List<string> members)
+        {
+            if (members.Count == 0) return "the seat has no accounts";
+            HashSet<string> bench = seat.StartsWith("group:", StringComparison.Ordinal) ? ChartBridgeGroups.BenchedOf(seat.Substring(6)) : new HashSet<string>();
+            foreach (string m in members)
+            {
+                if (ChartBridgeBranches.PersonalNamed && ChartBridgeBranches.IsPersonal(m)) return "a seat is the personal account";
+                if (!ChartBridgeBranches.IsProp(m)) return "a seat is not prop (ChartBridge's own rule, or The Desk's ledger on a bots-only PC)";
+                Account acct = FindAccount(m);
+                if (acct == null) return "a seat is not in NinjaTrader";
+                if (acct.Connection == null || acct.Connection.Status != ConnectionStatus.Connected) return "a seat is not connected";
+                if (bench != null && bench.Contains(m)) return "a seat is benched";
+                if (seat.StartsWith("group:", StringComparison.Ordinal) && ChartBridgeGroups.GroupOf(m) != seat.Substring(6)) return "a seat is not in the lane's group";
+            }
+            return null;
+        }
+
+        // The session a lane's before-session check is for: the session that runs now, or the next one in a break.
+        internal static string LaneSession(DateTime et) { return ChartBridgeRollPair.Day(ChartBridgeRollPair.LiveSession(et)); }
+
+        // ---------------------------------------------------------- disarm (section 5): stopped, Shadow, unfilled entries cancelled
+        internal string LaneDisarm(string code, string why, bool flatten)
+        {
+            ChartBridgeLane l = LaneNow();
+            if (l == null) return "there is no lane " + Id;
+            int cancelled = 0, roots = 0;
+            bool wasArmed;
+            lock (PlaceGate)
+            {
+                string old;
+                lock (ChartBridgeLanes.Sync) wasArmed = l.Arm != null;
+                lock (Sync)
+                {
+                    laneDisarmWhy = code;
+                    old = mode;
+                    if (mode == "auto") { mode = "shadow"; autoDay = null; autoPick = null; autoPickSha = null; }
+                }
+                if (old == "auto") cancelled = CancelUnfilled("lane " + Id + " disarmed (" + code + ")");
+                lock (ChartBridgeLanes.Sync) { l.Arm = null; l.StopCode = code; l.StopWhy = why; l.StopSince = Now(); l.HeldCode = null; l.HeldWhy = null; l.ArmedFor = null; }
+                string err = ChartBridgeLanes.Save(l);
+                if (err != null) Log("lane " + Id + ": its Arm record could not be cleared from " + ChartBridgeLanes.FileName(Id) + " (" + err + "): it is disarmed all the same, and comes back disarmed after a restart");
+                if (flatten) { try { roots = StartFlatten("lane " + Id + " disarmed with its flatten", false, null, false, true); } catch (Exception ex) { Log("lane " + Id + ": its flatten could NOT be started (" + ex.Message + "): act in NinjaTrader now"); } }
+                if (old == "auto") { ToAgent(WelcomeJson()); }
+            }
+            string said = (wasArmed ? "disarmed" : "not armed; stopped") + " (" + code + "): " + why + "; " + cancelled + " unfilled entr" + (cancelled == 1 ? "y" : "ies") + " cancelled" +
+                          (flatten ? (roots > 0 ? "; flattening what it owns" : "; nothing of its own to flatten") : "; a position keeps its stop and target");
+            Log("lane " + Id + ": " + said); AgentLog(said);
+            ToPages(StatusJson("warn", "Lane " + Id + ": " + said));
+            ChartBridgeLanes.Alert(Id, code, why);
+            LaneState();
+            Notify();
+            return said;
+        }
+
+        // ---------------------------------------------------------- every pass (the agent's Check): the watcher
+        internal void LaneCheck(double now)
+        {
+            ChartBridgeLane l = LaneNow();
+            if (l == null) return;
+            bool armed;
+            lock (ChartBridgeLanes.Sync) armed = l.Arm != null;
+            if (armed)
+            {
+                string m; bool k;
+                lock (Sync) { m = mode; k = killed; }
+                if (k) { LaneDisarm("STOP_KILL", "its kill switch went on", false); return; }
+                if (m != "auto") { LaneDisarm("STOP_ANTHONY", "its mode was set to " + m + " (Stop new trades, Stop all automation, Flatten and turn off, or the page)", false); return; }
+                // the roll at rollAt: every armed lane whose pick trades a root of the pair
+                DateTime et = NowEt();
+                foreach (string root in RulesNow().Roots)
+                {
+                    string due = ChartBridgeLanes.RollDue(root, et);
+                    if (due != null) { LaneDisarm("STOP_ROLL", due + ": re-arm after the roll", false); return; }
+                }
+                // its stage or seats changed (a member left or joined on the lane rule, a group's Type changed)
+                ChartBridgeLaneArm a;
+                lock (ChartBridgeLanes.Sync) a = l.Arm;
+                if (a == null) return;
+                List<string> now2 = ChartBridgeLanes.Members(l.Seat);
+                HashSet<string> had = new HashSet<string>(a.Sizes.Select(z => z[0]), StringComparer.OrdinalIgnoreCase);
+                if (KeyNow() != l.Seat || !had.SetEquals(now2) || now2.Any(x => ChartBridgeLanes.StageOf(l.Seat, x) != a.Stage))
+                { LaneDisarm("STOP_LANE_CHANGE", "its seats or their stage changed since the Arm", false); return; }
+                LaneSessionCheck(l, et);
+            }
+            LaneState();
+        }
+
+        // The before-session check: once a session, in the 17:00 to 18:00 break for the next one, or at the first look after a late
+        // start. A failed check holds the lane for that session (the Arm stands); a changed pick or runtime build disarms.
+        private void LaneSessionCheck(ChartBridgeLane l, DateTime et)
+        {
+            string session = LaneSession(et);
+            lock (ChartBridgeLanes.Sync) if (l.CheckedSession == session) return;
+            ChartBridgeLaneArm a;
+            lock (ChartBridgeLanes.Sync) a = l.Arm;
+            if (a == null) return;
+            string sha, bad = ChartBridgeRoster.PickCheckTimed(a.Pick, out sha);
+            if (bad == null && sha != a.PickSha) { LaneDisarm("STOP_PICK_CHANGED", a.Pick + " changed since the Arm (its sha256 is not the Arm's): check it and arm again", false); return; }
+            string code = null, why = null;
+            if (bad != null) { code = "GO_PICK"; why = a.Pick + " cannot be read now: " + bad; }
+            if (code == null)
+            {
+                string fb;
+                lock (ChartBridgeLanes.Sync) fb = l.FileBroken;
+                string sd = fb ?? StandDown();
+                if (sd != null || Killed) { code = "GO_HOLD"; why = Killed ? "its kill switch is on" : sd; }
+            }
+            if (code == null) { string sw = SeatsProblem(l.Seat, ChartBridgeLanes.Members(l.Seat)); if (sw != null) { code = "GO_SEAT"; why = sw; } }
+            if (code == null)
+            {
+                string hc, hb;
+                lock (Sync) { hc = client != null && helloed ? (helloContract ?? "") : null; hb = build; }
+                if (hc != null && hc != ChartBridgeLanes.Contract) { code = "GO_RUNTIME"; why = "its runtime is connected without the lane/1 contract (a runner before lane/1 never trades a lane)"; }
+                else if (hc != null && a.Runtime != null && hb != a.Runtime) { LaneDisarm("STOP_RUNTIME_CHANGED", "its runtime's build is " + hb + ", not the Arm's " + a.Runtime + ": check it and arm again", false); return; }
+            }
+            if (code == null)
+            {
+                Rules r = RulesNow();
+                foreach (string[] z in a.Sizes)
+                {
+                    string cut;
+                    int n = ChartBridgeLanes.SizeFor(Id, z[0], z[1], r.QtyFor(z[1]), out cut);
+                    if (n < 1 || cut != null) { code = "GO_SIZE"; why = cut ?? "the size function gives a seat 0 contracts of " + z[1]; break; }
+                }
+            }
+            lock (ChartBridgeLanes.Sync)
+            {
+                l.CheckedSession = session;
+                if (code == null) { l.ArmedFor = session; l.HeldCode = null; l.HeldWhy = null; l.HeldSession = null; }
+                else { l.ArmedFor = null; l.HeldCode = code; l.HeldWhy = why; l.HeldSession = session; l.HeldSince = Now(); }
+            }
+            if (code != null)
+            {
+                string t = "lane " + Id + " held for the session of " + session + " (" + code + "): " + why + "; the Arm stands and is checked again before the next session";
+                Log(t); AgentLog(t); ChartBridgeLanes.Alert(Id, code, why);
+                CancelUnfilled("lane " + Id + " held (" + code + ")");
+            }
+            else { string t = "lane " + Id + " armed for the session of " + session; Log(t); AgentLog(t); }
+            Notify();
+        }
+
+        // At every agentHello of the lane's runtime: a changed runtime build or pick file disarms (section 5). A runtime of an Arm
+        // made while none was connected is recorded at its first lane/1 hello.
+        private void LaneHello(string bd)
+        {
+            ChartBridgeLane l = LaneNow();
+            if (l == null) return;
+            ChartBridgeLaneArm a;
+            lock (ChartBridgeLanes.Sync) a = l.Arm;
+            if (a == null) return;
+            string sha, bad = ChartBridgeRoster.PickCheckTimed(a.Pick, out sha);
+            if (bad == null && sha != a.PickSha) { LaneDisarm("STOP_PICK_CHANGED", a.Pick + " changed since the Arm (its sha256 is not the Arm's): check it and arm again", false); return; }
+            if (HelloContract() != ChartBridgeLanes.Contract) return;   // a runner before lane/1: held (GO_RUNTIME), never trading the lane
+            if (a.Runtime == null)
+            {
+                lock (ChartBridgeLanes.Sync) if (l.Arm != null) l.Arm.Runtime = bd;
+                string err = ChartBridgeLanes.Save(l);
+                if (err != null) Log("lane " + Id + ": its runtime's build could not be written to " + ChartBridgeLanes.FileName(Id) + " (" + err + ")");
+                return;
+            }
+            if (bd != a.Runtime) LaneDisarm("STOP_RUNTIME_CHANGED", "its runtime's build is " + bd + ", not the Arm's " + a.Runtime + ": check it and arm again", false);
+        }
+
+        // The refusal a lane's plan meets in plan check 2 (null: it may enter): an armed lane enters only once the before-session check
+        // has passed for this session, never while held, and only from a runtime that speaks lane/1. Adds to the checks; removes none.
+        internal string LaneEntryProblem()
+        {
+            ChartBridgeLane l = LaneNow();
+            if (l == null) return null;
+            string fb, hc, hw, armedFor, hs;
+            bool armed;
+            lock (ChartBridgeLanes.Sync) { fb = l.FileBroken; armed = l.Arm != null; hc = l.HeldCode; hw = l.HeldWhy; hs = l.HeldSession; armedFor = l.ArmedFor; }
+            if (fb != null) return "LANE_FILE: lane " + Id + " holds: " + fb + "; no new entries (exits always work)";
+            if (!armed) return "lane " + Id + " is not armed: no new entries (Arm it in Legion)";
+            string session = LaneSession(NowEt());
+            if (hc != null && hs == session) return hc + ": lane " + Id + " is held for this session: " + hw;
+            if (HelloContract() != ChartBridgeLanes.Contract) return "GO_RUNTIME: lane " + Id + "'s runtime did not say contract lane/1 in its agentHello: a runner before lane/1 never trades a lane";
+            if (armedFor != session) return "GO_HOLD: lane " + Id + "'s before-session check has not passed for the session of " + session + " yet";
+            return null;
+        }
+
+        // The lane's one state from the fixed list, in the contract's order (section 3); its code and words beside it.
+        internal void LaneState()
+        {
+            ChartBridgeLane l = LaneNow();
+            if (l == null) return;
+            string st, code = null, why = null;
+            bool armed, k;
+            string fb, stopCode, stopWhy, hc, hw, hs, seat, pick, armedFor;
+            lock (ChartBridgeLanes.Sync) { armed = l.Arm != null; fb = l.FileBroken; stopCode = l.StopCode; stopWhy = l.StopWhy; hc = l.HeldCode; hw = l.HeldWhy; hs = l.HeldSession; seat = l.Seat; pick = l.Pick; armedFor = l.ArmedFor; }
+            lock (Sync) k = killed;
+            DateTime et = NowEt();
+            string session = LaneSession(et);
+            Rules r = ForSession(RulesNow(), et);
+            string sd = armed ? StandDown() : null, dayStop = armed ? LaneDayStopped(session) : null;
+            if (k) { st = "killed"; code = "STOP_KILL"; why = "its kill switch is on"; }
+            else if (!armed && fb == null && stopCode != null) { st = "stopped"; code = stopCode; why = stopWhy; }
+            else if (fb != null) { st = "held"; code = "LANE_FILE"; why = fb; }
+            else if (armed && hc != null && hs == session) { st = "held"; code = hc; why = hw; }
+            else if (armed && HelloContract() != null && HelloContract() != ChartBridgeLanes.Contract) { st = "held"; code = "GO_RUNTIME"; why = "its runtime is connected without the lane/1 contract"; }
+            else if (sd != null) { st = "stood down"; why = sd; }
+            else if (dayStop != null) { st = "day stopped"; why = dayStop; }
+            else if (armed && !ChartBridgeCme.Closed(et) && AtFlatTime(r, et)) { st = "flat time"; why = "its flat time " + Hm(r.FlatAt) + " has passed this session"; }
+            else if (armed && Exposed()) { st = "holding"; why = "a position or a working entry is open"; }
+            else if (armed && HelloContract() == ChartBridgeLanes.Contract && armedFor == session && InWindow(r, et)) { st = "live"; why = "inside its window " + WindowText(r); }
+            else if (armed && HelloContract() == ChartBridgeLanes.Contract) { st = "armed waiting"; why = armedFor != session ? "the before-session check has not run for " + session + " yet" : "outside its window " + WindowText(r) + " or before the session opens"; }
+            else if (armed) { st = "setting up"; why = "armed; its runtime is not connected and ready (agentHello with contract lane/1)"; }
+            else if (seat != null && pick != null) { st = "setting up"; why = "seats and pick present, not armed"; }
+            else { st = "empty"; why = seat == null ? "no seat (laneSave)" : "no pick (laneArm)"; }
+            lock (ChartBridgeLanes.Sync)
+            {
+                if (l.State != st || l.Code != code) l.Since = Now();
+                l.State = st; l.Code = code; l.Why = why;
+            }
+        }
+        private string LaneDayStopped(string session)
+        {
+            foreach (string m in SeatNames())
+            {
+                string w = ChartBridgeAgents.DayReachedWords(session, m) ?? ChartBridgeAgents.DayReachedWords(session, LossKey(m));
+                if (w != null) return w;
+            }
+            return null;
+        }
+        internal string LaneWelcomeFields()
+        {
+            string c;
+            lock (Sync) c = helloContract;
+            if (c == null) return "";
+            ChartBridgeLane l = LaneNow();
+            if (l == null) return ",\"contract\":" + CbJson.Str(c) + ",\"lane\":null";
+            LaneState();
+            string st, stage;
+            lock (ChartBridgeLanes.Sync) { st = l.State; stage = l.Stage; }
+            return ",\"contract\":" + CbJson.Str(c) + ",\"lane\":{\"id\":" + CbJson.Str(Id) + ",\"stage\":" + (stage == null ? "null" : CbJson.Str(stage)) + ",\"state\":" + CbJson.Str(st) + "}";
+        }
+        // agentHello's contract: the runner's comma list, newest first. lane/1 chosen when it is there; else null with why.
+        internal static string ChooseContract(string list, out string why)
+        {
+            why = null;
+            List<string> items = (list ?? "").Split(',').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
+            if (items.Count == 0 || items.Count > 10 || items.Any(x => !Regex.IsMatch(x, "^[a-z]{1,12}/[0-9]{1,4}$"))) { why = "contract must be a comma list of contracts like lane/1"; return null; }
+            if (items.Contains(ChartBridgeLanes.Contract)) return ChartBridgeLanes.Contract;
+            why = "no common contract: the runner speaks " + string.Join(", ", items) + " and this ChartBridge speaks " + ChartBridgeLanes.Contract;
+            return null;
+        }
+    }
+}
