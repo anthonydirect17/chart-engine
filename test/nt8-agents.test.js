@@ -419,7 +419,7 @@ test('0.6.21: the pick (a name, saved, sent, refused in Auto and while exposed),
   // the roster reader
   const ro = acode.slice(acode.indexOf('public static class ChartBridgeRoster'));
   assert.match(ro, /public const int MaxAnswerBytes = 2 \* 1024 \* 1024;/);
-  assert.match(ro, /string fmt = TopLevelFormat\(text\);\s*if \(fmt != FormatBot && fmt != FormatLineup\)/, 'the top-level format key decides (D1)');
+  assert.match(ro, /string fmt = TopLevelFormat\(text\);\s*if \(fmt == FormatPyramid\) \{ string pw; if \(PyramidLanes\(text\.Trim\(\), out pw\) == null\) \{ why = pw; return null; \} return text\.Trim\(\); \}[^\n]*\n\s*if \(fmt != FormatBot && fmt != FormatLineup\)/, 'the top-level format key decides (D1); 0.9.1: a pyramid version file checked whole');
   assert.ok(!/FormatRx|Regex\.IsMatch\(text|\.IsMatch\(text\)/.test(ro), 'no search of the whole text for the format any more');
   assert.match(ro, /bool ok = Path\.DirectorySeparatorChar == '\\\\' \? DrivePath\(folder\) : Path\.IsPathRooted\(folder\);/, 'on Windows a drive-letter full path only (D3)');
   assert.match(ro, /if \(text != null && total \+ Encoding\.UTF8\.GetByteCount\(text\) > MaxAnswerBytes\)/, 'one cap for the whole answer (D4)');

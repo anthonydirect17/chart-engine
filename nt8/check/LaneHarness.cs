@@ -540,6 +540,68 @@ public static partial class AgentHarness
             Check(LaneState() == "live", "armed again, flat: " + LaneState());
         });
 
+        Part("lanes 0.9.1 (the live hookup): a pyramid version file as the pick (pyramid.version/1)", () =>
+        {
+            P("{\"type\":\"laneDisarm\",\"cid\":\"py0\",\"lane\":\"manrae\",\"flatten\":false}");
+            string pv = Path.Combine(rf, "pyramid-7-3.json");
+            File.WriteAllText(pv, "{\"format\": \"pyramid.version/1\", \"version\": \"7.3\", \"lanes\": [\"eval\", \"funded\"], \"rules\": \"ring-2026-12\"}");
+            string why, list = ChartBridgeRoster.Read(out why);
+            Check(ChartBridgeRoster.PickProblem("pyramid-7-3.json") == null && list.Contains("{\"name\":\"pyramid-7-3.json\",\"ok\":true"), "pyramid: GET /roster serves a pyramid version file: " + list);
+            int n = Count(page, "laneArmed");
+            P(ArmMsg("py1", "pyramid-7-3.json", ShaOf(pv)));
+            Tick();
+            Check(Count(page, "laneArmed") == n + 1 && FileText("lane-manrae.txt").Contains("armPick\tpyramid-7-3.json") && FileText("lane-manrae.txt").Contains("armPickSha\t" + ShaOf(pv)) && LaneState() == "live",
+                  "pyramid: laneArm takes it as the pick, pinned by its sha256: " + PageReject() + " " + LaneState());
+            Order o = PlacedOn(prop1, Good(NewId()));
+            Check(o != null, "pyramid: the lane's entry goes (the pick read before it is the same file): " + AgentReject());
+            Settle(prop1); Advance(1000);
+            File.WriteAllText(pv, "{\"format\": \"pyramid.version/1\", \"version\": \"7.4\", \"lanes\": [\"eval\", \"funded\"], \"rules\": \"ring-2026-12\"}");
+            A(Good(NewId()));
+            Check(AgentReject().Contains("STOP_PICK_CHANGED") && LaneState() == "stopped/STOP_PICK_CHANGED", "pyramid: another version in the file: the next entry refused and the lane disarmed, as any pick: " + LaneState());
+            foreach (string[] bad in new[] {
+                new[] { "pyramid-bad1.json", "{\"format\":\"pyramid.version/1\",\"version\":\"7\",\"lanes\":[\"eval\"],\"rules\":\"r1\"}", "MAJOR.MINOR" },
+                new[] { "pyramid-bad2.json", "{\"format\":\"pyramid.version/1\",\"version\":\"7.3\",\"lanes\":[\"eval\"],\"rules\":\"r1\",\"extra\":1}", "nothing else" },
+                new[] { "pyramid-bad3.json", "{\"format\":\"pyramid.version/1\",\"version\":\"7.3\",\"lanes\":[\"eval\",\"eval\"],\"rules\":\"r1\"}", "each at most once" },
+                new[] { "pyramid-bad4.json", "{\"format\":\"pyramid.version/1\",\"version\":\"7.3\",\"lanes\":[],\"rules\":\"r1\"}", "each at most once" },
+                new[] { "pyramid-bad5.json", "{\"format\":\"pyramid.version/1\",\"version\":\"7.3\",\"lanes\":[\"eval\"],\"rules\":\"no spaces allowed\"}", "plain words" } })
+            {
+                string bp = Path.Combine(rf, bad[0]);
+                File.WriteAllText(bp, bad[1]);
+                string pp = ChartBridgeRoster.PickProblem(bad[0]) ?? "";
+                P(ArmMsg("py-" + bad[0], bad[0], ShaOf(bp)));
+                Check(pp.Contains(bad[2]) && Coded("py-" + bad[0]) == "ARM_PICK" && ModeNow() == "shadow", "pyramid: a malformed version file is not served and cannot be armed (" + bad[2] + "): " + pp + " " + PageReject());
+                File.Delete(bp);
+            }
+            string pl = Path.Combine(rf, "pyramid-live.json");
+            File.WriteAllText(pl, "{\"format\":\"pyramid.version/1\",\"version\":\"8.0\",\"lanes\":[\"live\"],\"rules\":\"r1\"}");
+            P(ArmMsg("py3", "pyramid-live.json", ShaOf(pl)));
+            Check(Coded("py3") == "ARM_PICK" && PageReject().Contains("is a pyramid version for live lanes, not for a eval lane"), "pyramid: a version made for other lanes cannot arm this one: " + PageReject());
+            foreach (string f in new[] { pv, pl }) File.Delete(f);
+            arm("py4");
+            Check(LaneState() == "live", "back on the roster file: " + LaneState());
+        });
+
+        Part("lanes 0.9.1: a lane's plan may be a limit entry, a stop entry, or carry no fixed target (its stop, the flat time and its time stop close it)", () =>
+        {
+            P("{\"type\":\"laneDisarm\",\"cid\":\"pk0\",\"lane\":\"manrae\",\"flatten\":false}");
+            P(LaneRules().Replace("}", ",\"stopEntry\":true,\"noTarget\":true}"));
+            Check(!Rejected("lr"), "the lane's rules allow a stop entry and no target (set while disarmed): " + PageReject());
+            arm("pk1");
+            Last2();
+            Order lim = PlacedOn(prop1, Good(NewId()));
+            Check(lim != null && lim.OrderType == OrderType.Limit, "a lane's limit entry: " + AgentReject());
+            Settle(prop1); Advance(1000);
+            Order st = PlacedOn(prop1, Plan(NewId(), "MNQ", "buy", "stop", "25001", 1, 8, 16, 600));
+            Check(st != null && st.OrderType == OrderType.StopMarket, "a lane's stop entry (its rules allow it): " + AgentReject());
+            Settle(prop1); Advance(1000);
+            Order nt = PlacedOn(prop1, Plan(NewId(), "MNQ", "buy", "limit", "24999", 1, 8, 0, 600, ",\"timeStopSec\":900"));
+            Check(nt != null && Regex.IsMatch(nt.Name ?? "", " s8 t0$"), "a lane's entry with no fixed target: a stop always, the exit by its time stop and the flat time: " + AgentReject() + " " + (nt != null ? nt.Name : ""));
+            Settle(prop1); Advance(1000);
+            P("{\"type\":\"laneDisarm\",\"cid\":\"pk2\",\"lane\":\"manrae\",\"flatten\":false}");
+            P(LaneRules());
+            arm("pk3");
+        });
+
         Part("lanes 0.9.1 (22b): an armed lane flat between sessions does not hold an update", () =>
         {
             int others = ChartBridgeAgents.ArmedCount() - (M.ArmedForCopy() ? 1 : 0);

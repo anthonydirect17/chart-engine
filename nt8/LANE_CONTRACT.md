@@ -388,6 +388,15 @@ when in doubt it does not trade and says why in one plain sentence. 0.9.1 brings
 - **A late runner** (ruling 23f): a lane held `GO_RUNTIME` because no runtime said hello by the check near the open is released
   by itself when a `lane/1` runtime says hello later in that session; the check before the session runs again, and the lane's
   `why` in the feed says the hold was released and when. A runner with no common contract still holds the lane for the session.
+- **A pyramid version as the pick** (the live hookup, Bot-Lab `runner/pyramidpick.py`): `GET /roster` also serves a file of format
+  `pyramid.version/1` (one object of exactly `format`, `version` MAJOR.MINOR, `lanes`, a list of `eval`, `funded` and `live`,
+  each once, at least one, and `rules`, 1 to 80 letters, digits and `-_.:`, at most 4096 bytes; anything else is listed with why
+  and cannot be picked). `laneArm` takes it as the pick exactly as a roster file: pinned by its sha256 (`pickSha`), read before
+  every entry and once a minute, a change disarms (`STOP_PICK_CHANGED`). A version whose `lanes` do not name the lane's stage
+  is refused (`ARM_PICK`).
+- **The plan kinds a lane may send** are the agent channel's, under the lane's own rules (held by the Arm's `rulesSha`): a
+  limit entry always, a market entry with `marketEntry`, a stop entry with `stopEntry`, and with `noTarget` an entry with a stop
+  and no fixed target (`targetTicks` 0), closed by its stop, its time stop (`timeStopSec`), its managed exits or the flat time.
 - **The calendar's end** (the review): from 30 days before the shared CME calendar ends (2027-12-31), `/diag` and Legion's feed
   carry `calendarWarning`, one plain line (null before); after the end it says the calendar ended. Never a block before the end.
 - **Plain words**: every code that refuses an Arm, holds a lane or disarms it carries one plain sentence (no code names in it) in

@@ -39,6 +39,11 @@ the install card. Items 1, 2, 4, 5 and 6 touch the order path or the update gate
    changed, its accounts changed, the roll) may still close that position by its own exit logic: its runner's `flatten` is taken
    while it holds something of its own. Never a new entry; its stop and target stay; once flat, nothing more. Not after Anthony's
    Stop, the kill switch, Legion's Demote or a restart.
+9. **A pyramid version as a lane's pick** (the live hookup): `GET /roster` serves `pyramid.version/1` files, checked whole, and
+   `laneArm` takes one as the pick with the same sha256 pin, the same check before every entry and once a minute, and the same
+   disarm on a change; a malformed one is listed with why and cannot be armed; a version not made for the lane's stage is refused
+   (`ARM_PICK`). A lane's plan may be a limit entry, a stop entry (`stopEntry`) or carry no fixed target (`noTarget`), as every
+   agent's: nothing new was needed there, the harness now shows it for a lane.
 8. **The calendar's end said early**: from 30 days before the shared CME calendar ends (2027-12-31), `/diag` and Legion's feed
    carry `calendarWarning`, one plain line; never a block before the end.
 

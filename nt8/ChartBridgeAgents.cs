@@ -6845,6 +6845,38 @@ namespace NinjaTrader.NinjaScript.AddOns
         public const int MaxAnswerBytes = 2 * 1024 * 1024;   // 0.6.21 (the review of 91, D4): one cap for the whole answer, as the bot library has
         private static readonly Regex NameRx = new Regex("^[A-Za-z0-9][A-Za-z0-9_-]{0,39}\\.json$");
         public const string FormatBot = "specrunner.roster/1", FormatLineup = "specrunner.lineup/1";
+        // 0.9.1 (the live hookup, Bot-Lab runner/pyramidpick.py): the pyramid's version file a lane is armed on, served beside the
+        // roster files and pinned by its sha256 the same way: one object of exactly format, version (MAJOR.MINOR), lanes (a list of
+        // eval, funded and live, each once, at least one) and rules (1 to 80 letters, digits, - _ . :), at most 4096 bytes.
+        public const string FormatPyramid = "pyramid.version/1";
+        public const int PyramidMaxBytes = 4096;
+        private static readonly Regex PyramidLanesRx = new Regex("\"lanes\"\\s*:\\s*\\[([^\\[\\]{}]*)\\]");
+        private static readonly Regex PyramidLaneRx = new Regex("^\\s*\"(eval|funded|live)\"\\s*$");
+        private static readonly Regex PyramidVersionRx = new Regex("^[1-9][0-9]{0,3}\\.(0|[1-9][0-9]{0,3})$");
+        private static readonly Regex PyramidRulesRx = new Regex("^[A-Za-z0-9_.:-]{1,80}$");
+        // The lanes a pyramid version file names (null with why when it is not one in the shape above).
+        internal static List<string> PyramidLanes(string text, out string why)
+        {
+            why = null;
+            if (text == null || Encoding.UTF8.GetByteCount(text) > PyramidMaxBytes) { why = "a pyramid version file is at most 4096 bytes"; return null; }
+            MatchCollection ms = PyramidLanesRx.Matches(text);
+            if (ms.Count != 1) { why = "a pyramid version file names its lanes once, as a list"; return null; }
+            List<string> lanes = new List<string>();
+            foreach (string item in ms[0].Groups[1].Value.Split(','))
+            {
+                Match m = PyramidLaneRx.Match(item);
+                if (!m.Success || lanes.Contains(m.Groups[1].Value)) { why = "a pyramid version file's lanes are eval, funded and live, each at most once"; return null; }
+                lanes.Add(m.Groups[1].Value);
+            }
+            string flat = text.Substring(0, ms[0].Index) + "\"lanes\":\"-\"" + text.Substring(ms[0].Index + ms[0].Length), w;
+            Dictionary<string, ChartBridgeBot.Val> d = ChartBridgeBot.Parse(flat.Trim(), out w);
+            ChartBridgeBot.Val f, v, r;
+            if (d == null || d.Count != 4 || !d.TryGetValue("format", out f) || !d.TryGetValue("version", out v) || !d.TryGetValue("rules", out r) || !d.ContainsKey("lanes") ||
+                f.K != 's' || v.K != 's' || r.K != 's' || f.T != FormatPyramid) { why = "not a pyramid version file (format, version, lanes and rules, nothing else)"; return null; }
+            if (!PyramidVersionRx.IsMatch(v.T)) { why = "a pyramid version file names its version MAJOR.MINOR"; return null; }
+            if (!PyramidRulesRx.IsMatch(r.T)) { why = "a pyramid version file names its rules version in plain words"; return null; }
+            return lanes;
+        }
         internal static bool PlainName(string name) { return name != null && NameRx.IsMatch(name); }
 
         private static void Answer(HttpListenerContext ctx, int code)
@@ -7166,7 +7198,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (text.Length > 0 && text[0] == '\ufeff') text = text.Substring(1);
                 if (!ChartBridgeBot.JsonValid(text)) { why = "not valid JSON"; return null; }
                 string fmt = TopLevelFormat(text);
-                if (fmt != FormatBot && fmt != FormatLineup) { why = "not a roster file (its format is not specrunner.roster/1 or specrunner.lineup/1)"; return null; }
+                if (fmt == FormatPyramid) { string pw; if (PyramidLanes(text.Trim(), out pw) == null) { why = pw; return null; } return text.Trim(); }   // 0.9.1: a pyramid version file, checked whole (no GO size: it carries none)
+                if (fmt != FormatBot && fmt != FormatLineup) { why = "not a roster file (its format is not specrunner.roster/1, specrunner.lineup/1 or pyramid.version/1)"; return null; }
                 string go = GoSizeProblem(text, fmt);   // plan step 3.5 (0.6.25): the GO size is the file's (law 9.3)
                 if (go != null) { why = go; return null; }
                 return text.Trim();

@@ -441,7 +441,9 @@ namespace NinjaTrader.NinjaScript.AddOns
             // the pick's file is read outside the placement gate, with its 2 s limit (as Auto's pick check, the review of 93 FIX 3)
             string fileSha = null, pickBad = ChartBridgeRoster.PlainName(pick) ? ChartBridgeRoster.PickCheckTimed(pick, out fileSha) : "not a roster file's plain name";
             string code, said;
-            ChartBridgeLaneArm rec = a.LaneArm(l, pick, sha, seats, stage, by, pickBad, fileSha, out code, out said);
+            List<string> pyLanes = null;   // 0.9.1: a pyramid version file's lanes (null: not one)
+            if (pickBad == null) { string pw; pyLanes = PyramidLanesOfPick(pick, fileSha, out pw); if (pw != null) pickBad = pw; }
+            ChartBridgeLaneArm rec = a.LaneArm(l, pick, sha, seats, stage, by, pickBad, fileSha, pyLanes, out code, out said);
             if (rec == null) { Reject(client, cid, code, said); return; }
             client.Send("{\"type\":\"laneArmed\"" + (cid != null ? ",\"cid\":" + CbJson.Str(cid) : "") + ",\"lane\":" + CbJson.Str(id) + ",\"arm\":" + rec.Json() + "}");
             client.Send(ChartBridgeAgents.PressStatus("Lane " + id + " armed: " + said, cid));
@@ -563,6 +565,37 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             try { string w = CalendarWarning(ChartBridgeAgents.NowEt()); return w == null ? "null" : CbJson.Str(w); }
             catch (Exception) { return "null"; }   // the clock not readable: nothing said (it is a warning, never a block)
+        }
+
+        // 0.9.1 (the live hookup): the lanes a pick names when it is a pyramid version file (pyramid.version/1), read again with the
+        // roster's 2 s limit and held to the sha256 just checked; null when it is a roster file, or with why when it cannot be told.
+        internal static List<string> PyramidLanesOfPick(string pick, string sha, out string why)
+        {
+            why = null;
+            string folder = ChartBridgeRoster.FolderSetting ?? "";
+            string[] box = new string[2];
+            System.Threading.Tasks.Task t = System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    byte[] b = File.ReadAllBytes(Path.Combine(folder, pick));
+                    string s;
+                    using (SHA256 h = SHA256.Create()) s = string.Concat(h.ComputeHash(b).Select(x => x.ToString("x2")));
+                    if (s != sha) { box[1] = "it changed while it was read"; return; }
+                    string text = new UTF8Encoding(false, true).GetString(b);
+                    if (text.Length > 0 && text[0] == '\ufeff') text = text.Substring(1);
+                    if (ChartBridgeRoster.TopLevelFormat(text) != ChartBridgeRoster.FormatPyramid) return;
+                    string w;
+                    List<string> lanes = ChartBridgeRoster.PyramidLanes(text.Trim(), out w);
+                    if (lanes == null) box[1] = w; else box[0] = string.Join(",", lanes);
+                }
+                catch (Exception ex) { box[1] = "it could not be read (" + ex.GetType().Name + ")"; }
+            });
+            bool done;
+            try { done = t.Wait(ChartBridgeRoster.PickWaitMs); } catch (AggregateException) { done = false; }
+            if (!done) { why = "the roster folder did not answer in " + (ChartBridgeRoster.PickWaitMs / 1000) + " s"; return null; }
+            if (box[1] != null) { why = box[1]; return null; }
+            return box[0] == null ? null : box[0].Split(',').ToList();
         }
 
         internal static string Sha256(string text)
@@ -770,7 +803,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         }
 
         // ---------------------------------------------------------- laneArm: the 13 checks in order, then one step (section 4)
-        internal ChartBridgeLaneArm LaneArm(ChartBridgeLane l, string pick, string pickSha, List<string> seats, string stage, string by, string pickBad, string fileSha, out string code, out string said)
+        internal ChartBridgeLaneArm LaneArm(ChartBridgeLane l, string pick, string pickSha, List<string> seats, string stage, string by, string pickBad, string fileSha, List<string> pyLanes, out string code, out string said)
         {
             code = null; said = null;
             lock (PlaceGate)
@@ -803,6 +836,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (sw != null) { code = "ARM_SEAT"; said = "Lane " + Id + " cannot be armed: " + sw; return null; }
                 // 8. ARM_PICK, 9. ARM_PICK_SHA
                 if (pickBad != null) { Log("lane " + Id + ": the Arm refused (ARM_PICK): " + (pick ?? "(none)") + ": " + pickBad); code = "ARM_PICK"; said = "The bot file " + (pick ?? "(none)") + " cannot be read from the roster folder now, so nothing was armed"; return null; }
+                // 0.9.1 (the live hookup): a pyramid version file names the lanes it may trade; another lane's Arm is refused
+                if (pyLanes != null && !pyLanes.Contains(stage)) { code = "ARM_PICK"; said = "The bot file " + pick + " is a pyramid version for " + string.Join(", ", pyLanes) + " lanes, not for a " + stage + " lane, so nothing was armed"; return null; }
                 if (!Sha256Text(pickSha) || fileSha != pickSha) { code = "ARM_PICK_SHA"; said = "The bot file " + pick + " is not the one Legion read (it changed since), so nothing was armed; read the roster again and arm"; return null; }
                 // 10. ARM_RULES: the rules as applied (agentRules from the pick, by Legion's Arm) pass every rule check
                 Rules r = RulesNow();

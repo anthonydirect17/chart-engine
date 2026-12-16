@@ -4548,7 +4548,10 @@ Bot-Lab's own install (a reviewed pull request puts them under Bot-Lab's `roster
   `*.json` files directly in the folder whose name is letters, digits, `-` and `_` (40 at most) before `.json`; never a
   subfolder, never a link (the folder itself must not be one either); at most 200 files (`left` says how many more),
   each at most 256 KB, valid JSON, an object whose TOP-LEVEL `format` is `specrunner.roster/1` or
-  `specrunner.lineup/1` (0.6.21: the words in a nested object, a list or a string do not count); the whole answer at
+  `specrunner.lineup/1` (0.6.21: the words in a nested object, a list or a string do not count), or (0.9.1, the live hookup)
+  `pyramid.version/1`, the pyramid's version file a lane is armed on, checked whole: exactly `format`, `version`
+  (MAJOR.MINOR), `lanes` (a list of `eval`, `funded` and `live`, each once, at least one) and `rules` (1 to 80 letters, digits
+  and `-_.:`), at most 4096 bytes (`nt8/LANE_CONTRACT.md` section 16); the whole answer at
   most 2 MB (0.6.21: a file that would pass it is listed with "not served: the answer would pass 2 MB"). 0.6.21:
   `rosterFolder` is a full path on a drive letter (`C:\...`) and nothing else: a path with no drive and a network
   share (`\\server\share\...`) are refused. Links: a file or a folder that is a link (a reparse point) is never
