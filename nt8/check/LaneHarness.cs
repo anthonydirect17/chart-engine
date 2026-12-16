@@ -607,7 +607,8 @@ public static partial class AgentHarness
             FieldInfo frF = typeof(ChartBridgeGroups).GetField("firmReading", BindingFlags.NonPublic | BindingFlags.Static);
             FieldInfo lpF = typeof(ChartBridgeGroups).GetField("ledgerProp", BindingFlags.NonPublic | BindingFlags.Static);
             FieldInfo ltF = typeof(ChartBridgeGroups).GetField("laneTyped", BindingFlags.NonPublic | BindingFlags.Static);
-            object firmsWas = frF.GetValue(null), ledgerWas = lpF.GetValue(null), typedWas = ltF.GetValue(null);
+            FieldInfo llF = typeof(ChartBridgeGroups).GetField("liveListed", BindingFlags.NonPublic | BindingFlags.Static);
+            object firmsWas = frF.GetValue(null), ledgerWas = lpF.GetValue(null), typedWas = ltF.GetValue(null), listedWas = llF.GetValue(null);
             try
             {
                 P("{\"type\":\"laneDisarm\",\"cid\":\"lv0\",\"lane\":\"manrae\",\"flatten\":false}");
@@ -615,10 +616,24 @@ public static partial class AgentHarness
                 ChartBridgeGroups.StartNow();
                 // a firm reading 20 minutes old that gives PROP-1 its firm and PROP-2 none (our own account)
                 ChartBridgeGroups.FirmsForCheck(new Dictionary<string, string> { { "PROP-1", "Made-up Lucid" } }, new Dictionary<string, string> { { "Made-up Lucid", ChartBridgeGroups.FirmHere() } }, UtcMsNow() - 20 * 60000);
-                Check(ChartBridgeGroups.OwnLive("PROP-2") && !ChartBridgeGroups.OwnLive("PROP-1") && !ChartBridgeGroups.FirmScope("PROP-2"), "our own live account (typed live by hand, no firm in the ledger) is of no firm: no firm guard binds it");
+                // not listed by The Desk yet (or its list not read): when in doubt, no trade: no Arm, no new entry, in plain words
                 P("{\"type\":\"laneSave\",\"cid\":\"lv1\",\"lane\":\"manrae\",\"stage\":\"live\",\"seats\":[\"PROP-2\"]}");
-                Check(!Rejected("lv1"), "a Live lane saved on our own account: " + PageReject());
+                Check(!Rejected("lv1"), "a Live lane saved on PROP-2: " + PageReject());
                 P(LaneRules().Replace("\"maxQtyNQ\":2", "\"maxQtyNQ\":4").Replace("\"maxQtyMNQ\":4", "\"maxQtyMNQ\":40"));
+                foreach (string[] listed in new[] { null, new[] { "PROP-1" } })
+                {
+                    ChartBridgeGroups.LiveListedForCheck(listed);
+                    P(ArmMsg("lvh", "lanepick.json", ShaOf(pickPath), null, "[\"PROP-2\"]", "live"));
+                    Check(Coded("lvh") == "ARM_SEAT" && PageReject().Contains("The Desk does not list it as one of our own live accounts yet") && ModeNow() == "shadow" &&
+                          (Gate("agent:manrae", prop2, "MNQ", true) ?? "").Contains("so it takes no new entry") && (Gate("bot", prop2, "MNQ", true) ?? "").Contains("so it takes no new entry"),
+                          "a live account The Desk " + (listed == null ? "list not read yet" : "has not listed") + ": the Arm and every new entry held, in plain words: " + PageReject());
+                }
+                // on a bots-only PC with no personal account, The Desk typing an account live makes it prop (the lane rule never moves it)
+                string w;
+                List<ChartBridgeGroups.LaneRow> rows = ChartBridgeGroups.LaneRows("{\"v\":1,\"accounts\":[{\"account\":\"PROP-2\",\"kind\":\"live\"},{\"account\":\"PROP-1\",\"kind\":\"eval\"}]}", out w);
+                typeof(ChartBridgeGroups).GetMethod("NoteTyped", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new object[] { rows });
+                Check(rows != null && rows[0].LiveTyped && rows[0].Kind == null && ChartBridgeGroups.InLedger("PROP-2") && ChartBridgeGroups.InLedger("PROP-1"), "The Desk's live type: in the ledger's prop accounts, never a lane rule kind: " + w);
+                Check(ChartBridgeGroups.OwnLive("PROP-2") && !ChartBridgeGroups.OwnLive("PROP-1") && !ChartBridgeGroups.FirmScope("PROP-2") && ChartBridgeGroups.LiveHoldWhy("PROP-2") == null, "our own live account (typed live by hand, no firm in the ledger) is of no firm: no firm guard binds it");
                 P(ArmMsg("lv2", "lanepick.json", ShaOf(pickPath), null, "[\"PROP-2\"]", "live"));
                 Check(Last(page, "laneArmed").Contains("\"cid\":\"lv2\"") && Last(page, "laneArmed").Contains("\"stage\":\"live\"") && Last(page, "laneArmed").Contains("\"NQ\":{\"seats\":1,\"min\":4,\"max\":4}"),
                       "laneArm takes a Live lane on our own account, sized by the plan's rule up to the hard ceiling (4 minis), a stale firm reading no bar to it: " + PageReject() + Last(page, "laneArmed"));
@@ -630,17 +645,12 @@ public static partial class AgentHarness
                 // a firm's Live account (its firm in the ledger) keeps its firm's rules, freshness included
                 ChartBridgeGroups.FirmsForCheck(new Dictionary<string, string> { { "PROP-1", "Made-up Lucid" }, { "PROP-2", "Made-up Lucid" } }, new Dictionary<string, string> { { "Made-up Lucid", ChartBridgeGroups.FirmHere() } }, UtcMsNow() - 20 * 60000);
                 A(Good(NewId()));
-                Check(AgentReject().Contains("was last read 20 minutes ago") && !ChartBridgeGroups.OwnLive("PROP-2"), "a firm's Live account: its firm's rules still bind it (a stale reading holds a trader): " + AgentReject());
+                Check(AgentReject().Contains("was last read 20 minutes ago") && !ChartBridgeGroups.OwnLive("PROP-2") && ChartBridgeGroups.LiveHoldWhy("PROP-2") == null, "a firm's Live account: its firm's rules still bind it (a stale reading holds a trader): " + AgentReject());
                 P("{\"type\":\"laneDisarm\",\"cid\":\"lv3\",\"lane\":\"manrae\",\"flatten\":false}");
-                // on a bots-only PC with no personal account, The Desk typing an account live makes it prop (the lane rule never moves it)
-                string w;
-                List<ChartBridgeGroups.LaneRow> rows = ChartBridgeGroups.LaneRows("{\"v\":1,\"accounts\":[{\"account\":\"PROP-2\",\"kind\":\"live\"},{\"account\":\"PROP-1\",\"kind\":\"eval\"}]}", out w);
-                typeof(ChartBridgeGroups).GetMethod("NoteTyped", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new object[] { rows });
-                Check(rows != null && rows[0].LiveTyped && rows[0].Kind == null && ChartBridgeGroups.InLedger("PROP-2") && ChartBridgeGroups.InLedger("PROP-1"), "The Desk's live type: in the ledger's prop accounts, never a lane rule kind: " + w);
             }
             finally
             {
-                frF.SetValue(null, firmsWas); lpF.SetValue(null, ledgerWas); ltF.SetValue(null, typedWas);
+                frF.SetValue(null, firmsWas); lpF.SetValue(null, ledgerWas); ltF.SetValue(null, typedWas); llF.SetValue(null, listedWas);
                 LaneGroups("eval");
                 P("{\"type\":\"laneSave\",\"cid\":\"lv4\",\"lane\":\"manrae\",\"stage\":\"eval\",\"seats\":[\"PROP-1\"]}");
                 P(LaneRules());

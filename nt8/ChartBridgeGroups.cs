@@ -2941,6 +2941,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         // rule only. Read for Stop all and, on a bots-only PC with no personal account picked, for which accounts are prop (0.8.1,
         // ChartBridgeBranches.IsProp); no rule here or in the lanes changes with it.
         private static volatile HashSet<string> ledgerProp;
+        private static volatile HashSet<string> liveListed;   // 0.9.1: the accounts The Desk's lane-accounts list types live (null: not read yet)
         public static bool LedgerKnown { get { return ledgerProp != null; } }
         public static bool InLedger(string name) { HashSet<string> l = ledgerProp; return l != null && !string.IsNullOrEmpty(name) && l.Contains(name); }
         internal static void LedgerForCheck(IEnumerable<string> names) { ledgerProp = names == null ? null : new HashSet<string>(names, StringComparer.OrdinalIgnoreCase); }   // the harness only
@@ -2957,6 +2958,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                     if (la != null) ledger.Add(la.Name);
                 }
             ledgerProp = ledger;
+            // 0.9.1 (Bot-Lab rules 5a): the accounts The Desk lists as live (our own live accounts, and a firm's Live account)
+            liveListed = new HashSet<string>(rows.Where(x => x != null && x.LiveTyped && !string.IsNullOrEmpty(x.Account)).SelectMany(x => { Account lx = Find(x.Account); return lx != null ? new[] { x.Account, lx.Name } : new[] { x.Account }; }), StringComparer.OrdinalIgnoreCase);
             foreach (LaneRow r in rows)
             {
                 if (r == null || string.IsNullOrEmpty(r.Account) || r.Kind == null || r.Outcome != null || r.Archived) continue;
@@ -3470,22 +3473,33 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         // 0.9.1 (Bot-Lab notes/RULES.md section 5a, the Live lane): one of Anthony's own small live accounts (about $2,000 of our own
         // money, run like a funded account) belongs to no prop firm, so neither one PC per firm nor one direction per firm binds it,
-        // and a stale firm reading cannot hold it. It is told by two things together: Anthony typed its group live by hand, and The
-        // Desk's account ledger, read at least once, gives it no firm (a firm's Live account has its firm there, so its firm's
-        // rules, freshness included, still bind it). Never read: not known, the firm guards hold as before.
+        // and a stale firm reading cannot hold it. It is told by three things together: Anthony typed its group live by hand, The
+        // Desk lists it as live (its lane-accounts list), and The Desk's firm reading, read at least once, gives it no firm. One
+        // listed with a firm is a firm's Live account: its firm's rules, freshness included, bind it.
         public static bool OwnLive(string name)
         {
-            if (string.IsNullOrEmpty(name)) return false;
-            string g = GroupOf(name);
-            if (g == null || TypeOf(g) != "live") return false;
+            if (string.IsNullOrEmpty(name) || !TypedLive(name)) return false;
+            HashSet<string> listed = liveListed;
             FirmReading r = firmReading;
-            return r != null && FirmIn(r, name) == null;
+            return listed != null && listed.Contains(name) && r != null && FirmIn(r, name) == null;
         }
+        private static bool TypedLive(string name) { string g = GroupOf(name); return g != null && TypeOf(g) == "live"; }
+        // An account typed live here that is neither our own (OwnLive) nor of a known firm: The Desk has not listed it yet, or its
+        // list or its firm reading could not be read. When in doubt, no trade (the page's rule 14): no Arm and no new entry by the
+        // bot, an agent or a lane until it is listed; the one plain sentence why, else null.
+        public static string LiveHoldWhy(string name)
+        {
+            if (string.IsNullOrEmpty(name) || !TypedLive(name) || OwnLive(name)) return null;
+            if (FirmIn(firmReading, name) != null) return null;   // a firm's Live account: its firm's rules decide
+            return name + " is typed live on this PC, but The Desk does not list it as one of our own live accounts yet (or its list could not be read), so it takes no new entry";
+        }
+        internal static void LiveListedForCheck(IEnumerable<string> names) { liveListed = names == null ? null : new HashSet<string>(names, StringComparer.OrdinalIgnoreCase); }   // the harness only
 
         // ONE PC PER FIRM for a trader's seats (the pick, Auto and its restore): null when every prop seat is of one firm and that
         // firm runs on this PC (a trader with no prop seat: null), else why not.
         public static string SeatsFirmWhy(IEnumerable<string> seats)
         {
+            foreach (string x in seats ?? Enumerable.Empty<string>()) { string lh = LiveHoldWhy(x); if (lh != null) return lh; }   // 0.9.1: a live account The Desk has not listed holds the pick, Auto and the Arm
             List<string> scope = (seats ?? Enumerable.Empty<string>()).Where(FirmScope).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             if (scope.Count == 0) return null;
             FirmReading r = firmReading;
@@ -3518,9 +3532,10 @@ namespace NinjaTrader.NinjaScript.AddOns
         private static string FirmEntryWhy(string source, Account a, string root, bool isBuy, bool opposite, bool log)
         {
             string name = a.Name;
+            bool his = source == "page" || source == "copier";   // Anthony's own ticket and his copier: the last reading, whatever its age
+            if (!his) { string lh = LiveHoldWhy(name); if (lh != null) return lh; }   // 0.9.1 (Bot-Lab rules 5a): a live account The Desk has not listed holds
             if (!FirmScope(name)) return null;
             bool trader = source != null && source.StartsWith("agent:", StringComparison.Ordinal);
-            bool his = source == "page" || source == "copier";   // Anthony's own ticket and his copier: the last reading, whatever its age
             FirmReading r = firmReading;
             if (trader) { string stale = FirmStale(r); if (stale != null) return "No new entry by a trader on " + name + ": " + stale + ", so one PC per firm and one direction per firm cannot be checked. Exits and flattens still work."; }
             string firm = FirmIn(r, name);

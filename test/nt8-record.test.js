@@ -697,7 +697,11 @@ test('0.9.1: Anthony\'s rulings of 2026-12-16 and the review of c5068d7: only Ch
     [/                r\.LiveTyped = r\.Kind == "live";[^\n]*\n/, ''],
     [/ \|\| r\.LiveTyped\)\)/, '))'],
     [/            if \(OwnLive\(name\)\) return false;[^\n]*\n/, ''],
-    [/        \/\/ 0\.9\.1 \(Bot-Lab notes\/RULES\.md section 5a, the Live lane\)[\s\S]*?\n        \}\n\n(?=        \/\/ ONE PC PER FIRM)/, ''],
+    [/        \/\/ 0\.9\.1 \(Bot-Lab notes\/RULES\.md section 5a, the Live lane\)[\s\S]*?\n\n(?=        \/\/ ONE PC PER FIRM)/, ''],
+    [/        private static volatile HashSet<string> liveListed;[^\n]*\n/, ''],
+    [/            \/\/ 0\.9\.1 \(Bot-Lab rules 5a\): the accounts The Desk lists as live[^\n]*\n            liveListed = [^\n]*\n/, ''],
+    [/            foreach \(string x in seats \?\? Enumerable\.Empty<string>\(\)\) \{ string lh = LiveHoldWhy\(x\);[^\n]*\n/, ''],
+    [/(            bool his = source == "page" \|\| source == "copier";[^\n]*\n)            if \(!his\) \{ string lh = LiveHoldWhy\(name\);[^\n]*\n(            if \(!FirmScope\(name\)\) return null;\n            bool trader = [^\n]*\n)/, '$2$1'],
   ];
   let g0 = g;
   for (const [re, was] of liveNow) { assert.ok(re.test(g0), 'the Live lane place ' + re); g0 = g0.replace(re, was); }

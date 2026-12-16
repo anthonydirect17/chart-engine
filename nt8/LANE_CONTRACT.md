@@ -403,9 +403,11 @@ when in doubt it does not trade and says why in one plain sentence. 0.9.1 brings
   micros) and the account's own limits, and a cut is a refusal (`ARM_SIZE`). No prop rule binds it: the consistency rule never
   applies to a Live (or funded) account; a daily loss limit applies only when one is set on the account's group (leave it
   empty for our own accounts); our own account's floor is its group's fixed drawdown (the seed). Our own account is of no
-  firm: when its group is typed `live` and The Desk's account ledger (read at least once) gives it no firm, neither one PC per
-  firm nor one direction per firm binds it, and a stale ledger cannot hold it. A firm's Live account has its firm in the ledger
-  and keeps its firm's rules, freshness included. On a bots-only PC with no personal account, an account The Desk types `live`
+  firm: when its group is typed `live`, The Desk lists it as live, and The Desk's firm reading (read at least once) gives it no
+  firm, neither one PC per firm nor one direction per firm binds it, and a stale ledger cannot hold it. A firm's Live account
+  has its firm in the ledger and keeps its firm's rules, freshness included. An account typed `live` that The Desk has not
+  listed yet, or whose listing could not be read, holds (when in doubt, no trade): its Arm is refused (`ARM_SEAT`) and every
+  new entry of the bot, an agent or a lane is refused, in one plain sentence. On a bots-only PC with no personal account, an account The Desk types `live`
   is prop (the lane rule never moves it).
 - **The calendar's end** (the review): from 30 days before the shared CME calendar ends (2027-12-31), `/diag` and Legion's feed
   carry `calendarWarning`, one plain line (null before); after the end it says the calendar ended. Never a block before the end.

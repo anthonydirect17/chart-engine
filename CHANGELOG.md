@@ -49,8 +49,9 @@ the install card. Items 1, 2, 4, 5 and 6 touch the order path or the update gate
    agent's: nothing new was needed there, the harness now shows it for a lane.
 10. **The Live lane** (Bot-Lab rules 5a): a lane of stage `live` on a firm's Live account or one of Anthony's own live accounts
    (its group typed `live`), sized like any lane up to the hard ceiling, never the personal account. No consistency rule on a
-   Live account; our own account (no firm in The Desk's ledger) is outside one PC per firm and one direction per firm, so a stale
-   ledger cannot hold it, while a firm's Live account keeps its firm's rules; on a bots-only PC, an account The Desk types `live`
+   Live account; our own account (listed by The Desk as live, with no firm) is outside one PC per firm and one direction per
+   firm, so a stale ledger cannot hold it, while a firm's Live account keeps its firm's rules; one The Desk has not listed yet
+   (or whose list could not be read) holds: no Arm, no new entry by the bot, an agent or a lane; on a bots-only PC, an account The Desk types `live`
    is prop. Every eval and funded answer is unchanged.
 Harness: `nt8/check/AgentHarness.cs` (rule 2), `nt8/check/OrderPathHarness.cs` (rule 3 on every source, the copier and an
 accepted proposal free, the backstop flat), `nt8/check/LaneHarness.cs` `Lanes091` (`GO_SHORT_DAY` at the check and at the Arm,
