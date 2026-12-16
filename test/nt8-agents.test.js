@@ -83,10 +83,10 @@ test('0.5.0 agents: order calls only where the contract allows; a market entry o
   // every entry goes through ChartBridgeOrders.PlaceAgentEntry: the page's order path with the agent as its source
   assert.match(bodies(acode, 'Place'), /ChartBridgeOrders\.PlaceAgentEntry\(Id, p\.Id, text, out placed\)/);
   assert.match(bodies(acode, 'Place'), /string why = Checks\(p, forAccount, forAccount != null, out acct\);/, 'every check again at the moment of placing, and the account they validated is the one used');
-  for (const f of ['SetKill', 'SetRules']) assert.match(bodies(acode, f), /lock \(PlaceGate\) return \w+Locked\(d\);/, f + ' waits for a placement under way');
+  for (const f of ['SetKill', 'SetRules']) assert.match(bodies(acode, f), /lock \(PlaceGate\) return (?:LaneGuard\(\"\w+\", d\) \?\? )?\w+Locked\(d\);/, f + ' waits for a placement under way');   // 0.9.0: a lane's guard under the same gate
   // 0.6.21 (the review of 93, FIX 2 and 3): SetMode works out the picked file's sha256 before the gate, then takes it
-  assert.match(bodies(acode, 'SetMode'), /PickCheckTimed\(held, out sha\);[\s\S]*lock \(PlaceGate\) return SetModeLocked\(d, held, sha, shaBad\);/, 'SetMode waits for a placement under way (the roster read before it)');
-  assert.match(bodies(acode, 'SetAccount'), /lock \(PlaceGate\)\s*\{\s*why = SetAccountLocked\(d\);\s*if \(why == null\) dropped = ChartBridgeBranches\.Chosen\("agent:" \+ Id\);/, 'SetAccount waits for a placement under way (0.6.3: and drops a pending reset under the same lock)');
+  assert.match(bodies(acode, 'SetMode'), /PickCheckTimed\(held, out sha\);[\s\S]*lock \(PlaceGate\) return (?:LaneGuard\(\"agentMode\", d\) \?\? )?SetModeLocked\(d, held, sha, shaBad\);/, 'SetMode waits for a placement under way (the roster read before it)');
+  assert.match(bodies(acode, 'SetAccount'), /lock \(PlaceGate\)\s*\{\s*why = (?:LaneGuard\(\"agentAccount\", d\) \?\? )?SetAccountLocked\(d\);[^\n]*\n\s*if \(why == null\) dropped = ChartBridgeBranches\.Chosen\("agent:" \+ Id\);/, 'SetAccount waits for a placement under way (0.6.3: and drops a pending reset under the same lock)');
   assert.match(bodies(ocode, 'PlaceOrderLocked'), /if \(agent != null\) \{ string agentWhy = ChartBridgeAgents\.PlacingProblem\(agent, account\.Name, kind, isBuy, price, limitPx, tick\);/, 'the order path asks the agent at the last moment');
   assert.match(bodies(ocode, 'PlaceOrderLocked'), /if \(agent != null && \(\(kind != "limit" && kind != "stopLimit" && !\(kind == "market" && ChartBridgeAgents\.MayMarket\(agent\)\) && !\(kind == "stop" && ChartBridgeAgents\.MayStop\(agent\)\)\) \|\| \(strategyBody == null\) == \(bracketBody == null\)\)\) return/);   // 0.7.0: a stop by its rules; a bracket or ChartBridge's own strategy, never both
   assert.match(bodies(ocode, 'PlaceOrderLocked'), /if \(agent != null && \(stopTicks < 1 \|\| \(targetTicks < 1 && !ChartBridgeAgents\.MayNoTarget\(agent\)\)\)\) return "every agent entry needs a stop and a target";/);
@@ -402,7 +402,7 @@ test('0.6.21: the pick (a name, saved, sent, refused in Auto and while exposed),
   const order = ['if (m == "auto") return "agent " + Id + " is in Auto', 'if (Exposed()) return "agent " + Id + " has a position, a working entry or a proposal: the pick changes when it is flat"', 'if (bad != null) return name + " cannot be picked: " + bad;', 'WriteWhole(PickFile'].map(x => set.indexOf(x));
   assert.ok(order.every(i => i >= 0) && order.join() === order.slice().sort((x, y) => x - y).join(), 'Auto, exposed and the roster\'s own check all come before the save: ' + order.join());
   // the review of 93, FIX 3: the roster file is read before the gate (with a time limit), the gate taken only to check and swap
-  assert.match(bodies(acode, 'SetPick'), /bad = ChartBridgeRoster\.PickCheckTimed\(name, out sha\);[\s\S]*lock \(PlaceGate\) return SetPickLocked\(name, bad\);/, 'the roster read outside the placement gate, the swap under it');
+  assert.match(bodies(acode, 'SetPick'), /bad = ChartBridgeRoster\.PickCheckTimed\(name, out sha\);[\s\S]*lock \(PlaceGate\) return (?:LaneGuard\(\"agentPick\", d\) \?\? )?SetPickLocked\(name, bad\);/, 'the roster read outside the placement gate, the swap under it');
   assert.ok(!/Submit|CreateOrder|PlaceAgentEntry|StartFlatten|mode = /.test(set), 'setting the pick places, flattens and changes no mode');
   // the agent channel cannot send it: its own key table has no such message
   const agentKeys = acode.slice(acode.indexOf('{ "agentHello", new[]'), acode.indexOf('{ "agentHello", new[]') + 2500);
