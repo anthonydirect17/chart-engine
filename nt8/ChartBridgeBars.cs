@@ -244,9 +244,10 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         // The contract the chart uses for a root in that session: contract.<ROOT> from config.txt if set, else the front
         // month by the chart's own roll rule (ChartBridgeServer.FrontMonth, 8 days before expiry) on the session's date
-        // (0.4.0: the root's own roll for a market that is not an equity index, ChartBridgeMarkets). 0.8.1: NQ, MNQ, ES and MES by the
-        // liquidity roll, per session (ChartBridgeRoll.SessionContract): a session before a roll's first session on the old contract,
-        // from it on the new one; with no roll recorded, the contract in use (or the date rule, 2 trading days before expiry).
+        // (0.4.0: the root's own roll for a market that is not an equity index, ChartBridgeMarkets). 0.8.3: NQ, MNQ, ES and MES by the
+        // calendar roll, per session (ChartBridgeRoll.SessionContract): a session before a roll's first session on the old contract,
+        // from it on the new one; with no roll recorded, the contract in use (or the date rule: the new contract from the session
+        // after the Friday a week before expiry).
         public static string FrontContract(string root, DateTime session)
         {
             string name;

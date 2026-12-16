@@ -357,7 +357,8 @@ namespace NinjaTrader.NinjaScript.AddOns
              .Append(",\"quotes\":").Append(string.IsNullOrEmpty(quotes) ? "{}" : quotes)
              .Append(",\"acks\":").Append(AcksJson())
              .Append(",\"held\":").Append(HeldJson(NowMs()))   // 0.8.0 (item 12): entries held back by a limit
-             .Append(",\"botsOnly\":").Append(BotsOnly ? "true" : "false");
+             .Append(",\"botsOnly\":").Append(BotsOnly ? "true" : "false")
+             .Append(",\"roll\":").Append(ChartBridgeRoll.LegionJson());   // 0.8.3: the calendar roll per pair (held, loud, a stale pin, a leftover)
             return b.ToString();
         }
 

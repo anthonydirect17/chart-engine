@@ -547,11 +547,57 @@ test('0.8.1: the liquidity roll: only ChartBridge.cs, ChartBridgeBars.cs (FrontC
   assert.match(cb, /b\.Append\(",\\"roll\\":"\)\.Append\(ChartBridgeRoll\.DiagJson\(\)\);/);
 });
 
+test('0.8.3: the calendar roll: only ChartBridge.cs (its version), ChartBridgeRoll.cs (the rule), ChartBridgeLegion.cs (the roll block, one line) and ChartBridgeBars.cs (a comment) change; every other add-on file is the 0.8.2 file byte for byte, the order path among them', () => {
+  if (!/public const string Version = "0\.8\.3";/.test(read('ChartBridge.cs'))) return;   // a later release may change them
+  const sha = t => crypto.createHash('sha256').update(t).digest('hex');
+  const want = {
+    'ChartBridgeAccounts.cs': '6ba01a33e340e885d455d42fbb0a29fa078aca84918599a4598ace3c01db23df',
+    'ChartBridgeAgents.cs': '64b1f981c9258a95842863fb43b5b54daacc6b210c4e19d9333e54e8705feae2',
+    'ChartBridgeBot.cs': '22cf279f67321db64029c8b647c913674cfc208809aac48f5b96911998d8777b',
+    'ChartBridgeCopier.cs': '72e1782b10e6689de51cd2f39535c0791347ec363ffbca6dcf0d6fd83fe00412',
+    'ChartBridgeGroups.cs': 'cf1a49c5d54662c6cfb4d1d28a5dd5a6a1ee10ceb3c06365317c41317d44e9a1',
+    'ChartBridgeMerge.cs': 'c760c7b875ea5a318270958711107ac26faff88503323808f93e59bc37e1261a',
+    'ChartBridgeOrderRecord.cs': 'de33b77a1d774d2ce8d11a5f3a8e927f1ff085c7d8f47259ff6a542d18ccc1f1',
+    'ChartBridgeOrders.cs': '4e01b0f56f802dd9430d1689fb12cdcde3a5d886daf1d88f7971a986f5c09d16',
+    'ChartBridgePin.cs': '8c6b28abf30cc716b7175fa3c1fd4e1cb9ca0c9407a19a03357830028481e3eb',
+    'ChartBridgeStops.cs': 'f2d74c58a904a5ba448ca5ebceb05f25b01d55642ddfdf1323b0c7dbf95f5d3c',
+    'ChartBridgeStrategies.cs': '5540baeb3e1272a3a995cb2ff71330608e39351c2a636c2da451c435c59efffb',
+    'ChartBridgeTape.cs': 'b5150cf7dbea2244da11d49511d163b4666a2403b9e21ebd10ea44a25da87fd1',
+    'ChartBridgeTicks.cs': '0825a417cf632d9430198609e3fd9931ee016e631948e1baddb5ad9529b25019',
+    'ChartBridgeV3.cs': '4ea9774ee3d30e619d1b849965b68565c24eed8f276194deaf93ee23242261dc',
+  };
+  const addons = JSON.parse(read('install-files.json')).addons.map(f => f.replace(/^nt8\//, ''));
+  assert.deepStrictEqual(addons.filter(f => !want[f]).sort(), ['ChartBridge.cs', 'ChartBridgeBars.cs', 'ChartBridgeLegion.cs', 'ChartBridgeRoll.cs'], 'every add-on file is checked or named as changed');
+  for (const [f, h] of Object.entries(want)) assert.strictEqual(sha(read(f).replace(/\r/g, '')), h, f + ' is the 0.8.2 file');
+  // ChartBridgeLegion.cs: the 0.8.2 file but the feed's roll block (one line)
+  const lg = read('ChartBridgeLegion.cs').replace(/\r/g, '');
+  const lgNow = '             .Append(",\\"botsOnly\\":").Append(BotsOnly ? "true" : "false")\n             .Append(",\\"roll\\":").Append(ChartBridgeRoll.LegionJson());   // 0.8.3: the calendar roll per pair (held, loud, a stale pin, a leftover)\n';
+  const lgWas = '             .Append(",\\"botsOnly\\":").Append(BotsOnly ? "true" : "false");\n';
+  assert.ok(lg.split(lgNow).length === 2, 'the roll block line, once');
+  assert.strictEqual(sha(lg.replace(lgNow, lgWas)), '04ff25ba5ba286c1cb7ac5ef71bce2d4ae76991895e8d1ce0a716e68a7a1edef', 'ChartBridgeLegion.cs is the 0.8.2 file but the roll block');
+  // ChartBridgeBars.cs: the 0.8.2 file but FrontContract's comment (the calendar rule in place of the liquidity rule)
+  const bars = read('ChartBridgeBars.cs').replace(/\r/g, '');
+  const barsNow = "ChartBridgeMarkets). 0.8.3: NQ, MNQ, ES and MES by the\n        // calendar roll, per session (ChartBridgeRoll.SessionContract): a session before a roll's first session on the old contract,\n        // from it on the new one; with no roll recorded, the contract in use (or the date rule: the new contract from the session\n        // after the Friday a week before expiry).\n";
+  const barsWas = "ChartBridgeMarkets). 0.8.1: NQ, MNQ, ES and MES by the\n        // liquidity roll, per session (ChartBridgeRoll.SessionContract): a session before a roll's first session on the old contract,\n        // from it on the new one; with no roll recorded, the contract in use (or the date rule, 2 trading days before expiry).\n";
+  assert.ok(bars.split(barsNow).length === 2, 'the comment, once');
+  assert.strictEqual(sha(bars.replace(barsNow, barsWas)), 'ce36bbd07d8df99f816fe6fc319d2b8ce8c7f14b002649a38d4d31ea22bd1aac', 'ChartBridgeBars.cs is the 0.8.2 file but the comment');
+  // the roll: the calendar (a week before expiry, from 17:00 Friday), no volume watch, never an order
+  const roll = read('ChartBridgeRoll.cs');
+  assert.match(roll, /return x == DateTime\.MaxValue\.Date \? DateTime\.MaxValue : x\.AddDays\(-7\)\.AddHours\(17\);/, 'RollAt: 17:00 New York on the Friday a week before expiry');
+  assert.doesNotMatch(roll, /DailyVolume|MarketDataType|OpenInterest/, 'no volume watch (0.8.1 subscribed to daily volume)');
+  assert.doesNotMatch(roll, /\.(Submit|Change|Cancel|Flatten|CreateOrder)\(|ChartBridgeOrders\.(Place|Submit|Flatten|Cancel)/);
+  assert.doesNotMatch(roll, /[–—]/, 'no em or en dashes');
+  assert.match(read('check/OrdersHarness.cs'), /Section\("calendar roll \(0\.8\.3\)", RollHarness\.Run\)/);
+  const cb = read('ChartBridge.cs');
+  assert.match(cb, /ChartBridgeRoll\.Load\(ChartBridgeRoll\.NowEt\(\)\);[^\n]*\n\s*ResolveInstruments\(\);/, 'the decision (and a missed roll caught up) read before the contracts are resolved');
+  assert.match(cb, /b\.Append\(",\\"roll\\":"\)\.Append\(ChartBridgeRoll\.DiagJson\(\)\);/);
+});
+
 /* the review of 93 (NOTE 10): a pin test that returns early reads "ok"; that is how 0.6.20 lost this one. A ChartBridge version
    this file does not know now FAILS, so each release re-pins on purpose (add the version below with its listed changes). */
 test('the pin tests know this ChartBridge version (a new release re-pins on purpose)', () => {
   const v = (/public const string Version = "([0-9.]+)";/.exec(read('ChartBridge.cs')) || [])[1];
-  assert.ok(['0.6.19', '0.6.20', '0.6.21', '0.6.22', '0.6.23', '0.6.24', '0.6.25', '0.6.26', '0.6.27', '0.6.28', '0.7.0', '0.7.1', '0.7.2', '0.8.0', '0.8.1', '0.8.2'].includes(v), 'ChartBridge ' + v + ' is not pinned here: re-pin test/nt8-record.test.js for it');
+  assert.ok(['0.6.19', '0.6.20', '0.6.21', '0.6.22', '0.6.23', '0.6.24', '0.6.25', '0.6.26', '0.6.27', '0.6.28', '0.7.0', '0.7.1', '0.7.2', '0.8.0', '0.8.1', '0.8.2', '0.8.3'].includes(v), 'ChartBridge ' + v + ' is not pinned here: re-pin test/nt8-record.test.js for it');
 });
 
 test('0.6.19: the day\'s profit stop: only ChartBridgeAgents.cs changed; every other add-on file but ChartBridge.cs (its version) is the 0.6.18 file byte for byte, the groups and the order path included', () => {

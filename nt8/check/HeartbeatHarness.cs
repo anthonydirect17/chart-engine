@@ -71,7 +71,7 @@ public static class HeartbeatHarness
                       "{\"name\":\"Live\",\"status\":\"connectionlost\",\"price\":\"connected\"}," +
                       "{\"name\":\"Lucid\",\"status\":\"connected\",\"price\":\"connected\"},{\"name\":\"Sim \\\"Feed\\\"\",\"status\":\"disconnecting\",\"price\":\"connected\"}]}";
         check(ok && text == want, "shape: format, at (whole UTC ms), version, connections sorted by name, status in lower case, a name not readable null: " + text);
-        check(ChartBridgeServer.Version == "0.8.1", "version 0.8.1 in the file");
+        check(text != null && text.Contains("\"version\":\"" + ChartBridgeServer.Version + "\""), "this ChartBridge's version in the file (" + ChartBridgeServer.Version + ")");
         check(text != null && !text.Contains("made-up-user") && !text.Contains("made-up-pass") && !text.Contains("MADEUP-ACCT") && !Regex.IsMatch(text, "\"(user|account|password|accounts)\""),
               "connection names only: never the user name, the password or an account");
         check(!File.Exists(def + ".tmp"), "no temp file left beside it");
