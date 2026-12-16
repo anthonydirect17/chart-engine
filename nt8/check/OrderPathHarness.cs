@@ -100,12 +100,26 @@ public static partial class AgentHarness
             int c0 = sim.Calls.Count;
             Order no = PlacedOn(sim, Good(NewId()));
             Check(no == null && sim.Calls.Count == c0 && AgentReject().Contains(ChartBridgeGroups.ShortDayWords), "0.9.1 rule 3: a short day: a plan at 13:08 (inside the cut window) is refused, nothing sent: " + AgentReject());
-            Check(Gate("bot", sim, "MNQ", true) == ChartBridgeGroups.ShortDayWords && Gate("copier", sim, "MNQ", false) == ChartBridgeGroups.ShortDayWords && Gate("agent:manrae", sim, "MNQ", true) == ChartBridgeGroups.ShortDayWords,
-                  "0.9.1 rule 3: the bot, the copier and an agent: no new entry on a short day: " + Gate("bot", sim, "MNQ", true));
+            Check(Gate("bot", sim, "MNQ", true) == ChartBridgeGroups.ShortDayWords && Gate("agent:manrae", sim, "MNQ", true) == ChartBridgeGroups.ShortDayWords,
+                  "0.9.1 rule 3: the bot and an agent: no new entry on a short day: " + Gate("bot", sim, "MNQ", true));
+            Check(!(Gate("copier", sim, "MNQ", false) ?? "").Contains("short day"), "the review of c5068d7 (Anthony: \"Copier keeps copying\"): his copier is never held by it: " + Gate("copier", sim, "MNQ", false));
+            ChartBridgeGroups.HandAccepted = true;
+            try { Check(!(Gate("agent:manrae", sim, "MNQ", true) ?? "").Contains("short day") && !(Gate("bot", sim, "MNQ", true) ?? "").Contains("short day"), "the review of c5068d7: a Copilot proposal Anthony accepts is never held by it"); }
+            finally { ChartBridgeGroups.HandAccepted = false; }
             Check(!(Gate("page", sim, "MNQ", true) ?? "").Contains("short day"), "0.9.1 rule 3: Anthony's own ticket is never held by it: " + Gate("page", sim, "MNQ", true));
             Check(ChartBridgeGroups.ShortDayWhy(new DateTime(2026, 11, 23)) == null && ChartBridgeGroups.ShortDayWhy(new DateTime(2026, 11, 26)) == ChartBridgeGroups.ShortDayWords &&
                   ChartBridgeGroups.ShortDayWhy(new DateTime(2026, 4, 3)) == ChartBridgeGroups.ShortDayWords && (ChartBridgeGroups.ShortDayWhy(new DateTime(2028, 11, 22)) ?? "").Contains("does not reach 2028-11-22"),
                   "0.9.1 rule 3: a full session none; an early close, a holiday halt and Good Friday a short day; a date past the shared calendar never guessed (no entry)");
+            Mode("manrae", "copilot");
+            string pid = NewId();
+            A(Good(pid));
+            Check(Proposal().Contains("\"id\":\"" + pid + "\"") && Proposal().Contains("\"state\":\"open\""), "the review of c5068d7: in Copilot a plan on a short day is proposed to Anthony: " + Proposal() + AgentReject());
+            P("{\"type\":\"agentAnswer\",\"cid\":\"sd1\",\"agent\":\"manrae\",\"id\":\"" + pid + "\",\"answer\":\"accept\",\"at\":1791467200400}");
+            Order acc = Entry(sim);
+            Check(acc != null && IsLive(acc) && Proposal().Contains("\"state\":\"accepted\""), "the review of c5068d7: Anthony accepts it: placed on the short day (his own choice): " + Proposal());
+            Settle(sim);
+            Mode("manrae", "auto");
+            Advance(1000);   // one agent pass: the cancelled entry's owner lock clears
             // the early close flat stays the backstop for a position carried in: one put on here with the rule off for the harness only
             ChartBridgeGroups.ShortDayRuleOffForCheck = true;
             Order e;

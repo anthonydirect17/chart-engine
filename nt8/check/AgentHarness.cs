@@ -8631,7 +8631,9 @@ public static partial class AgentHarness
             Check(ChartBridgeGroups.SeatsFirmWhy(new[] { "PROP-1" }).Contains("made-up: The Desk did not answer"), "unknown: the read's failure is named");
             // 0.9.1 (Anthony's rule 2, 2026-12-16): a PC that cannot confirm it still owns the firm takes no new entries: two missed reads
             // of the once a minute poll (2 minutes) is stale; 0.9.0 waited 10 minutes. His own ticket uses the last reading whatever its age.
-            Check(ChartBridgeGroups.FirmFreshMs == 2 * 60 * 1000, "0.9.1 rule 2: the firm reading is fresh for 2 minutes: " + ChartBridgeGroups.FirmFreshMs);
+            Check(ChartBridgeGroups.FirmFreshMs == 150 * 1000, "0.9.1 rule 2: the firm reading is fresh for 150 s (two missed reads of a poll timed from its start): " + ChartBridgeGroups.FirmFreshMs);
+            Firms(true, Here, 140000);
+            Check(!(Gate("agent:demob", prop2, "MNQ", true) ?? "").Contains("was last read"), "the review of c5068d7: a reading 140 s old (one read missed, the next answer slow) is still fresh: " + Gate("agent:demob", prop2, "MNQ", true));
             Firms(true, Here, 3 * 60000);
             Check((Gate("agent:demob", prop2, "MNQ", true) ?? "").Contains("was last read 3 minutes ago") && Gate("page", prop2, "MNQ", true) == null,
                   "0.9.1 rule 2: a 3 minute old reading (two missed reads): a trader takes no new entry; his own ticket goes: " + Gate("agent:demob", prop2, "MNQ", true));

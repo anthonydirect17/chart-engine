@@ -640,15 +640,13 @@ test('0.9.0: the bot module (lane/1): only ChartBridge.cs (its version and one d
   assert.match(read('check/orders.sh'), /check\/LaneHarness\.cs/);
 });
 
-test('0.9.1: Anthony\'s rulings of 2026-12-16: only ChartBridge.cs (its version), ChartBridgeLanes.cs (the bot module), ChartBridgeAgents.cs (ArmedForCopy, one line) and ChartBridgeGroups.cs (the firm reading\'s freshness, the short day line in EntryCheck and its rule) change; every other add-on file is the 0.9.0 file byte for byte, the order path among them', () => {
+test('0.9.1: Anthony\'s rulings of 2026-12-16 and the review of c5068d7: only ChartBridge.cs (its version, the calendar line in /diag), ChartBridgeLanes.cs (the bot module), ChartBridgeAgents.cs (the bot side), ChartBridgeLegion.cs (the calendar line in the feed), ChartBridgeBot.cs (an accepted proposal marked as his) and ChartBridgeGroups.cs (the firm reading\'s freshness, the short day line in EntryCheck and its rule) change; every other add-on file is the 0.9.0 file byte for byte, the order path among them', () => {
   if (!/public const string Version = "0\.9\.1";/.test(read('ChartBridge.cs'))) return;   // a later release may change them
   const sha = t => crypto.createHash('sha256').update(t).digest('hex');
   const want = {
     'ChartBridgeAccounts.cs': '6ba01a33e340e885d455d42fbb0a29fa078aca84918599a4598ace3c01db23df',
     'ChartBridgeBars.cs': '8e6be0a8de33123c96614e6647c5f4494c61f788c2c41b4bc683263aba0fc693',
-    'ChartBridgeBot.cs': '22cf279f67321db64029c8b647c913674cfc208809aac48f5b96911998d8777b',
     'ChartBridgeCopier.cs': '72e1782b10e6689de51cd2f39535c0791347ec363ffbca6dcf0d6fd83fe00412',
-    'ChartBridgeLegion.cs': '40f823ae312f9585d326087ca637e12e44ddb075650c564891e413001298145c',
     'ChartBridgeMerge.cs': 'c760c7b875ea5a318270958711107ac26faff88503323808f93e59bc37e1261a',
     'ChartBridgeOrderRecord.cs': 'de33b77a1d774d2ce8d11a5f3a8e927f1ff085c7d8f47259ff6a542d18ccc1f1',
     'ChartBridgeOrders.cs': '4e01b0f56f802dd9430d1689fb12cdcde3a5d886daf1d88f7971a986f5c09d16',
@@ -661,24 +659,36 @@ test('0.9.1: Anthony\'s rulings of 2026-12-16: only ChartBridge.cs (its version)
     'ChartBridgeV3.cs': '4ea9774ee3d30e619d1b849965b68565c24eed8f276194deaf93ee23242261dc',
   };
   const addons = JSON.parse(read('install-files.json')).addons.map(f => f.replace(/^nt8\//, ''));
-  assert.deepStrictEqual(addons.filter(f => !want[f]).sort(), ['ChartBridge.cs', 'ChartBridgeAgents.cs', 'ChartBridgeGroups.cs', 'ChartBridgeLanes.cs'], 'every add-on file is checked or named as changed');
+  assert.deepStrictEqual(addons.filter(f => !want[f]).sort(), ['ChartBridge.cs', 'ChartBridgeAgents.cs', 'ChartBridgeBot.cs', 'ChartBridgeGroups.cs', 'ChartBridgeLanes.cs', 'ChartBridgeLegion.cs'], 'every add-on file is checked or named as changed');
   for (const [f, h] of Object.entries(want)) assert.strictEqual(sha(read(f).replace(/\r/g, '')), h, f + ' is the 0.9.0 file');
-  // ChartBridge.cs: the 0.9.0 file but its version line
+  // ChartBridge.cs: the 0.9.0 file but its version line and the calendar line in /diag
   const cb = read('ChartBridge.cs').replace(/\r/g, '');
   const vNow = /        public const string Version = "0\.9\.1";   \/\/ 0\.9\.1 [^\n]*? 0\.9\.0 \(the rebuild's bot module[^\n]*\n/.exec(cb);
   assert.ok(vNow, 'the 0.9.1 version line, its note before 0.9.0\'s');
-  assert.strictEqual(sha(cb.replace(vNow[0], 'VERSIONLINE\n')), '3d52558f011148824345fc9c5f7f445d0a272762e60aa1ebf8ba6964ecce829f', 'ChartBridge.cs is the 0.9.0 file but the version line');
-  // ChartBridgeAgents.cs: the 0.9.0 file but ArmedForCopy (22b: an armed lane flat between sessions does not hold an update)
+  const calNow = /            b\.Append\(",\\"calendarWarning\\":"\)\.Append\(ChartBridgeLanes\.CalendarWarningJson\(\)\);[^\n]*\n/.exec(cb);
+  assert.ok(calNow, 'the calendar line in /diag');
+  assert.strictEqual(sha(cb.replace(vNow[0], 'VERSIONLINE\n').replace(calNow[0], '')), '3d52558f011148824345fc9c5f7f445d0a272762e60aa1ebf8ba6964ecce829f', 'ChartBridge.cs is the 0.9.0 file but the version line and the calendar line');
+  // ChartBridgeBot.cs: the 0.9.0 file but its accepted proposal placed as Anthony's own (the short day rule never holds it)
+  const bt = read('ChartBridgeBot.cs').replace(/\r/g, '');
+  const btNow = '            string why, withdrawn;\n            ChartBridgeGroups.HandAccepted = true;   // 0.9.1: Anthony accepted it on the page: his own choice, never held by the short day rule\n            try { why = Place(p.S, p.Account, out placed); }\n            finally { ChartBridgeGroups.HandAccepted = false; }\n';
+  assert.ok(bt.split(btNow).length === 2, 'the accept, once');
+  assert.strictEqual(sha(bt.replace(btNow, '            string why = Place(p.S, p.Account, out placed), withdrawn;\n')), '22cf279f67321db64029c8b647c913674cfc208809aac48f5b96911998d8777b', 'ChartBridgeBot.cs is the 0.9.0 file but the accept');
+  // ChartBridgeLegion.cs: the 0.9.0 file but the calendar line in the feed
+  const lg = read('ChartBridgeLegion.cs').replace(/\r/g, '');
+  const lgNow = /(\.Append\(LaneAlertsJson\(\)\))(   \/\/ 0\.9\.0: one line per disarm or hold, for Legion's alerts)\n\s*\.Append\(",\\"calendarWarning\\":"\)\.Append\(ChartBridgeLanes\.CalendarWarningJson\(\)\);[^\n]*\n/.exec(lg);
+  assert.ok(lgNow, 'the calendar line in the feed');
+  assert.strictEqual(sha(lg.replace(lgNow[0], lgNow[1] + ';' + lgNow[2] + '\n')), '40f823ae312f9585d326087ca637e12e44ddb075650c564891e413001298145c', 'ChartBridgeLegion.cs is the 0.9.0 file but the calendar line');
+  // ChartBridgeAgents.cs (the bot side): ArmedForCopy (22b), the pick before a lane's entry (22d), a self-disarmed lane's flatten,
+  // a Copilot proposal and its accept as Anthony's own
   const ag = read('ChartBridgeAgents.cs').replace(/\r/g, '');
-  const agNow = '        // 0.9.1 (Anthony\'s ruling 22b): an armed lane flat between sessions does not count (LaneFlatBetweenSessions, ChartBridgeLanes.cs).\n        internal bool ArmedForCopy() { bool armed; lock (Sync) armed = mode != "shadow" || autoRestorePending; return armed && !LaneFlatBetweenSessions(); }\n';
-  const agWas = '        internal bool ArmedForCopy() { lock (Sync) return mode != "shadow" || autoRestorePending; }\n';
-  assert.ok(ag.split(agNow).length === 2, 'ArmedForCopy, once');
-  assert.strictEqual(sha(ag.replace(agNow, agWas)), '63da2e5f8b78e86bde958f74ba7192753e9975e8fbb78db9fc4c2f6cf0e5db9f', 'ChartBridgeAgents.cs is the 0.9.0 file but ArmedForCopy');
+  assert.ok(ag.includes('internal bool ArmedForCopy() { bool armed; lock (Sync) armed = mode != "shadow" || autoRestorePending; return armed && !LaneFlatBetweenSessions(); }'));
+  assert.match(ag, /PickAtEntry pickAt = LanePickRead\(\);[^\n]*\n\s*lock \(PlaceGate\)\n\s*\{\n\s*string acct;\n\s*string why = Checks\(p, forAccount, forAccount != null, out acct\);\n\s*if \(why != null\) return why;\n\s*why = LanePickRefusal\(pickAt\);/);
+  assert.ok(ag.includes('string why = m != "auto" && !LaneMayClose() ? "flatten is for auto mode only" : k ? "the kill switch is on" : null;'));
   // ChartBridgeGroups.cs: the 0.9.0 file but three places, each listed: the freshness (rule 2), the short day line in EntryCheck and
   // its rule (rule 3); every other line of the order path is the 0.9.0 line
   const g = read('ChartBridgeGroups.cs').replace(/\r/g, '');
-  const freshNow = /        public const double FirmFreshMs = 2 \* 60 \* 1000;   \/\/ 0\.9\.1 [^\n]*\n/.exec(g);
-  const lineNow = /            if \(source != "page" && !ShortDayRuleOffForCheck\) \{[^\n]*\n/.exec(g);
+  const freshNow = /        public const double FirmFreshMs = 150 \* 1000;   \/\/ 0\.9\.1 [^\n]*\n/.exec(g);
+  const lineNow = /            if \(source != "page" && source != "copier" && !HandAccepted && !ShortDayRuleOffForCheck\) \{[^\n]*\n/.exec(g);
   const ruleNow = /        \/\/ 0\.9\.1 \(Anthony's rule 3, 2026-12-16: no trades on short days\)[\s\S]*?\n        \}\n\n(?=        private static List<ChartBridgeOrders\.GroupHolding> Holdings)/.exec(g);
   assert.ok(freshNow && lineNow && ruleNow, 'the three 0.9.1 places in ChartBridgeGroups.cs');
   assert.strictEqual(sha(g.replace(freshNow[0], '        public const double FirmFreshMs = 10 * 60 * 1000;\n').replace(lineNow[0], '').replace(ruleNow[0], '')),

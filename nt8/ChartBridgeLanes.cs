@@ -214,7 +214,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     l.FileBroken = bad; l.Arm = null;
                     ChartBridgeServer.Log("lane " + id + ": " + bad + ": the lane holds (LANE_FILE); its exits always work");
                     lock (Sync) Lanes[id] = l;
-                    Alert(id, "LANE_FILE", bad);
+                    Alert(id, "LANE_FILE", "Lane " + id + "'s file cannot be read, so it takes no new entry until the file is put right by hand");
                     continue;
                 }
                 bool armed = l.Arm != null;
@@ -505,38 +505,64 @@ namespace NinjaTrader.NinjaScript.AddOns
             return b.Append(']').ToString();
         }
 
-        // 0.9.1 (Anthony's ruling 22d): the armed pick file now against the Arm's sha256, read with the roster's 2 s limit: "same",
-        // "changed" (other bytes), "missing" (the roster folder reads and the file is not in it), or null when it cannot be told (no
-        // folder set, the folder not there or not answering, a read error): nothing is decided on null.
+        // 0.9.1 (Anthony's ruling 22d, and his answer at the review of c5068d7, "a check every half second is excessive"): the armed pick
+        // file now against the Arm's sha256: "same", "changed" (other bytes), "missing" (the roster folder reads and the file is not in
+        // it), or null when it cannot be told (no folder set, the folder not there, a read error). Read right before every new entry of
+        // the lane (LanePickRead, before the placement gate, with the roster's 2 s limit) and in the background once a minute
+        // (PickReadTake: one read in flight a lane, never on the agents' pass, which never waits on it). A file whose size and last
+        // write time are those of its last read that matched is not hashed again.
+        private static readonly Dictionary<string, long[]> PickSeen = new Dictionary<string, long[]>(StringComparer.Ordinal);   // path|sha -> {length, last write ticks}
+        internal static int PickHashesForCheck;   // the harness: how many times a pick file was hashed
         internal static string PickVersusArm(string pick, string armSha)
         {
             string folder = ChartBridgeRoster.FolderSetting ?? "";
             if (folder.Length == 0 || !ChartBridgeRoster.PlainName(pick)) return null;
-            string[] box = new string[1];
-            System.Threading.Tasks.Task t = System.Threading.Tasks.Task.Run(() =>
+            try
             {
-                try
+                if (!Directory.Exists(folder)) return null;
+                string path = Path.Combine(folder, pick);
+                FileInfo fi = new FileInfo(path);
+                if (!fi.Exists) return "missing";
+                string key = path + "|" + armSha;
+                long len = fi.Length, ticks = fi.LastWriteTimeUtc.Ticks;
+                long[] seen;
+                lock (PickSeen) if (PickSeen.TryGetValue(key, out seen) && seen[0] == len && seen[1] == ticks) return "same";
+                byte[] bytes;
+                using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                 {
-                    if (!Directory.Exists(folder)) return;
-                    string path = Path.Combine(folder, pick);
-                    if (!File.Exists(path)) { box[0] = "missing"; return; }
-                    byte[] bytes;
-                    using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-                    {
-                        if (fs.Length > 4 * 1024 * 1024) { box[0] = "changed"; return; }   // far over a roster file's 256 KB: not the file armed
-                        bytes = new byte[(int)fs.Length];
-                        int at = 0, got;
-                        while (at < bytes.Length && (got = fs.Read(bytes, at, bytes.Length - at)) > 0) at += got;
-                    }
-                    string sha;
-                    using (SHA256 h = SHA256.Create()) sha = string.Concat(h.ComputeHash(bytes).Select(x => x.ToString("x2")));
-                    box[0] = sha == armSha ? "same" : "changed";
+                    if (fs.Length > 4 * 1024 * 1024) return "changed";   // far over a roster file's 256 KB: not the file armed
+                    bytes = new byte[(int)fs.Length];
+                    int at = 0, got;
+                    while (at < bytes.Length && (got = fs.Read(bytes, at, bytes.Length - at)) > 0) at += got;
                 }
-                catch (Exception) { box[0] = null; }
-            });
-            try { if (!t.Wait(ChartBridgeRoster.PickWaitMs)) return null; }
-            catch (AggregateException) { return null; }
-            return box[0];
+                System.Threading.Interlocked.Increment(ref PickHashesForCheck);
+                string sha;
+                using (SHA256 h = SHA256.Create()) sha = string.Concat(h.ComputeHash(bytes).Select(x => x.ToString("x2")));
+                bool same = sha == armSha && bytes.Length == len;
+                lock (PickSeen) { if (same) PickSeen[key] = new[] { len, ticks }; else PickSeen.Remove(key); }
+                return same ? "same" : "changed";
+            }
+            catch (Exception) { return null; }
+        }
+        public static double PickReadEveryMs = 60000;   // the background read: once a minute a lane
+
+        // 0.9.1 (the review of c5068d7): the shared CME calendar's end said 30 days before it (one plain line in /diag and Legion's feed,
+        // calendarWarning), and after it; never a block before the end (after it, rule 3 holds every automated entry: a date not
+        // covered is never guessed a full session). Null while more than 30 days are left.
+        public const int CalendarWarnDays = 30;
+        public static string CalendarWarning(DateTime et)
+        {
+            DateTime day = ChartBridgeCme.TradingDay(et), end = ChartBridgeCme.CalendarTo;
+            string to = end.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            int left = (int)(end.Date - day.Date).TotalDays;
+            if (left < 0) return "ChartBridge's CME holiday calendar ended on " + to + ", so no bot, agent or lane takes a new entry until the new shared calendar is copied in";
+            if (left > CalendarWarnDays) return null;
+            return "ChartBridge's CME holiday calendar ends on " + to + " (" + left + " day" + (left == 1 ? "" : "s") + " left): copy in the new shared calendar before then, or no bot, agent or lane takes a new entry after it";
+        }
+        public static string CalendarWarningJson()
+        {
+            try { string w = CalendarWarning(ChartBridgeAgents.NowEt()); return w == null ? "null" : CbJson.Str(w); }
+            catch (Exception) { return "null"; }   // the clock not readable: nothing said (it is a warning, never a block)
         }
 
         internal static string Sha256(string text)
@@ -558,15 +584,95 @@ namespace NinjaTrader.NinjaScript.AddOns
         // update (the PC updater's copy gate, /diag copyGate agentsArmed) while it is flat between sessions: the market closed (the 17:00
         // to 18:00 break, the weekend, a holiday or a halt), no position, working entry or proposal of its own, every seat idle. The
         // update then restarts ChartBridge and every lane comes back disarmed (STOP_RESTART); Anthony re-arms by hand.
+        public const int FlatBeforeOpenMin = 5;
         internal bool LaneFlatBetweenSessions()
         {
             ChartBridgeLane l = LaneNow();
             if (l == null) return false;
             bool armed;
             lock (ChartBridgeLanes.Sync) armed = l.Arm != null;
-            if (!armed || !ChartBridgeCme.Closed(NowEt()) || Exposed()) return false;
+            DateTime et = NowEt();
+            if (!armed || !ChartBridgeCme.Closed(et) || Exposed()) return false;
+            // the review of c5068d7: the copy gate decides when it is read, not when the update lands: never within 5 minutes of the open
+            if (et >= ChartBridgeRollPair.OpenOf(ChartBridgeRollPair.LiveSession(et)).AddMinutes(-FlatBeforeOpenMin)) return false;
             foreach (string m in ChartBridgeLanes.Members(l.Seat)) { Account acct = FindAccount(m); if (acct == null || !ChartBridgeBranches.Idle(acct)) return false; }
             return true;
+        }
+        // 0.9.1 (22d): the background pick read. One read a lane at a time, started at most every PickReadEveryMs on the thread pool; a
+        // pass only starts it or takes the answer of one that has ended (for the Arm it was started for), and never waits on it.
+        private readonly object pickReadLock = new object();
+        private System.Threading.Tasks.Task<string> pickRead;
+        private ChartBridgeLaneArm pickReadArm;
+        private double pickReadNext = double.MinValue;
+        private string PickReadTake(ChartBridgeLaneArm a, double now)
+        {
+            string got = null;
+            lock (pickReadLock)
+            {
+                if (pickRead != null && pickRead.IsCompleted)
+                {
+                    if (object.ReferenceEquals(pickReadArm, a) && pickRead.Status == System.Threading.Tasks.TaskStatus.RanToCompletion) got = pickRead.Result;
+                    pickRead = null; pickReadArm = null;
+                }
+                if (pickRead == null && now >= pickReadNext)
+                {
+                    pickReadNext = now + ChartBridgeLanes.PickReadEveryMs;
+                    pickReadArm = a;
+                    string pick = a.Pick, sha = a.PickSha;
+                    pickRead = System.Threading.Tasks.Task.Run(() => ChartBridgeLanes.PickVersusArm(pick, sha));
+                }
+            }
+            return got;
+        }
+        internal bool PickReadInFlightForCheck() { lock (pickReadLock) return pickRead != null && !pickRead.IsCompleted; }
+
+        // 0.9.1 (22d): the pick right before every new entry of an armed lane. Read before the placement gate (the roster's 2 s limit);
+        // LanePickRefusal decides under it, only for the Arm it was read for.
+        internal sealed class PickAtEntry { public ChartBridgeLaneArm Arm; public string Result; }
+        internal PickAtEntry LanePickRead()
+        {
+            ChartBridgeLane l = LaneNow();
+            if (l == null) return null;
+            ChartBridgeLaneArm a;
+            lock (ChartBridgeLanes.Sync) a = l.Arm;
+            if (a == null) return null;
+            string[] box = new string[1];
+            string pick = a.Pick, sha = a.PickSha;
+            System.Threading.Tasks.Task t = System.Threading.Tasks.Task.Run(() => { box[0] = ChartBridgeLanes.PickVersusArm(pick, sha); });
+            bool done;
+            try { done = t.Wait(ChartBridgeRoster.PickWaitMs); } catch (AggregateException) { done = false; }
+            return new PickAtEntry { Arm = a, Result = done ? box[0] : null };
+        }
+        // Under the placement gate: null when the entry may go on; a changed or missing pick disarms the lane at once (STOP_PICK_CHANGED);
+        // a pick that could not be read refuses this entry only (when in doubt, no trade).
+        internal string LanePickRefusal(PickAtEntry x)
+        {
+            if (x == null) return null;
+            ChartBridgeLane l = LaneNow();
+            if (l == null) return null;
+            lock (ChartBridgeLanes.Sync) if (!object.ReferenceEquals(l.Arm, x.Arm)) return null;   // another Arm or none: the lane's own checks answer
+            if (x.Result == "changed" || x.Result == "missing")
+            {
+                string why = x.Result == "changed" ? PickChangedWords(x.Arm.Pick) : PickGoneWords(x.Arm.Pick);
+                LaneDisarm("STOP_PICK_CHANGED", why, false);
+                return "STOP_PICK_CHANGED: " + why;
+            }
+            if (x.Result == null) return "GO_PICK: lane " + Id + "'s bot file " + x.Arm.Pick + " could not be read just now, so this entry was refused";
+            return null;
+        }
+
+        // 0.9.1 (Anthony's ruling at the review of c5068d7): a lane that disarmed itself while in a trade (its pick or runtime build
+        // changed, its accounts changed, the roll) may still CLOSE that position by its own exit logic: its runner's flatten is taken
+        // while it holds something of its own, though it is no longer in Auto. Never a new entry; its stop and target stay; once flat,
+        // nothing more. Not after Anthony's Stop, the kill switch, Legion's Demote or a restart.
+        private static readonly string[] SelfDisarms = { "STOP_PICK_CHANGED", "STOP_RUNTIME_CHANGED", "STOP_LANE_CHANGE", "STOP_ROLL" };
+        internal bool LaneMayClose()
+        {
+            ChartBridgeLane l = LaneNow();
+            if (l == null) return false;
+            bool armed; string stop;
+            lock (ChartBridgeLanes.Sync) { armed = l.Arm != null; stop = l.StopCode; }
+            return !armed && stop != null && Array.IndexOf(SelfDisarms, stop) >= 0 && Exposed();
         }
         internal bool FreeForLane() { string m; lock (Sync) m = mode; return m == "shadow" && NoneNow() && !Exposed(); }
 
@@ -582,13 +688,13 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (type == "agentMode")
             {
                 string m = S(d, "mode");
-                if (m == "copilot") return "agent " + Id + " is lane " + Id + ": copilot is not a lane mode (lane/1)";
-                if (m == "auto") return "agent " + Id + " is lane " + Id + ": a lane goes to Auto only by its Arm (laneArm, all or nothing)";
+                if (m == "copilot") return "Lane " + Id + " cannot go to Copilot: a lane trades only by its Arm";
+                if (m == "auto") return "Lane " + Id + " goes to Auto only by its Arm, which applies everything or nothing";
                 return null;
             }
-            if (type == "agentPick") return "agent " + Id + " is lane " + Id + ": a lane's pick is set by its Arm (laneArm)";
-            if (type == "agentAccount") return "agent " + Id + " is lane " + Id + ": a lane's seats change by laneSave";
-            if (type == "agentRules" && armed) return "LANE_ARMED: lane " + Id + " is armed: its rules change only while disarmed";
+            if (type == "agentPick") return "Lane " + Id + "'s bot file is set only by its Arm";
+            if (type == "agentAccount") return "Lane " + Id + "'s accounts change only by saving the lane";
+            if (type == "agentRules" && armed) return "LANE_ARMED: lane " + Id + " is armed, so its trading rules change only after it is disarmed";
             return null;
         }
 
@@ -599,11 +705,11 @@ namespace NinjaTrader.NinjaScript.AddOns
             {
                 if (fresh && (IsLaneAgent() || !FreeForLane())) return "LANE_UNKNOWN Bot " + Id + " is no longer free for a new lane, so nothing changed; save the lane again";   // re-checked under the gate
                 ChartBridgeLane l = fresh ? new ChartBridgeLane { Id = Id } : LaneNow();
-                if (l == null) return "LANE_UNKNOWN there is no lane " + Id;
+                if (l == null) return "LANE_UNKNOWN There is no lane " + Id + " on this PC, so nothing changed";
                 bool armed;
                 lock (ChartBridgeLanes.Sync) armed = l.Arm != null;
-                if (armed) return "LANE_ARMED lane " + Id + " is armed: its stage and seats change only while disarmed";
-                if (Exposed()) return "ARM_EXPOSED lane " + Id + " has a position, a working entry or a proposal: its seats change when it is flat";
+                if (armed) return "LANE_ARMED Lane " + Id + " is armed, so its stage and accounts change only after it is disarmed";
+                if (Exposed()) return "ARM_EXPOSED Lane " + Id + " has a position, a working order or a proposal, so its accounts change only once it is flat";
                 List<string> members = ChartBridgeLanes.Members(seat);
                 if (seat.StartsWith("group:", StringComparison.Ordinal) && ChartBridgeGroups.NameOf(seat.Substring(6)) == null) return "ARM_SEAT There is no group " + seat.Substring(6) + " on this PC, so nothing changed";
                 if (members.Count == 0) return "ARM_SEAT The account or group chosen has no accounts, so nothing changed";
@@ -648,12 +754,12 @@ namespace NinjaTrader.NinjaScript.AddOns
             lock (PlaceGate)
             {
                 ChartBridgeLane l = LaneNow();
-                if (l == null) return "LANE_UNKNOWN there is no lane " + Id;
+                if (l == null) return "LANE_UNKNOWN There is no lane " + Id + " on this PC, so nothing changed";
                 LaneState();
                 string st;
                 lock (ChartBridgeLanes.Sync) st = l.State;
-                if (st != "empty" && st != "stopped") return "LANE_ARMED lane " + Id + " is " + st + ": it is deleted only when empty, or stopped and flat";
-                if (Exposed()) return "ARM_EXPOSED lane " + Id + " has a position, a working entry or a proposal: it is deleted when flat";
+                if (st != "empty" && st != "stopped") return "LANE_ARMED Lane " + Id + " is " + st + ", so it can be deleted only when it is empty, or stopped and flat";
+                if (Exposed()) return "ARM_EXPOSED Lane " + Id + " has a position, a working order or a proposal, so it can be deleted only once it is flat";
                 try { string p = ChartBridgeLanes.PathOf(Id); if (File.Exists(p)) File.Delete(p); if (File.Exists(ChartBridgeFiles.BackupOf(p))) File.Delete(ChartBridgeFiles.BackupOf(p)); }
                 catch (Exception ex) { Log("lane " + Id + ": " + ChartBridgeLanes.FileName(Id) + " could not be removed (" + ex.GetType().Name + ")"); return "ARM_SAVE ChartBridge could not remove lane " + Id + "'s file, so the lane stays"; }
                 ChartBridgeLanes.Remove(Id);
@@ -681,7 +787,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 // 5. ARM_EXPOSED: no position, working order or open proposal of the lane on any seat
                 bool seatBusy = false;
                 foreach (string m in seats.SelectMany(ChartBridgeLanes.Members)) { Account acct = FindAccount(m); if (acct != null && !ChartBridgeBranches.Idle(acct)) seatBusy = true; }
-                if (Exposed() || seatBusy) { code = "ARM_EXPOSED"; said = "lane " + Id + " or a seat has a position, a working order or an open proposal: an Arm never takes over a position it did not open"; return null; }
+                if (Exposed() || seatBusy) { code = "ARM_EXPOSED"; said = "Lane " + Id + " or one of its accounts has a position, a working order or an open proposal, so nothing was armed: an Arm never takes over a position it did not open"; return null; }
                 // 6. ARM_STAGE
                 string fileBroken;
                 lock (ChartBridgeLanes.Sync) fileBroken = l.FileBroken;
@@ -781,8 +887,17 @@ namespace NinjaTrader.NinjaScript.AddOns
                     return null;
                 }
                 string session = ChartBridgeBranches.DueDay(et);
-                lock (ChartBridgeLanes.Sync) { l.StopCode = null; l.StopWhy = null; l.HeldCode = null; l.HeldWhy = null; l.HeldSession = null; l.ReleasedWhy = null; l.ReleasedSession = null; l.CheckedSession = LaneCheckKey(et); l.ArmedFor = LaneSession(et); }
-                said = pick + " on " + ChartBridgeLanes.SeatWords(l.Seat) + " (" + stage + "), " + members.Count + " seat" + (members.Count == 1 ? "" : "s") + "; it stands until stopped (session " + session + ")";
+                // the review of c5068d7: an Arm on a short day (or near a short session's open, or on a date the calendar does not cover)
+                // is held GO_SHORT_DAY for that session, as the before-session check holds it; the Arm stands
+                string shortDay = ChartBridgeGroups.ShortDayWhy(ChartBridgeRollPair.LiveSession(et));
+                lock (ChartBridgeLanes.Sync)
+                {
+                    l.StopCode = null; l.StopWhy = null; l.HeldCode = null; l.HeldWhy = null; l.HeldSession = null; l.ReleasedWhy = null; l.ReleasedSession = null; l.CheckedSession = LaneCheckKey(et); l.ArmedFor = LaneSession(et);
+                    if (shortDay != null) { l.ArmedFor = null; l.HeldCode = "GO_SHORT_DAY"; l.HeldWhy = shortDay; l.HeldSession = LaneSession(et); l.HeldSince = Now(); }
+                }
+                if (shortDay != null) ChartBridgeLanes.Alert(Id, "GO_SHORT_DAY", shortDay);
+                said = pick + " on " + ChartBridgeLanes.SeatWords(l.Seat) + " (" + stage + "), " + members.Count + " account" + (members.Count == 1 ? "" : "s") + "; it stands until stopped (session " + session + ")" +
+                       (shortDay != null ? "; it sits this session out: " + Lower1(shortDay) : "");
                 Log("lane " + Id + " armed: " + said); AgentLog("armed: " + said);
                 LaneState();
                 Notify();
@@ -842,9 +957,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (old == "auto") { ToAgent(WelcomeJson()); }
             }
             // the review of 8181a69 (should fix 2): a flatten that could not start is FAILED and an alarm, as Flatten and turn off says it
-            string said = (wasArmed ? "disarmed" : "not armed; stopped") + " (" + code + "): " + why + "; " + cancelled + " unfilled entr" + (cancelled == 1 ? "y" : "ies") + " cancelled" +
+            string said = (wasArmed ? "disarmed: " : "not armed, stopped: ") + Lower1(why) + "; " + cancelled + " unfilled entr" + (cancelled == 1 ? "y" : "ies") + " cancelled" +
                           (!flatten ? "; a position keeps its stop and target" : flatErr != null ? "; its flatten FAILED to start (" + flatErr + "): act in NinjaTrader now" : roots > 0 ? "; flattening what it owns" : "; nothing of its own to flatten");
-            Log("lane " + Id + ": " + said); AgentLog(said);
+            Log("lane " + Id + " (" + code + "): " + said); AgentLog(said + " (" + code + ")");   // the code in the Output window and the agent log; the pages get the sentence
             ToPages(StatusJson(flatErr != null ? "error" : "warn", "Lane " + Id + ": " + said));
             if (flatErr != null) ChartBridgeOrders.AgentAlarm("Lane " + Id + ": " + said);
             ChartBridgeLanes.Alert(Id, code, why);
@@ -865,7 +980,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (a != null)
             {
                 DateTime et = NowEt();
-                string pickNow = ChartBridgeLanes.PickVersusArm(a.Pick, a.PickSha);   // 0.9.1 (22d): read outside the placement gate (its 2 s limit), applied under it
+                string pickNow = PickReadTake(a, now);   // 0.9.1 (22d): the background read's answer (read off this thread once a minute), applied under the gate
                 lock (PlaceGate)
                 {
                     lock (ChartBridgeLanes.Sync) if (!object.ReferenceEquals(l.Arm, a)) { a = null; }
@@ -890,11 +1005,12 @@ namespace NinjaTrader.NinjaScript.AddOns
                             if (KeyNow() != l.Seat || !had.SetEquals(now2) || now2.Any(x => ChartBridgeLanes.StageOf(l.Seat, x) != a.Stage)) { code = "STOP_LANE_CHANGE"; why = "The lane's accounts or their group's Type changed since it was armed, so it is disarmed"; }
                             else if (RulesShaNow() != a.RulesSha) { code = "STOP_LANE_CHANGE"; why = "The lane's trading rules changed since it was armed, so it is disarmed"; }   // the review of 8181a69, B2
                         }
-                        // 0.9.1 (Anthony's ruling 22d, 2026-12-16): the armed pick file on every pass, not only before the session: another
-                        // sha256 than the Arm's, or the file gone from the roster folder, disarms at once (a folder that cannot be read now
-                        // decides nothing here; the before-session check holds GO_PICK for it).
+                        // 0.9.1 (Anthony's ruling 22d, 2026-12-16): the armed pick file read in the background once a minute (and before
+                        // every new entry, LanePickRefusal), not only before the session: another sha256 than the Arm's, or the file gone
+                        // from the roster folder, disarms (a folder that cannot be read decides nothing here; the before-session check holds
+                        // GO_PICK for it).
                         if (code == null && pickNow == "changed") { code = "STOP_PICK_CHANGED"; why = PickChangedWords(a.Pick); }
-                        else if (code == null && pickNow == "missing") { code = "STOP_PICK_CHANGED"; why = "The bot file " + a.Pick + " is gone from the roster folder since the lane was armed, so it is disarmed; check it and arm again"; }
+                        else if (code == null && pickNow == "missing") { code = "STOP_PICK_CHANGED"; why = PickGoneWords(a.Pick); }
                         if (code != null) { LaneDisarm(code, why, false); return; }
                     }
                 }
@@ -968,8 +1084,17 @@ namespace NinjaTrader.NinjaScript.AddOns
         }
 
         // 0.9.1: the plain sentences shared by more than one place (no code names in them).
+        private string FileBrokenWords { get { return "Lane " + Id + "'s file cannot be read, so it takes no new entry until the file is put right by hand (the Output window says what is wrong)"; } }
+        // A sentence carried on after a colon: its first word in lower case, unless it is a name (Anthony, Legion's, Lane x, ChartBridge's).
+        private static string Lower1(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return s;
+            foreach (string w in new[] { "The ", "No ", "A ", "An ", "Its " }) if (s.StartsWith(w, StringComparison.Ordinal)) return char.ToLowerInvariant(s[0]) + s.Substring(1);
+            return s;
+        }
         private const string NoCommonContract = "The lane's bot program speaks a version of the lane rules this ChartBridge does not, so the lane sits this session out";
         private const string NoRuntimeWords = "The lane's bot program is not running and ready 30 minutes before the open, so the lane sits this session out unless it starts before the open";
+        private static string PickGoneWords(string pick) { return "The bot file " + pick + " is gone from the roster folder since the lane was armed, so it is disarmed; check it and arm again"; }
         private static string PickChangedWords(string pick) { return "The bot file " + pick + " changed since the lane was armed, so it is disarmed; check it and arm again"; }
         private static string RuntimeChangedWords(string now, string armed) { return "The lane's bot program is now build " + now + ", not build " + armed + " it was armed with, so it is disarmed; check it and arm again"; }
         // A sentence starts with a capital (the roll's words start lower case for the middle of a sentence).
@@ -1035,7 +1160,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             string fb, hc, hw, armedFor, hs;
             bool armed;
             lock (ChartBridgeLanes.Sync) { fb = l.FileBroken; armed = l.Arm != null; hc = l.HeldCode; hw = l.HeldWhy; hs = l.HeldSession; armedFor = l.ArmedFor; }
-            if (fb != null) return "LANE_FILE: lane " + Id + " holds: " + fb + "; no new entries (exits always work)";
+            if (fb != null) return "LANE_FILE: lane " + Id + "'s file cannot be read, so it takes no new entry; exits always work";
             if (!armed) return "lane " + Id + " is not armed: no new entries (Arm it in Legion)";
             string session = LaneSession(NowEt());
             if (hc != null && hs == session) return hc + ": lane " + Id + " is held for this session: " + hw;
@@ -1064,7 +1189,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             string sd = armed ? StandDown() : null, dayStop = armed ? LaneDayStopped(session) : null;
             if (k) { st = "killed"; code = "STOP_KILL"; why = "The lane's kill switch is on"; }
             else if (!armed && fb == null && stopCode != null) { st = "stopped"; code = stopCode; why = stopWhy; }
-            else if (fb != null) { st = "held"; code = "LANE_FILE"; why = fb; }
+            else if (fb != null) { st = "held"; code = "LANE_FILE"; why = FileBrokenWords; }
             else if (armed && hc != null && hs == session) { st = "held"; code = hc; why = hw; }
             else if (armed && HelloContract() != null && HelloContract() != ChartBridgeLanes.Contract) { st = "held"; code = "GO_RUNTIME"; why = "The lane's bot program is an older version that cannot trade a lane"; }
             else if (sd != null) { st = "stood down"; why = sd; }
@@ -1072,10 +1197,10 @@ namespace NinjaTrader.NinjaScript.AddOns
             else if (armed && !ChartBridgeCme.Closed(et) && AtFlatTime(r, et)) { st = "flat time"; why = "its flat time " + Hm(r.FlatAt) + " has passed this session"; }
             else if (armed && Exposed()) { st = "holding"; why = "a position or a working entry is open"; }
             else if (armed && HelloContract() == ChartBridgeLanes.Contract && armedFor == session && InWindow(r, et)) { st = "live"; why = "inside its window " + WindowText(r); }
-            else if (armed && HelloContract() == ChartBridgeLanes.Contract) { st = "armed waiting"; why = armedFor != session ? "the before-session check has not run for " + session + " yet" : "outside its window " + WindowText(r) + " or before the session opens"; }
+            else if (armed && HelloContract() == ChartBridgeLanes.Contract) { st = "armed waiting"; why = armedFor != session ? "the check before the session of " + session + " has not run yet" : "outside its window " + WindowText(r) + " or before the session opens"; }
             else if (armed) { st = "setting up"; why = "armed; its bot program is not connected and ready yet"; }
-            else if (seat != null && pick != null) { st = "setting up"; why = "seats and pick present, not armed"; }
-            else { st = "empty"; why = seat == null ? "no seat (laneSave)" : "no pick (laneArm)"; }
+            else if (seat != null && pick != null) { st = "setting up"; why = "it has its accounts and a bot file, and is not armed"; }
+            else { st = "empty"; why = seat == null ? "it has no account yet (save the lane)" : "it has no bot file yet (arm it)"; }
             if (armed && rw != null && rs == session && (st == "live" || st == "armed waiting" || st == "holding")) why += "; " + rw;   // 0.9.1 (23f): Legion reads it from the feed
             lock (ChartBridgeLanes.Sync)
             {

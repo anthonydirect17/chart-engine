@@ -555,8 +555,8 @@ test('plan step 3.5 (0.6.25): one direction per firm, one PC per firm and the GO
   const gcode = strip(read('ChartBridgeGroups.cs'));
   // the order gate: every entry (every source) meets the firm guards after an exit of its own position has passed
   const ec = bodies(gcode, 'EntryCheck');
-  // 0.9.1 (Anthony's rule 3): the short day rule sits between the exit and the firm guards, for every source but his own ticket
-  assert.match(ec, /if \(exit\) return null;\s*if \(source != "page" && !ShortDayRuleOffForCheck\) \{ Func<DateTime> sc = ShortDayClockForCheck; string shortDay = ShortDayWhy\(ChartBridgeCme\.TradingDay\(sc != null \? sc\(\) : ChartBridgeAgents\.NowEt\(\)\)\); if \(shortDay != null\) return shortDay; \}\s*string firmWhy = FirmEntryWhy\(source, a, root, isBuy, opposite, !advisory\);\s*if \(firmWhy != null\) return HeldFirm\(source, a\.Name, root, qty, advisory, firmWhy, out firmWord\);\s*EnsureLoaded\(\);/);
+  // 0.9.1 (Anthony's rule 3): the short day rule sits between the exit and the firm guards, for the bot, agents and lanes (never his ticket, his copier or a proposal he accepts)
+  assert.match(ec, /if \(exit\) return null;\s*if \(source != "page" && source != "copier" && !HandAccepted && !ShortDayRuleOffForCheck\) \{ Func<DateTime> sc = ShortDayClockForCheck; string shortDay = ShortDayWhy\(ChartBridgeCme\.TradingDay\(sc != null \? sc\(\) : ChartBridgeAgents\.NowEt\(\)\)\); if \(shortDay != null\) return shortDay; \}\s*string firmWhy = FirmEntryWhy\(source, a, root, isBuy, opposite, !advisory\);\s*if \(firmWhy != null\) return HeldFirm\(source, a\.Name, root, qty, advisory, firmWhy, out firmWord\);\s*EnsureLoaded\(\);/);
   assert.match(bodies(gcode, 'HeldFirm'), /word = FirmWord\(why\);[\s\S]*return why;/, '0.8.0: HeldFirm returns the firm guard\'s own words unchanged (the held list is display only)');
   const fe = bodies(gcode, 'FirmEntryWhy');
   assert.doesNotMatch(fe, /Flatten\(|Cancel\(|Submit\(|Change\(/, 'the firm guard only refuses: it never closes, cancels or places');

@@ -82,13 +82,13 @@ public static partial class AgentHarness
                 Check(LaneState() == "empty", "laneSave: a new lane is empty (no pick): " + LaneState());
                 Check(!LaneJson().Contains("PROP-1") && LaneJson().Contains("\"seats\":{\"count\":1,\"groups\":[]}") && LaneJson().Contains("\"contract\":\"lane/1\""), "the feed's lane: counts and group ids only, never an account's name: " + LaneJson());
                 P("{\"type\":\"agentAccount\",\"cid\":\"aa\",\"agent\":\"manrae\",\"account\":\"PROP-2\"}");
-                Check(Rejected("aa") && PageReject().Contains("seats change by laneSave") && M.Account == "PROP-1", "a lane's account changes by laneSave only: " + PageReject());
+                Check(Rejected("aa") && PageReject().Contains("accounts change only by saving the lane") && M.Account == "PROP-1", "a lane's account changes by laneSave only: " + PageReject());
                 P("{\"type\":\"agentPick\",\"cid\":\"ap\",\"agent\":\"manrae\",\"file\":\"lanepick.json\"}");
-                Check(Rejected("ap") && PageReject().Contains("set by its Arm"), "a lane's pick is set by its Arm only: " + PageReject());
+                Check(Rejected("ap") && PageReject().Contains("set only by its Arm"), "a lane's pick is set by its Arm only: " + PageReject());
                 ModeAuto("manrae", null, null);
                 Check(PageReject().Contains("goes to Auto only by its Arm") && ModeNow() == "shadow", "a lane goes to Auto only by laneArm: " + PageReject());
                 Mode("manrae", "copilot");
-                Check(PageReject().Contains("copilot is not a lane mode") && ModeNow() == "shadow", "copilot is not a lane mode: " + PageReject());
+                Check(PageReject().Contains("cannot go to Copilot") && ModeNow() == "shadow", "copilot is not a lane mode: " + PageReject());
             });
 
             Part("lanes: laneArm's 13 checks in order, each refusing the whole Arm", () =>
@@ -272,7 +272,7 @@ public static partial class AgentHarness
                 t.Join(10000);
                 string armRules = Regex.Match(FileText("lane-manrae.txt"), "rulesSha\t([0-9a-f]{64})").Groups[1].Value;
                 Check(Count(page, "laneArmed") > 0 && Last(page, "laneArmed").Contains("\"cid\":\"b3\"") && ModeNow() == "auto", "B2: armed while a page's messages waited: " + PageReject());
-                lock (got) Check(got.Any(x => x.Contains("\"cid\":\"w1\"") && x.Contains("LANE_ARMED")) && got.Any(x => x.Contains("\"cid\":\"w2\"") && x.Contains("set by its Arm")),
+                lock (got) Check(got.Any(x => x.Contains("\"cid\":\"w1\"") && x.Contains("LANE_ARMED")) && got.Any(x => x.Contains("\"cid\":\"w2\"") && x.Contains("set only by its Arm")),
                                  "B2: the waiting agentRules and agentPick are refused under the gate once armed: " + string.Join(" | ", got.Where(x => x.Contains("reject"))));
                 Check(M.PickNow() == "lanepick.json" && LaneJson().Contains("\"rulesSha\":\"" + armRules + "\"") && LaneState() == "live", "B2: the armed lane's rules and pick are the Arm's: " + LaneState());
                 // B2: the rules in force no longer the Arm's (by a path no page has): every plan refused, then disarmed at the pass
@@ -448,22 +448,96 @@ public static partial class AgentHarness
             Check(LaneState() == "live", "0.9.1: armed and live on Friday 2026-10-16 10:00: " + LaneState());
         });
 
-        Part("lanes 0.9.1 (22d): the pick file checked on every pass, mid-session", () =>
+        Part("lanes 0.9.1 (22d, as Anthony changed it at the review): the pick before every new entry, and once a minute in the background", () =>
         {
+            Func<int> live = () => prop1.Orders.Count(x => ChartBridgeAgents.IsEntryName(x.Name) && IsLive(x));
+            // (a) a changed file refuses the next entry at once and disarms
             File.WriteAllText(pickPath, "{\"format\":\"specrunner.roster/1\",\"bot\":\"sample\",\"note\":\"changed mid-session\"}");
-            Tick();
-            Check(LaneState() == "stopped/STOP_PICK_CHANGED" && ModeNow() == "shadow" && LaneJson().Contains("changed since the lane was armed"),
-                  "22d: the pick changed at 10:00, mid-session: disarmed at the next pass (0.9.0 waited for the check before the next session): " + LaneState());
+            int n0 = live();
+            A(Good(NewId()));
+            Check(AgentReject().Contains("STOP_PICK_CHANGED") && live() == n0 && LaneState() == "stopped/STOP_PICK_CHANGED" && ModeNow() == "shadow" && LaneJson().Contains("changed since the lane was armed"),
+                  "22d (a): the pick changed, then an entry: refused at once, nothing placed, disarmed in plain words: " + AgentReject() + " " + LaneState());
             arm("n3");
-            Check(LaneState() == "live", "22d: armed again on the changed file: " + LaneState());
             string keep = File.ReadAllText(pickPath);
             File.Delete(pickPath);
-            Tick();
-            Check(LaneState() == "stopped/STOP_PICK_CHANGED" && ModeNow() == "shadow" && LaneJson().Contains("is gone from the roster folder"), "22d: the pick file gone: disarmed at once: " + LaneState());
+            A(Good(NewId()));
+            Check(AgentReject().Contains("STOP_PICK_CHANGED") && live() == n0 && LaneState() == "stopped/STOP_PICK_CHANGED" && LaneJson().Contains("is gone from the roster folder"), "22d (a): the pick gone, then an entry: refused, disarmed: " + LaneState());
             File.WriteAllText(pickPath, keep);
             arm("n4");
-            Tick(); Tick();
-            Check(LaneState() == "live" && ModeNow() == "auto", "22d: the same file on every pass: nothing happens: " + LaneState());
+            System.Threading.Thread.Sleep(150); Tick();   // the background read the Arm's pass started has answered
+            Order o = PlacedOn(prop1, Good(NewId()));
+            Check(o != null, "22d (a): the same file: the entry goes: " + AgentReject());
+            Settle(prop1); Advance(1000);
+            int h = ChartBridgeLanes.PickHashesForCheck;
+            o = PlacedOn(prop1, Good(NewId()));
+            Check(o != null && ChartBridgeLanes.PickHashesForCheck == h, "22d (a): the next entry: a file of the same size and time as its last matching read is not hashed again: " + AgentReject());
+            Settle(prop1); Advance(1000);
+            // (b) with no entry, the background read finds it within the minute; no pass reads the file
+            File.WriteAllText(pickPath, "{\"format\":\"specrunner.roster/1\",\"bot\":\"sample\",\"note\":\"changed again, no entry\"}");
+            Advance(20000); System.Threading.Thread.Sleep(100); Tick();
+            Check(LaneState() == "live" && ModeNow() == "auto", "22d (b): no pass reads the file (0.9.1 first build read it every half second): 20 s later, still live: " + LaneState());
+            for (int i = 0; i < 6 && LaneState() != "stopped/STOP_PICK_CHANGED"; i++) { Advance(10000); System.Threading.Thread.Sleep(100); Tick(); }
+            Check(LaneState() == "stopped/STOP_PICK_CHANGED" && ModeNow() == "shadow", "22d (b): with no entry, disarmed within the minute by the background read: " + LaneState());
+            File.WriteAllText(pickPath, keep);
+            arm("n4b");
+            // a slow folder: the background read stays out, one at a time, and no pass waits on it (a FIFO blocks its reader until written)
+            if (File.Exists("/usr/bin/mkfifo") && Environment.GetEnvironmentVariable("CB_HARNESS_NO_FIFO") == null)
+            {
+                File.Delete(pickPath);
+                System.Diagnostics.Process.Start("/usr/bin/mkfifo", pickPath).WaitForExit();
+                try
+                {
+                Advance(61000);
+                System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+                Advance(61000);
+                sw.Stop();
+                Check(M.PickReadInFlightForCheck() && sw.ElapsedMilliseconds < 3000, "22d (b): a read stuck on a slow folder: still out, one at a time, and 122 passes took " + sw.ElapsedMilliseconds + " ms (no pass waits on it)");
+                // the stuck read ends: a writer opens the FIFO and closes it (the reader sees its end)
+                System.Threading.Tasks.Task w = System.Threading.Tasks.Task.Run(() => { try { using (FileStream fs = new FileStream(pickPath, FileMode.Open, FileAccess.Write)) { } } catch (Exception) { } });
+                try { w.Wait(3000); } catch (Exception) { }
+                for (int i = 0; i < 30 && M.PickReadInFlightForCheck(); i++) System.Threading.Thread.Sleep(100);
+                Check(!M.PickReadInFlightForCheck(), "22d (b): the stuck read ended once the folder answered");
+                }
+                finally { File.Delete(pickPath); File.WriteAllText(pickPath, keep); }   // never leave the FIFO: the roster's own reader has no time limit
+                Tick();
+                if (LaneState() != "live") arm("n4c");
+            }
+            Check(LaneState() == "live", "22d: armed and live on the bot file again: " + LaneState());
+        });
+
+        Part("lanes 0.9.1 (Anthony's ruling at the review): a lane that disarmed itself in a trade may still close it", () =>
+        {
+            Order e = PlacedOn(prop1, Good(NewId()));
+            Check(e != null, "a lane's entry: " + AgentReject());
+            if (e == null) return;
+            Fill(e, 1, 24999);
+            Advance(1000);
+            File.WriteAllText(pickPath, "{\"format\":\"specrunner.roster/1\",\"bot\":\"sample\",\"note\":\"rewritten by an install\"}");
+            for (int i = 0; i < 8 && LaneState() != "stopped/STOP_PICK_CHANGED"; i++) { Advance(10000); System.Threading.Thread.Sleep(100); Tick(); }
+            Check(LaneState() == "stopped/STOP_PICK_CHANGED" && PosOf(prop1, mnq) == 1, "in a trade, the pick changed: disarmed, the position kept with its stop and target: " + LaneState());
+            A(Good(NewId()));
+            Check(AgentReject().Length > 0 && prop1.Orders.Count(x => ChartBridgeAgents.IsEntryName(x.Name) && IsLive(x)) == 0, "never a new entry once disarmed: " + AgentReject());
+            int calls = prop1.Calls.Count, rj = Count(agentOut, "reject");
+            A("{\"type\":\"flatten\"}");
+            Advance(1000); Advance(1000);
+            Check(Count(agentOut, "reject") == rj && prop1.Calls.Skip(calls).Any(c => c.Contains(" ag:manrae flat")), "the bot may still close it by its own exit logic: its flatten is taken (0.9.1 first build: flatten is for auto mode only): " + AgentReject() + " | " + string.Join(" | ", prop1.Calls.Skip(calls)));
+            FillFlat(prop1, 1);
+            A("{\"type\":\"flatten\"}");
+            Check(AgentReject().Contains("flatten is for auto mode only"), "once flat, nothing more is taken: " + AgentReject());
+            File.WriteAllText(pickPath, "{\"format\":\"specrunner.roster/1\",\"bot\":\"sample\"}");
+            arm("n4d");
+            Order e2 = PlacedOn(prop1, Good(NewId()));
+            if (e2 != null) { Fill(e2, 1, 24999); Advance(1000); }
+            P("{\"type\":\"laneDisarm\",\"cid\":\"n4e\",\"lane\":\"manrae\",\"flatten\":false}");
+            A("{\"type\":\"flatten\"}");
+            Check(e2 != null && AgentReject().Contains("flatten is for auto mode only") && PosOf(prop1, mnq) == 1, "not after Anthony's own Stop: the bot's flatten is refused there (his Flatten and turn off closes it): " + AgentReject());
+            P("{\"type\":\"agentFlattenOff\",\"cid\":\"n4f\",\"agent\":\"manrae\"}");
+            Advance(1000); Advance(1000);
+            FillFlat(prop1, 1);
+            Settle(prop1);
+            LaneRunner("sample-build-1", "lane/1");
+            arm("n4g");
+            Check(LaneState() == "live", "armed again, flat: " + LaneState());
         });
 
         Part("lanes 0.9.1 (22b): an armed lane flat between sessions does not hold an update", () =>
@@ -515,11 +589,33 @@ public static partial class AgentHarness
             Check(AgentReject().Contains("GO_SHORT_DAY") && prop1.Orders.Count(x => ChartBridgeAgents.IsEntryName(x.Name) && IsLive(x)) == 0, "rule 3: a plan on the short day: refused with the code, nothing placed: " + AgentReject());
             et = new DateTime(2026, 11, 29, 17, 30, 0);   // Sunday before the open of 2026-11-30, a full session
             Advance(1000);
+            Check(!M.ArmedForCopy(), "22b: armed, flat, 30 minutes before the open: it does not hold an update: " + LaneState());
+            et = new DateTime(2026, 11, 29, 17, 56, 0);
+            Advance(1000);
+            Check(M.ArmedForCopy(), "the review of c5068d7: within 5 minutes of the open it holds the update again (the copy gate decides when read, not when it lands)");
             et = new DateTime(2026, 11, 30, 10, 0, 0);
             Advance(1000);
             Check(LaneState() == "live" && LaneJson().Contains("\"armedFor\":\"2026-11-30\""), "rule 3: the next full session: live again with no new Arm: " + LaneState());
             P("{\"type\":\"laneDisarm\",\"cid\":\"n9\",\"lane\":\"manrae\",\"flatten\":false}");
-            Check(LaneState() == "stopped/STOP_ANTHONY" && LaneJson().Contains("Anthony disarmed the lane"), "the end: disarmed, said in one plain sentence: " + LaneState());
+            Check(LaneState() == "stopped/STOP_ANTHONY" && LaneJson().Contains("Anthony disarmed the lane") && Last(page, "status").Contains("disarmed: Anthony disarmed the lane") && !Last(page, "status").Contains("STOP_ANTHONY"),
+                  "the end: disarmed, said in one plain sentence, the code only in the Output window: " + LaneState() + " " + Last(page, "status"));
+            // the review of c5068d7: an Arm made on a short day is held GO_SHORT_DAY at once, as the before-session check holds it
+            et = new DateTime(2026, 12, 24, 10, 0, 0);
+            Advance(1000);
+            arm("n10");
+            Check(LaneState() == "held/GO_SHORT_DAY" && LaneJson().Contains("\"armedFor\":null") && Last(page, "status").Contains("sits this session out"), "an Arm on a short day: held GO_SHORT_DAY at once, never live: " + LaneJson());
+            A(Good(NewId()));
+            Check(AgentReject().Contains("GO_SHORT_DAY"), "and its plan is refused with the code: " + AgentReject());
+            P("{\"type\":\"laneDisarm\",\"cid\":\"n11\",\"lane\":\"manrae\",\"flatten\":false}");
+            // the review of c5068d7: the shared calendar's end said 30 days before it, in Legion's feed and /diag; never a block before it
+            et = new DateTime(2027, 11, 30, 10, 0, 0);
+            Check(ChartBridgeLegion.Core("null", "null", new string[0], null).Contains("\"calendarWarning\":null"), "the calendar's end: nothing said 31 days before it");
+            et = new DateTime(2027, 12, 6, 10, 0, 0);
+            string core = ChartBridgeLegion.Core("null", "null", new string[0], null);
+            Check(core.Contains("\"calendarWarning\":\"ChartBridge's CME holiday calendar ends on 2027-12-31 (25 days left): copy in the new shared calendar before then") && ChartBridgeGroups.ShortDayWhy(new DateTime(2027, 12, 6)) == null,
+                  "the calendar's end: one plain line in Legion's feed within 30 days, and no block before the end: " + core.Substring(core.IndexOf("calendarWarning")));
+            et = new DateTime(2028, 1, 4, 10, 0, 0);
+            Check(ChartBridgeLanes.CalendarWarning(et).Contains("ended on 2027-12-31"), "the calendar's end: after it, said as ended");
         });
     }
 }

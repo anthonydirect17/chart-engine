@@ -10,28 +10,42 @@ the install card. Items 1, 2, 4, 5 and 6 touch the order path or the update gate
 
 1. **One PC per firm, the takeover gap** (Anthony's rule 2: "a PC that cannot confirm it still owns the firm takes no new
    entries"): a trader's new entry, pick, Auto and its restore on a prop account need The Desk's account ledger read in the last
-   2 minutes (`ChartBridgeGroups.FirmFreshMs`; two missed reads of the once a minute poll; 10 minutes before). Exits always go;
-   Anthony's own ticket and the copier use the last reading whatever its age, as before.
+   150 seconds (`ChartBridgeGroups.FirmFreshMs`; two missed reads of the once a minute poll, which is timed from its start while a
+   reading is stamped at its answer; 10 minutes before). Exits always go; Anthony's own ticket and the copier use the last reading
+   whatever its age, as before.
 2. **No trades on short days** (Anthony's rule 3): on a session the shared CME calendar closes early (an early close or a holiday
-   halt) the order path (`ChartBridgeGroups.EntryCheck`, after an exit has passed) refuses every new entry of the bot, an agent,
-   a lane and the copier all session: "No new entry today: a short day (an early close or a holiday halt); exits, flattens and
-   stops still work". A date the shared calendar does not cover is never guessed a full session: no new entry. Anthony's own
-   ticket is never held by it. The 0.8.0 early close flat stays as the backstop for a position carried in. An armed lane is held
-   for the session with `GO_SHORT_DAY` (`nt8/LANE_CONTRACT.md` section 16), the Arm standing.
+   halt) the order path (`ChartBridgeGroups.EntryCheck`, after an exit has passed) refuses every new entry of the bot, an agent
+   and a lane all session: "No new entry today: a short day (an early close or a holiday halt); exits, flattens and stops still
+   work". A date the shared calendar does not cover is never guessed a full session: no new entry. Anthony's own trading is
+   never held by it: his ticket, his copier (Anthony at the review: "Copier keeps copying") and a Copilot proposal he accepts. The
+   0.8.0 early close flat stays as the backstop for a position carried in. An armed lane is held for the session with
+   `GO_SHORT_DAY` (`nt8/LANE_CONTRACT.md` section 16), the Arm standing, and so is an Arm made on such a session.
 3. **Plain words**: every code that refuses an Arm, holds a lane or disarms it (`ARM_*`, `GO_*`, `STOP_*`, `CONTRACT`,
-   `LANE_UNKNOWN`) carries one plain sentence with no code names; the technical detail goes to the Output window. No check or
-   code removed.
-4. **The pick on every pass** (ruling 22d): the armed pick file is read on every pass of the lane watcher; another sha256 than
-   the Arm's, or the file gone, disarms at once (`STOP_PICK_CHANGED`). A folder that cannot be read decides nothing on a pass.
+   `LANE_UNKNOWN`, `LANE_ARMED`, `LANE_FILE`) carries one plain sentence with no code names, the disarm's status line too; the code
+   and the technical detail go to the Output window. No check or code removed.
+4. **The pick before every entry and once a minute** (ruling 22d; Anthony at the review: "a check every half second is
+   excessive"): the armed pick file is read right before every new entry of the lane and in the background once a minute (one
+   read at a time a lane, never on the agents' pass, which never waits on it); another sha256 than the Arm's, or the file gone,
+   disarms (`STOP_PICK_CHANGED`) and refuses that entry. A file whose size and last write time match its last good read is not
+   hashed again.
 5. **An update between sessions** (ruling 22b, "after an update ALWAYS re-arm by hand"): an armed lane flat between sessions (the
-   market closed, nothing of its own open, every seat idle) no longer counts in `/diag` `copyGate` `agentsArmed`, so the PC
-   updater may copy a new ChartBridge then; the restart brings every lane back disarmed (`STOP_RESTART`).
+   market closed, not within 5 minutes of the open, nothing of its own open, every seat idle) no longer counts in `/diag`
+   `copyGate` `agentsArmed`, so the PC updater may copy a new ChartBridge then; the restart brings every lane back disarmed
+   (`STOP_RESTART`).
 6. **A late runner** (ruling 23f): a lane held `GO_RUNTIME` for no runtime at the check near the open is released by itself when
    a `lane/1` runtime says hello later that session; the check runs again and the lane's words in Legion's feed say it was
    released and when.
+7. **Closing after a self disarm** (Anthony at the review): a lane that disarmed itself while in a trade (its pick or runtime build
+   changed, its accounts changed, the roll) may still close that position by its own exit logic: its runner's `flatten` is taken
+   while it holds something of its own. Never a new entry; its stop and target stay; once flat, nothing more. Not after Anthony's
+   Stop, the kill switch, Legion's Demote or a restart.
+8. **The calendar's end said early**: from 30 days before the shared CME calendar ends (2027-12-31), `/diag` and Legion's feed
+   carry `calendarWarning`, one plain line; never a block before the end.
 
-Harness: `nt8/check/AgentHarness.cs` (rule 2), `nt8/check/OrderPathHarness.cs` (rule 3 on every source, the backstop flat),
-`nt8/check/LaneHarness.cs` `Lanes091` (`GO_SHORT_DAY`, 22d, 22b, 23f); each new check fails on 0.9.0 and passes on 0.9.1.
+Harness: `nt8/check/AgentHarness.cs` (rule 2), `nt8/check/OrderPathHarness.cs` (rule 3 on every source, the copier and an
+accepted proposal free, the backstop flat), `nt8/check/LaneHarness.cs` `Lanes091` (`GO_SHORT_DAY` at the check and at the Arm,
+22d, the close after a self disarm, 22b and the 5 minutes, 23f, the calendar's end, the words); each new check fails on the build
+before it and passes on 0.9.1.
 
 ## ChartBridge 0.9.0 and chart 1.72.0 (2026-12-16): the bot module (lane/1), built, not installed
 

@@ -4128,9 +4128,16 @@ namespace NinjaTrader.NinjaScript.AddOns
             bool fresh = UseId(p.Id);
             string why = p.Id != null && p.Id.Length >= 1 && p.Id.Length <= 40 && !fresh ? "plan id " + p.Id + " was already used today" : null;
             if (why == null) why = Strict(d, p);
-            lock (Sync) nPlans++;
-            if (why == null) why = Checks(p, null, false);   // checks 2 to 11
             string m;
+            lock (Sync) { nPlans++; m = mode; }
+            if (why == null)
+            {
+                // 0.9.1 (the review of c5068d7): in Copilot a plan only becomes an order when Anthony accepts it on the page, his own choice,
+                // so the short day rule does not stop the proposal (the accept is placed as his, ChartBridgeGroups.HandAccepted)
+                ChartBridgeGroups.HandAccepted = m == "copilot";
+                try { why = Checks(p, null, false); }   // checks 2 to 11
+                finally { ChartBridgeGroups.HandAccepted = false; }
+            }
             lock (Sync) m = mode;
             if (why != null) p.Result = "refused: " + why;
             else if (m == "shadow") p.Result = "shadow";
@@ -4566,10 +4573,13 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             placed = null;
             bool seats;
+            PickAtEntry pickAt = LanePickRead();   // 0.9.1 (22d): an armed lane's pick read right before its new entry, before the gate
             lock (PlaceGate)
             {
                 string acct;
                 string why = Checks(p, forAccount, forAccount != null, out acct);
+                if (why != null) return why;
+                why = LanePickRefusal(pickAt);   // 0.9.1 (22d): a changed or missing pick disarms the lane and refuses the entry; one not read refuses it
                 if (why != null) return why;
                 seats = p.SeatNames != null;
                 if (seats)
@@ -4762,7 +4772,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             string m, seat = S(d, "account");
             bool k;
             lock (Sync) { m = mode; k = killed; }
-            string why = m != "auto" ? "flatten is for auto mode only" : k ? "the kill switch is on" : null;
+            string why = m != "auto" && !LaneMayClose() ? "flatten is for auto mode only" : k ? "the kill switch is on" : null;   // 0.9.1: a lane that disarmed itself in a trade may still close it (LaneMayClose)
             if (why == null && d.ContainsKey("account") && (seat == null || !HasSeat(seat))) why = "account must be one of agent " + Id + "'s seats (" + string.Join(", ", AllSeats().Select(x => x.Name)) + ")";
             if (why == null && StartFlatten("flatten from agent " + Id, false, seat) == 0) why = "agent " + Id + " has nothing to flatten" + (seat != null ? " on " + seat : "");
             if (why != null) { ToAgent(Reject(null, why)); return; }
@@ -5899,7 +5909,10 @@ namespace NinjaTrader.NinjaScript.AddOns
                 return null;
             }
             Order placed;
-            string why = Place(p.P, p.Account, out placed), withdrawn;
+            string why, withdrawn;
+            ChartBridgeGroups.HandAccepted = true;   // 0.9.1: Anthony accepted it on the page: his own choice, never held by the short day rule
+            try { why = Place(p.P, p.Account, out placed); }
+            finally { ChartBridgeGroups.HandAccepted = false; }
             lock (Sync) { p.State = why == null ? "accepted" : "rejected"; p.Entry = placed; withdrawn = p.WithdrawnWhy; }
             bool cancelled = false;
             if (why == null && withdrawn != null && placed != null)   // 0.6.0: every seat's entry of it

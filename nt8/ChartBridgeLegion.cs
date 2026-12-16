@@ -390,7 +390,8 @@ namespace NinjaTrader.NinjaScript.AddOns
              .Append(",\"botsOnly\":").Append(BotsOnly ? "true" : "false")
              .Append(",\"roll\":").Append(ChartBridgeRoll.LegionJson())   // 0.8.3: the calendar roll per pair (held, loud, a stale pin, a leftover)
              .Append(",\"lanes\":").Append(LanesJson())   // 0.9.0: each lane's state, code and words (lane/1 section 6), counts and group ids only
-             .Append(",\"laneAlerts\":").Append(LaneAlertsJson());   // 0.9.0: one line per disarm or hold, for Legion's alerts
+             .Append(",\"laneAlerts\":").Append(LaneAlertsJson())   // 0.9.0: one line per disarm or hold, for Legion's alerts
+             .Append(",\"calendarWarning\":").Append(ChartBridgeLanes.CalendarWarningJson());   // 0.9.1: one plain line from 30 days before the shared CME calendar ends (null before), for Legion to show
             return b.ToString();
         }
 

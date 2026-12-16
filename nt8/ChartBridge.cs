@@ -6859,6 +6859,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (ChartBridgeCopier.Enabled) b.Append(",\"copier\":").Append(ChartBridgeCopier.DiagJson());   // 0.4.0 copier: counts only, never account names
             if (ChartBridgeBot.Enabled) b.Append(",\"bot\":").Append(ChartBridgeBot.DiagJson());   // 0.4.0 bot: counts only, never the secret
             if (ChartBridgeAgents.Enabled) b.Append(",\"agents\":").Append(ChartBridgeAgents.DiagJson());   // 0.5.0 agents: per id counts and state, never a secret
+            b.Append(",\"calendarWarning\":").Append(ChartBridgeLanes.CalendarWarningJson());   // 0.9.1: one plain line from 30 days before the shared CME calendar ends (null before), never a block
             b.Append(",\"windows\":").Append(WindowsJson());   // 0.3.5: the last 20 served windows   // 0.3.4: how each trade's side was found, live and in the last backfill
             b.Append(",\"accounts\":[");
             List<Account> accounts;
