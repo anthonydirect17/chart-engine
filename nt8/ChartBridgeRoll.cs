@@ -1,41 +1,34 @@
-// ChartBridge 0.8.1: the liquidity roll of the CME equity index futures (NQ with MNQ, ES with MES). Part of the ChartBridge add-on;
-// install it with the other files. See nt8/PROTOCOL.md, "The liquidity roll (0.8.1)".
+// ChartBridge 0.8.3: the calendar roll of the CME equity index futures (NQ with MNQ, ES with MES). Part of the ChartBridge add-on;
+// install it with the other files. See nt8/PROTOCOL.md, "The calendar roll (0.8.3)".
 //
-// Why (2026-12-10): a trading PC restarted and rolled NQ, MNQ, ES and MES to 03-27 by the old date rule (8 days before expiry) while
-// the 12-26 contracts still held the liquidity; 03-27 barely traded on that feed and every chart was choppy. Anthony's ruling: "We
-// should not be auto rolling this early as a rule of thumb, usually 3 days before or so is where I will roll." and "Its not always a
-// firm day here or there, I follow the liquidity."
+// Why (2026-12-15): the 0.8.1 liquidity roll moved neither trading PC from 12-26 to 03-27 in December's expiry week (WORK starts
+// NinjaTrader after the 18:00 open, so it never watched a whole session; the server was down for its one backstop break), and
+// Anthony pinned both by hand. His ruling: the pair rolls in the weekend break before expiry week, due from Friday's 17:00 close of
+// the week before ("thats exactly what my suggestion was going to be. Friday once the session closes"), so the Sunday 18:00 open
+// trades the new contract on every PC, as his NinjaTrader charts do; no volume watch; a blocked roll alerts and retries, and never
+// touches an order.
 //
 // The rule, for the pairs NQ (MNQ follows it) and ES (MES follows it); every other root keeps its own roll (ChartBridgeMarkets):
-//   1. Watch both contracts: from 14 calendar days before the current contract's expiry (the session dated that day on), ChartBridge
-//      also subscribes quietly to the full-size root's current and next quarterly contracts (their own MarketData objects, from its
-//      own timer, never NinjaTrader's event thread) only to read their daily volume (MarketDataType.DailyVolume, the events and the
-//      snapshot) and, for /diag only, open interest.
-//   2. Roll when liquidity has moved: once a minute the two daily volumes are compared (a minute counts only when both are known for
-//      the session and together reach MinVoteVolume). A session holds when every counted minute had the next contract above the
-//      current one, ChartBridge looked within its first hour and within its last hour (looks in between may be missing: a restart),
-//      and at least one minute counted. A session that holds makes the roll due; one minute not above makes that session not hold
-//      (one odd hour never flips it). The micro follows its full-size root: a pair never splits.
-//   3. Switch only at a safe moment: with the market closed (the 17:00 to 18:00 New York break, an early halt, the weekend), no
-//      position and no order that may still fill in either root of the pair on any account, and no trader in Auto (any agent in Auto,
-//      or the personal bot out of Shadow on a root of the pair). Otherwise the roll waits and says why (the page, the Output window,
-//      /diag), and is tried again every 15 s while the market is closed.
-//   4. Backstop: a roll is due at the latest at the break before the session dated BackstopTradingDays trading days before expiry,
-//      even if the volume never crosses; still only when safe. Held past it, it is said loudly (an error on the page) every time.
-//   5. contract.<ROOT> in config.txt wins over all of it for that root (never rolled, never swapped); with every served root of a
-//      pair pinned, the pair is not watched at all.
-//   6. A roll is one line on the page and in the Output window ("Rolled NQ and MNQ to 03-27: daily volume 03-27 412k vs 12-26 388k");
-//      /diag "roll" has both contracts' volumes, the crossover time, and what is pending or held and why.
-//   7. The rule reads only the feed's numbers and the CME calendar (ChartBridgeCme), so two PCs on the same data pick the same.
-//   8. The decision is kept in contract-roll.txt in ChartBridge's folder (written whole, ChartBridgeFiles.WriteLines): the contract
-//      in use, the session being looked at, a due roll, and the rolls made. A restart keeps the contract it had; a restart before
-//      the crossover never rolls (the date rule ChartBridge falls back to when it has no record moves only at the backstop); an entry
-//      whose contract has expired is cleared when the file is read.
-//   9. Bars and the tick file pick per session (SessionMonth): a session before a roll's first session uses the old contract, from
-//      it on the new one; with no roll recorded, the contract in use, or the date rule for a session outside its life. The tick file
-//      keys every session by the contract its live trades came on, so the final pull for the session that closed before a roll at
-//      the break uses the old contract by itself.
-//  10. Nothing here touches an order: it only reads positions, orders and modes, and a swap happens only when none is open.
+//   1. The date: the roll of a contract is due from RollAt, 17:00 New York on the Friday a week before its expiry (the third Friday
+//      of its month); its first session on the new contract is RollSession, the first session after that Friday (the Monday of
+//      expiry week, opening Sunday 18:00). The same on every PC: the CME calendar (ChartBridgeCme) and the clock only.
+//   2. Switch only at a safe moment: with the market closed (the weekend, a 17:00 to 18:00 break, an early halt), no position and no
+//      order that may still fill in either root of the pair on any account, and no trader in Auto (any agent in Auto, or the personal
+//      bot out of Shadow on a root of the pair). Tried every 15 s while the market is closed. The switch is live: no F5.
+//   3. Held: said at once on the page and in the Output window, with the reason, and sent to Legion (the feed's roll block); from 30
+//      minutes before the next open it is an error (loud), and a session that runs on the old contract past RollSession says so
+//      loudly once. It retries at every break until done. It never cancels, closes or disarms anything.
+//   4. A PC that was off at the roll (its record says the old contract, the roll is past due) starts on the calendar's contract: the
+//      roll is recorded for its RollSession; once the accounts read, a position or a working order left in the old contract is said
+//      loudly (the order and the position stay as they are).
+//   5. The old contract's last session over: the roll is made at the break after it whatever holds it, and said loudly (0.8.1).
+//   6. contract.<ROOT> in config.txt wins over all of it for that root (never rolled, never swapped); a pin that names a contract
+//      the calendar has rolled past is said (a warning on the page, in /diag and in Legion's feed) once a session.
+//   7. The decision is kept in contract-roll.txt (written whole, ChartBridgeFiles.WriteLines): the contract in use, a due roll, the
+//      rolls made. A 0.8.1 file reads: its volume fields are ignored, a due "liquidity" or "backstop" counts as due.
+//   8. Bars and the tick file pick per session (SessionMonth): from a roll's first session the new contract, before it the old; with
+//      no roll recorded, the contract in use within its life, else the date rule (DateMonth).
+//   9. Nothing here touches an order: it only reads positions, orders and modes, and a swap happens only when none is open.
 //
 // Written in C# 5 syntax (NinjaTrader 8 compiles NinjaScript as C# 5).
 #region Using declarations
@@ -54,7 +47,8 @@ using NinjaTrader.Data;
 
 namespace NinjaTrader.NinjaScript.AddOns
 {
-    // One roll made: from one contract month to the next, the first session on the new one, when and why ("liquidity" or "backstop").
+    // One roll made: from one contract month to the next, the first session on the new one, when and why ("calendar", or "calendar at
+    // start" when ChartBridge was off at the roll; a 0.8.1 file may still hold "liquidity" or "backstop").
     public class ChartBridgeRollRecord
     {
         public string From, To, Why;
@@ -69,29 +63,22 @@ namespace NinjaTrader.NinjaScript.AddOns
         public DateTime Session;
     }
 
-    // One pair's decision (NQ with MNQ, or ES with MES): plain code fed the two daily volumes, the New York clock and, when a roll is
-    // due at a safe moment, a safety answer. No NinjaTrader object here, so the harness runs two of them side by side (two PCs).
+    // One pair's decision (NQ with MNQ, or ES with MES): plain code fed the New York clock and, when a roll is due at a safe moment, a
+    // safety answer. No NinjaTrader object here, so the harness runs two of them side by side (two PCs).
     public class ChartBridgeRollPair
     {
-        public const int WatchDays = 14, BackstopTradingDays = 2, EdgeMinutes = 60;
-        public const long MinVoteVolume = 1000;
+        public const int LoudMinutes = 30;           // a held roll is an error from this long before the next open
         private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
         public readonly string Lead, Micro;
         public readonly object Sync = new object();
 
         // the decision (persisted)
         private string current;                      // "12-26": the contract month in use
-        private string due;                          // null, "liquidity" or "backstop"
+        private string due;                          // null or "calendar"
         private DateTime dueSession;
-        private DateTime? crossEt;                   // the first counted minute of the streak with the next contract above
-        private DateTime sess, firstEt, lastEt;      // the session being looked at, the first and the last look in it
-        private int votes, below;                    // counted minutes in it: next above, next not above
         private readonly List<ChartBridgeRollRecord> rolls = new List<ChartBridgeRollRecord>();
         // not persisted
         private string heldWhy;
-        private DateTime lastCheckMinute;
-        private class Vol { public long Daily = -1, Oi = -1; public DateTime DailyEt, DailySession, OiEt; }
-        private readonly Dictionary<string, Vol> vols = new Dictionary<string, Vol>();
         public bool Dirty;                           // something persisted changed since the last save
         public DateTime SavedEt;
 
@@ -119,19 +106,22 @@ namespace NinjaTrader.NinjaScript.AddOns
             while (d.DayOfWeek != DayOfWeek.Friday) d = d.AddDays(1);
             return d.AddDays(14);
         }
-        // The session dated BackstopTradingDays trading days (days with a Globex session, ChartBridgeCme) before expiry: from this
-        // session on the next contract is used whatever the volume says (the roll is due at the break before it).
-        public static DateTime BackstopSession(string month)
+        // The roll is due from 17:00 New York on the Friday a week before expiry (the close of the week before expiry week).
+        public static DateTime RollAt(string month)
         {
             DateTime x = Expiry(month);
-            if (x == DateTime.MaxValue.Date) return x;
-            for (int i = 0; i < BackstopTradingDays; ) { x = x.AddDays(-1); if (ChartBridgeCme.SessionDay(x)) i++; }
-            return x;
+            return x == DateTime.MaxValue.Date ? DateTime.MaxValue : x.AddDays(-7).AddHours(17);
         }
-        // The first session dated on or after this is watched (both daily volumes read and compared).
-        public static DateTime WatchFrom(string month) { DateTime x = Expiry(month); return x == DateTime.MaxValue.Date ? x : x.AddDays(-WatchDays); }
-        // The contract by the date alone (no volume, no record): the first quarterly contract whose backstop session has not come by
-        // session s. What ChartBridge uses with no record (a first start, a cleared entry) and for a session no record speaks for.
+        // The first session on the next contract: the first session dated after that Friday (the Monday of expiry week, opening Sunday
+        // 18:00; the Tuesday when that Monday has no session).
+        public static DateTime RollSession(string month)
+        {
+            DateTime x = Expiry(month);
+            return x == DateTime.MaxValue.Date ? x : NextSessionDay(x.AddDays(-7));
+        }
+        // The contract by the date alone (no record): the first quarterly contract whose RollSession has not come by session s. What
+        // ChartBridge uses with no record (a first start, a cleared entry), at a start past a roll it missed, and for a session no
+        // record speaks for.
         public static string DateMonth(DateTime s)
         {
             s = s.Date;
@@ -139,7 +129,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 foreach (int m in new[] { 3, 6, 9, 12 })
                 {
                     string mo = MonthOf(y, m);
-                    if (s < BackstopSession(mo)) return mo;
+                    if (s < RollSession(mo)) return mo;
                 }
             return MonthOf(s.Year + 3, 3);
         }
@@ -148,17 +138,22 @@ namespace NinjaTrader.NinjaScript.AddOns
         public static DateTime LiveSession(DateTime et) { DateTime c = ChartBridgeCme.CurrentSession(et); return ChartBridgeCme.Closed(et) ? NextSessionDay(c) : c; }
         public static DateTime OpenOf(DateTime s) { return s.Date.AddDays(-1).AddHours(18); }
         public static DateTime CloseOf(DateTime s) { return s.Date.Add(ChartBridgeCme.SessionClose(s.Date)); }
+        // Loud: within LoudMinutes of the next open with the roll still not made, or the market open past the roll session.
+        public static bool Loud(DateTime et, string month)
+        {
+            if (!ChartBridgeCme.Closed(et)) return ChartBridgeCme.CurrentSession(et) >= RollSession(month);
+            return et >= OpenOf(NextSessionDay(ChartBridgeCme.CurrentSession(et))).AddMinutes(-LoudMinutes);
+        }
 
         // ---------------------------------------------------------- reads
         public string Current { get { lock (Sync) return current; } }
         public string Due { get { lock (Sync) return due; } }
         public string HeldWhy { get { lock (Sync) return heldWhy; } }
-        public DateTime? CrossEt { get { lock (Sync) return crossEt; } }
         public List<ChartBridgeRollRecord> Rolls { get { lock (Sync) return rolls.ToList(); } }
         public ChartBridgeRollRecord LastRoll { get { lock (Sync) return rolls.Count > 0 ? rolls[rolls.Count - 1] : null; } }
 
         // The contract month in use: from the record, else (a first start, or an entry cleared) by the date rule for the session that
-        // runs or comes next. Never moved here by the clock: only a roll (Decide) changes it while ChartBridge runs.
+        // runs or comes next. Never moved here by the clock: only a roll (Decide, CatchUp) changes it while ChartBridge runs.
         public string LiveMonth(DateTime et)
         {
             lock (Sync)
@@ -167,8 +162,6 @@ namespace NinjaTrader.NinjaScript.AddOns
                 return current;
             }
         }
-        // Whether the contract in use is watched now (from the session dated WatchFrom on).
-        public bool InWindow(DateTime et) { lock (Sync) return current != null && ChartBridgeCme.CurrentSession(et) >= WatchFrom(current); }
 
         // The contract month a session's bars and tick file use: a roll's first session on, its new contract; before it, its old one;
         // with no roll that speaks for the session, the contract in use within its life, else the date rule.
@@ -189,85 +182,30 @@ namespace NinjaTrader.NinjaScript.AddOns
             return DateMonth(s);
         }
 
-        // ---------------------------------------------------------- the feed's numbers
-        // A daily volume of the contract month, seen at New York time et (an event's arrival, or a changed snapshot): it is the
-        // volume of the session running then (the break and the weekend belong to the session that ended).
-        public void NoteVolume(string month, long daily, DateTime et) { NoteVolume(month, daily, et, ChartBridgeCme.CurrentSession(et)); }
-        public void NoteVolume(string month, long daily, DateTime et, DateTime session)
+        // ---------------------------------------------------------- a start past a roll it missed (rule 4)
+        // At a start: when the record's contract is past its roll (the PC was off from RollAt through the break), the pair starts on
+        // the calendar's contract and each missed roll is recorded for its own RollSession. Returns the rolls made (empty: none).
+        public List<ChartBridgeRollRecord> CatchUp(DateTime et)
         {
-            if (month == null || daily < 0) return;
+            List<ChartBridgeRollRecord> made = new List<ChartBridgeRollRecord>();
             lock (Sync)
             {
-                Vol v;
-                if (!vols.TryGetValue(month, out v)) { v = new Vol(); vols[month] = v; }
-                v.Daily = daily; v.DailyEt = et; v.DailySession = session.Date;
-            }
-        }
-        // A snapshot read: taken only when it differs from what is known (an unchanged snapshot after the open is the last session's).
-        public void NoteSnapshot(string month, long daily, DateTime et)
-        {
-            if (month == null || daily < 0) return;
-            lock (Sync)
-            {
-                Vol v;
-                if (vols.TryGetValue(month, out v) && v.Daily == daily) return;
-            }
-            NoteVolume(month, daily, et);
-        }
-        public void NoteOpenInterest(string month, long oi, DateTime et)
-        {
-            if (month == null || oi < 0) return;
-            lock (Sync)
-            {
-                Vol v;
-                if (!vols.TryGetValue(month, out v)) { v = new Vol(); vols[month] = v; }
-                v.Oi = oi; v.OiEt = et;
-            }
-        }
-        // The daily volume known for the month (-1 when none).
-        public long DailyOf(string month) { lock (Sync) { Vol v; return vols.TryGetValue(month ?? "", out v) ? v.Daily : -1; } }
-
-        // ---------------------------------------------------------- the look, once a minute
-        // One look at New York time et (the caller makes it once a minute while the contract is watched; a second look in the same
-        // minute does nothing). Counts the minute when both volumes are known for the session and together reach MinVoteVolume.
-        public void Check(DateTime et)
-        {
-            lock (Sync)
-            {
-                if (current == null) return;
-                DateTime minute = new DateTime(et.Year, et.Month, et.Day, et.Hour, et.Minute, 0);
-                if (minute <= lastCheckMinute) return;
-                lastCheckMinute = minute;
-                DateTime s = ChartBridgeCme.CurrentSession(et);
-                if (s < WatchFrom(current)) return;
-                if (sess != s)
+                if (current == null) return made;
+                string want = DateMonth(LiveSession(et));
+                for (int i = 0; i < 8 && current != want && et >= RollAt(current); i++)
                 {
-                    // the session looked at before has ended: one that held makes the roll due (its break may have been missed)
-                    if (sess != default(DateTime) && due == null && HeldLocked()) { due = "liquidity"; dueSession = sess; }
-                    sess = s; firstEt = et; votes = 0; below = 0; Dirty = true;
+                    ChartBridgeRollRecord r = new ChartBridgeRollRecord { From = current, To = NextMonth(current), Session = RollSession(current), AtEt = et, Why = "calendar at start" };
+                    rolls.Add(r); made.Add(r);
+                    while (rolls.Count > 8) rolls.RemoveAt(0);
+                    current = r.To;
                 }
-                if ((et - SavedEt).TotalMinutes >= 10) Dirty = true;   // the last look is kept at least every 10 minutes
-                lastEt = et;
-                string next = NextMonth(current);
-                Vol c, n;
-                if (!vols.TryGetValue(current, out c) || !vols.TryGetValue(next, out n) || c.Daily < 0 || n.Daily < 0 || c.DailySession != s || n.DailySession != s) return;
-                if (c.Daily + n.Daily < MinVoteVolume) return;
-                if (n.Daily > c.Daily) { votes++; if (!crossEt.HasValue) { crossEt = et; Dirty = true; } if (votes == 1) Dirty = true; }
-                else { below++; if (below == 1 || crossEt.HasValue) Dirty = true; crossEt = null; }
+                if (made.Count > 0) { due = null; dueSession = default(DateTime); heldWhy = null; Dirty = true; }
+                return made;
             }
-        }
-
-        // Whether the session looked at held: at least one counted minute, every one with the next contract above, a look within its
-        // first hour and one within its last hour (or after its close).
-        public bool Held() { lock (Sync) return HeldLocked(); }
-        private bool HeldLocked()
-        {
-            if (sess == default(DateTime)) return false;
-            return votes > 0 && below == 0 && firstEt <= OpenOf(sess).AddMinutes(EdgeMinutes) && lastEt >= CloseOf(sess).AddMinutes(-EdgeMinutes);
         }
 
         // ---------------------------------------------------------- the decision
-        // Latches a due roll (the session just ended held, or the backstop) and says what is due now. Nothing is switched here.
+        // Latches a due roll (the clock past RollAt) and says what is due now. Nothing is switched here.
         public ChartBridgeRollState Evaluate(DateTime et)
         {
             lock (Sync)
@@ -277,13 +215,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                 st.Current = current; st.Next = NextMonth(current);
                 st.Closed = ChartBridgeCme.Closed(et);
                 st.Session = ChartBridgeCme.CurrentSession(et);
-                st.Window = st.Session >= WatchFrom(current);
-                if (due == null && st.Window)
-                {
-                    if (st.Closed && sess == st.Session && HeldLocked()) { due = "liquidity"; dueSession = st.Session; Dirty = true; }
-                    else if (sess != default(DateTime) && sess < st.Session && HeldLocked()) { due = "liquidity"; dueSession = sess; Dirty = true; }
-                    else if (st.Closed && NextSessionDay(st.Session) >= BackstopSession(current)) { due = "backstop"; dueSession = st.Session; Dirty = true; }
-                }
+                st.Window = et >= RollAt(current);
+                if (due == null && st.Window) { due = "calendar"; dueSession = st.Session; Dirty = true; }
                 st.Due = due;
                 return st;
             }
@@ -302,8 +235,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 rolls.Add(r);
                 while (rolls.Count > 8) rolls.RemoveAt(0);
                 current = r.To;
-                due = null; dueSession = default(DateTime); crossEt = null; heldWhy = null;
-                sess = default(DateTime); firstEt = default(DateTime); lastEt = default(DateTime); votes = 0; below = 0;
+                due = null; dueSession = default(DateTime); heldWhy = null;
                 Dirty = true;
                 return r;
             }
@@ -317,21 +249,11 @@ namespace NinjaTrader.NinjaScript.AddOns
             return Decide(et, st.Current, safety != null ? safety() : null);
         }
 
-        // "Rolled NQ and MNQ to 03-27: daily volume 03-27 412k vs 12-26 388k" (roots: what was switched, in words).
+        // "Rolled NQ and MNQ to 03-27 for the session of 2026-12-14 (the calendar roll: 12-26 expires on 2026-12-18)".
         public string RollLine(ChartBridgeRollRecord r, string roots)
         {
-            long vn = DailyOf(r.To), vc = DailyOf(r.From);
-            string vols = "daily volume " + r.To + " " + Short(vn) + " vs " + r.From + " " + Short(vc);
-            if (r.Why == "backstop")
-                return "Rolled " + roots + " to " + r.To + " at the backstop (" + BackstopTradingDays + " trading days before " + r.From + " expires on " + Day(Expiry(r.From)) + "; the volume had not moved): " + vols;
-            return "Rolled " + roots + " to " + r.To + ": " + vols;
-        }
-        public static string Short(long v)
-        {
-            if (v < 0) return "not known";
-            if (v < 1000) return v.ToString(Inv);
-            if (v < 1000000) return Math.Round(v / 1000.0).ToString("0", Inv) + "k";
-            return (v / 1000000.0).ToString("0.00", Inv) + "M";
+            string when = r.Why == "calendar at start" ? "at the start (ChartBridge was off at the roll; the calendar roll was due from " + EtText(RollAt(r.From)).Replace('T', ' ') + " New York)" : "(the calendar roll)";
+            return "Rolled " + roots + " to " + r.To + " for the session of " + Day(r.Session) + " " + when + ": " + r.From + " expires on " + Day(Expiry(r.From));
         }
         public static string Day(DateTime d) { return d.ToString("yyyy-MM-dd", Inv); }
         private static string EtText(DateTime d) { return d.ToString("yyyy-MM-ddTHH:mm:ss", Inv); }
@@ -343,10 +265,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             {
                 List<string> l = new List<string>();
                 if (current != null)
-                    l.Add("pair\t" + Lead + "\tcurrent=" + current + "\tdue=" + (due ?? "") + "\tdueSession=" + (due != null ? Day(dueSession) : "") +
-                          "\tcross=" + (crossEt.HasValue ? EtText(crossEt.Value) : "") + "\tsess=" + (sess != default(DateTime) ? Day(sess) : "") +
-                          "\tfirst=" + (sess != default(DateTime) ? EtText(firstEt) : "") + "\tlast=" + (sess != default(DateTime) ? EtText(lastEt) : "") +
-                          "\tvotes=" + votes.ToString(Inv) + "\tbelow=" + below.ToString(Inv));
+                    l.Add("pair\t" + Lead + "\tcurrent=" + current + "\tdue=" + (due ?? "") + "\tdueSession=" + (due != null ? Day(dueSession) : ""));
                 foreach (ChartBridgeRollRecord r in rolls)
                     l.Add("roll\t" + Lead + "\tfrom=" + r.From + "\tto=" + r.To + "\tsession=" + Day(r.Session) + "\tat=" + EtText(r.AtEt) + "\twhy=" + (r.Why ?? ""));
                 return l;
@@ -354,6 +273,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         }
 
         // One line of the file for this pair, read at New York time et. Returns what was cleared or not read (null: taken as it is).
+        // A 0.8.1 line reads: its volume fields are ignored, a due "liquidity" or "backstop" counts as due.
         public string Take(string line, DateTime et)
         {
             string[] f = (line ?? "").Split('\t');
@@ -382,16 +302,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (today > Expiry(cur)) return Lead + "'s decision for " + cur + " is cleared: " + cur + " has expired";
                 current = cur;
                 string d = get("due");
-                if (d == "liquidity" || d == "backstop") { due = d; if (!TryDay(get("dueSession"), out dueSession)) dueSession = today; }
-                DateTime c;
-                if (TryEt(get("cross"), out c)) crossEt = c;
-                DateTime s;
-                if (TryDay(get("sess"), out s))
-                {
-                    sess = s; TryEt(get("first"), out firstEt); TryEt(get("last"), out lastEt);
-                    int.TryParse(get("votes"), NumberStyles.None, Inv, out votes);
-                    int.TryParse(get("below"), NumberStyles.None, Inv, out below);
-                }
+                if (d == "calendar" || d == "liquidity" || d == "backstop") { due = "calendar"; if (!TryDay(get("dueSession"), out dueSession)) dueSession = today; }
                 return null;
             }
         }
@@ -407,26 +318,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                 string cur = current, next = NextMonth(current);
                 b.Append("\"current\":").Append(CbJson.Str(cur)).Append(",\"next\":").Append(CbJson.Str(next));
                 if (cur != null)
-                    b.Append(",\"expiry\":").Append(CbJson.Str(Day(Expiry(cur)))).Append(",\"watchFrom\":").Append(CbJson.Str(Day(WatchFrom(cur))))
-                     .Append(",\"backstopSession\":").Append(CbJson.Str(Day(BackstopSession(cur))));
-                b.Append(",\"volume\":{");
-                bool first = true;
-                foreach (string mo in new[] { cur, next })
-                {
-                    if (mo == null) continue;
-                    Vol v;
-                    vols.TryGetValue(mo, out v);
-                    if (!first) b.Append(','); first = false;
-                    b.Append(CbJson.Str(mo)).Append(":{\"daily\":").Append(v != null && v.Daily >= 0 ? v.Daily.ToString(Inv) : "null")
-                     .Append(",\"dailyEt\":").Append(CbJson.Str(v != null && v.Daily >= 0 ? EtText(v.DailyEt) : null))
-                     .Append(",\"dailySession\":").Append(CbJson.Str(v != null && v.Daily >= 0 ? Day(v.DailySession) : null))
-                     .Append(",\"openInterest\":").Append(v != null && v.Oi >= 0 ? v.Oi.ToString(Inv) : "null").Append('}');
-                }
-                b.Append("},\"crossoverEt\":").Append(CbJson.Str(crossEt.HasValue ? EtText(crossEt.Value) : null));
-                b.Append(",\"session\":");
-                if (sess == default(DateTime)) b.Append("null");
-                else b.Append("{\"date\":").Append(CbJson.Str(Day(sess))).Append(",\"firstEt\":").Append(CbJson.Str(EtText(firstEt))).Append(",\"lastEt\":").Append(CbJson.Str(EtText(lastEt)))
-                      .Append(",\"above\":").Append(votes.ToString(Inv)).Append(",\"notAbove\":").Append(below.ToString(Inv)).Append(",\"holds\":").Append(HeldLocked() ? "true" : "false").Append('}');
+                    b.Append(",\"expiry\":").Append(CbJson.Str(Day(Expiry(cur)))).Append(",\"rollAt\":").Append(CbJson.Str(EtText(RollAt(cur))))
+                     .Append(",\"rollSession\":").Append(CbJson.Str(Day(RollSession(cur))));
                 b.Append(",\"due\":").Append(CbJson.Str(due)).Append(",\"dueSession\":").Append(CbJson.Str(due != null ? Day(dueSession) : null));
                 b.Append(",\"rolls\":[");
                 for (int i = 0; i < rolls.Count; i++)
@@ -442,8 +335,9 @@ namespace NinjaTrader.NinjaScript.AddOns
         }
     }
 
-    // The live side: the pairs, the quiet subscriptions, the safety check, the file, the notices, the swap and /diag. From
-    // ChartBridgeServer.Start (Start: the file read before the contracts are resolved) and Stop; its own timer every TickMs.
+    // The live side: the pairs, the safety check, the file, the notices, the swap, /diag and Legion's roll block. From
+    // ChartBridgeServer.Start (Load: the file read, and a missed roll caught up, before the contracts are resolved) and Stop; its own
+    // timer every TickMs.
     public static class ChartBridgeRoll
     {
         public static readonly string[] Leads = { "NQ", "ES" };
@@ -500,8 +394,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             ChartBridgeRollPair p = PairOf(root);
             string cur = p.LiveMonth(NowEt());
             ChartBridgeRollRecord last = p.LastRoll;
-            if (last != null && last.To == cur) return "the liquidity roll (" + cur + " since the session of " + ChartBridgeRollPair.Day(last.Session) + ", " + last.Why + ")";
-            return "the liquidity roll (" + cur + "; watched from " + ChartBridgeRollPair.Day(ChartBridgeRollPair.WatchFrom(cur)) + ", at the latest from the session of " + ChartBridgeRollPair.Day(ChartBridgeRollPair.BackstopSession(cur)) + " on " + ChartBridgeRollPair.NextMonth(cur) + ")";
+            if (last != null && last.To == cur) return "the calendar roll (" + cur + " since the session of " + ChartBridgeRollPair.Day(last.Session) + ", " + last.Why + ")";
+            return "the calendar roll (" + cur + "; " + ChartBridgeRollPair.NextMonth(cur) + " from the session of " + ChartBridgeRollPair.Day(ChartBridgeRollPair.RollSession(cur)) + ", due from the close on " + ChartBridgeRollPair.Day(ChartBridgeRollPair.RollAt(cur).Date) + ")";
         }
 
         // ---------------------------------------------------------- start, stop, the file
@@ -522,22 +416,21 @@ namespace NinjaTrader.NinjaScript.AddOns
             running = false;
             Timer t = Interlocked.Exchange(ref timer, null);
             try { if (t != null) t.Dispose(); } catch (Exception) { }
-            foreach (string lead in Leads) Unwatch(lead);
             SaveIfDirty(NowEt());
         }
-        // The harness: forget every pair, watch and notice (as a new run).
+        // The harness: forget every pair and notice (as a new run).
         public static void Reset()
         {
             running = false;
             Timer t = Interlocked.Exchange(ref timer, null);
             try { if (t != null) t.Dispose(); } catch (Exception) { }
-            foreach (string lead in Leads) Unwatch(lead);
             lock (PairsLock) Pairs.Clear();
-            lock (Said) { HeldDiag.Clear(); RollLines.Clear(); }
+            lock (Said) { HeldDiag.Clear(); RollLines.Clear(); Leftover.Clear(); Said.Clear(); PinSaid.Clear(); }
             lock (Notices) Notices.Clear();
-            lock (Said) Said.Clear();
         }
 
+        // The file read and, for a pair whose record is past a roll it missed, the calendar's contract (rule 4): before the contracts
+        // are resolved, so the pages and the feeds start on it.
         public static void Load(DateTime et)
         {
             lock (PairsLock) Pairs.Clear();
@@ -551,20 +444,31 @@ namespace NinjaTrader.NinjaScript.AddOns
                     lines = ChartBridgeFiles.ReadBackup(path);
                     if (lines != null) ChartBridgeServer.Log("contract roll: " + FileName + " was missing; its last good copy is read");
                 }
-                else if (lines == null) { lines = ChartBridgeFiles.ReadBackup(path); ChartBridgeServer.Log("contract roll: " + FileName + " does not read" + (lines != null ? "; its last good copy is read" : "; the date rule decides until a roll is due")); }
+                else if (lines == null) { lines = ChartBridgeFiles.ReadBackup(path); ChartBridgeServer.Log("contract roll: " + FileName + " does not read" + (lines != null ? "; its last good copy is read" : "; the date rule decides")); }
             }
             catch (Exception ex) { ChartBridgeServer.Log("contract roll: " + FileName + " not read: " + ex.Message); }
-            if (lines == null) return;
-            foreach (string raw in lines)
+            if (lines != null)
+                foreach (string raw in lines)
+                {
+                    string l = (raw ?? "").Trim();
+                    if (l.Length == 0 || l.StartsWith("#")) continue;
+                    string[] f = l.Split('\t');
+                    ChartBridgeRollPair p = f.Length >= 2 ? PairOf(f[1]) : null;
+                    if (p == null || p.Lead != f[1]) { ChartBridgeServer.Log("contract roll: a line of " + FileName + " is not read: " + l); continue; }
+                    string note = p.Take(l, et);
+                    if (note != null) { ChartBridgeServer.Log("contract roll: " + note); p.Dirty = true; }
+                }
+            foreach (string lead in Leads)
             {
-                string l = (raw ?? "").Trim();
-                if (l.Length == 0 || l.StartsWith("#")) continue;
-                string[] f = l.Split('\t');
-                ChartBridgeRollPair p = f.Length >= 2 ? PairOf(f[1]) : null;
-                if (p == null || p.Lead != f[1]) { ChartBridgeServer.Log("contract roll: a line of " + FileName + " is not read: " + l); continue; }
-                string note = p.Take(l, et);
-                if (note != null) { ChartBridgeServer.Log("contract roll: " + note); p.Dirty = true; }
+                if (Switched(lead).Length == 0) continue;
+                ChartBridgeRollPair p = PairOf(lead);
+                List<ChartBridgeRollRecord> made = p.CatchUp(et);
+                if (made.Count == 0) continue;
+                string line = p.RollLine(made[made.Count - 1], string.Join(" and ", Switched(lead)));
+                lock (Said) { RollLines[lead] = line; Leftover[lead] = made[0].From; }
+                Say(lead, "rolled " + made[made.Count - 1].To, "warn", line, true);
             }
+            SaveIfDirty(et);
         }
 
         private static void SaveIfDirty(DateTime et)
@@ -580,7 +484,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             lock (PairsLock) all = Leads.Where(l => Pairs.ContainsKey(l)).Select(l => Pairs[l]).ToList();
             List<string> lines = new List<string>
             {
-                "# ChartBridge contract roll (0.8.1): the contract each pair uses (NQ with MNQ, ES with MES), the session being looked at, a due roll, and the rolls made.",
+                "# ChartBridge contract roll (0.8.3): the contract each pair uses (NQ with MNQ, ES with MES), a due roll, and the rolls made.",
                 "# Written only by ChartBridge; do not edit. To hold a root on one contract, set contract.<ROOT> in config.txt instead (it wins over this file).",
             };
             foreach (ChartBridgeRollPair p in all) lines.AddRange(p.Lines());
@@ -591,107 +495,6 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
             catch (Exception ex) { CbLogLimit.Note("contract roll save", "contract roll: " + FileName + " not saved: " + ex.Message); }
         }
-
-        // ---------------------------------------------------------- the quiet subscriptions
-        private class Watch { public string Lead, Month; public MarketData Md; public Instrument Inst; }
-        private static readonly object WatchLock = new object();
-        private static readonly Dictionary<string, Watch[]> Watches = new Dictionary<string, Watch[]>();
-        private static readonly ConcurrentDictionary<object, Watch> BySender = new ConcurrentDictionary<object, Watch>();
-        private static readonly Dictionary<string, string> Missing = new Dictionary<string, string>();   // WatchLock: lead -> what was not found
-
-        private static void EnsureWatch(string lead, string cur, string next)
-        {
-            List<string> opened = new List<string>();
-            lock (WatchLock)
-            {
-                if (!running) return;
-                Watch[] w;
-                if (Watches.TryGetValue(lead, out w) && w[0].Month == cur && w[1].Month == next && w[0].Md != null && w[1].Md != null) return;
-                UnwatchLocked(lead);
-                Watch[] made = new Watch[2];
-                List<string> missing = new List<string>();
-                string[] months = { cur, next };
-                for (int i = 0; i < 2; i++)
-                {
-                    Watch x = new Watch { Lead = lead, Month = months[i] };
-                    x.Inst = Get(lead + " " + months[i]);
-                    if (x.Inst == null) missing.Add(lead + " " + months[i]);
-                    else
-                    {
-                        try { x.Md = new MarketData(x.Inst); BySender[x.Md] = x; x.Md.Update += OnWatchData; opened.Add(x.Inst.FullName); }
-                        catch (Exception ex) { x.Md = null; missing.Add(lead + " " + months[i] + " (" + ex.Message + ")"); }
-                    }
-                    made[i] = x;
-                }
-                Watches[lead] = made;
-                if (missing.Count > 0) Missing[lead] = string.Join(", ", missing); else Missing.Remove(lead);
-                if (missing.Count > 0) ChartBridgeServer.Log("contract roll: " + string.Join(", ", missing) + " not found in NinjaTrader: " + lead + "'s daily volume cannot be compared (the backstop still rolls it)");
-            }
-            if (opened.Count > 0) ChartBridgeServer.Log("contract roll: watching the daily volume of " + string.Join(" and ", opened) + " (read only, for the roll)");
-        }
-        private static void Unwatch(string lead) { lock (WatchLock) UnwatchLocked(lead); }
-        private static void UnwatchLocked(string lead)
-        {
-            Watch[] w;
-            if (!Watches.TryGetValue(lead, out w)) return;
-            foreach (Watch x in w)
-            {
-                if (x == null || x.Md == null) continue;
-                try { x.Md.Update -= OnWatchData; } catch (Exception) { }
-                Watch gone; BySender.TryRemove(x.Md, out gone);
-            }
-            Watches.Remove(lead);
-            Missing.Remove(lead);
-        }
-        public static bool Watching(string lead) { lock (WatchLock) { Watch[] w; return Watches.TryGetValue(lead, out w) && w.All(x => x.Md != null); } }
-        public static List<MarketData> WatchFeeds(string lead) { lock (WatchLock) { Watch[] w; return Watches.TryGetValue(lead, out w) ? w.Where(x => x.Md != null).Select(x => x.Md).ToList() : new List<MarketData>(); } }
-
-        // NinjaTrader's event thread: a daily volume or open interest of a watched contract is kept, nothing else (one lookup, one lock).
-        private static void OnWatchData(object sender, MarketDataEventArgs e)
-        {
-            try
-            {
-                if (e == null || e.IsReset) return;
-                MarketDataType t = e.MarketDataType;
-                if (t != MarketDataType.DailyVolume && t != MarketDataType.OpenInterest) return;
-                Watch w;
-                if (sender == null || !BySender.TryGetValue(sender, out w)) return;
-                long v = e.Volume > 0 ? e.Volume : (e.Price > 0 ? (long)Math.Round(e.Price) : 0);
-                ChartBridgeRollPair p = PairOf(w.Lead);
-                if (t == MarketDataType.DailyVolume) p.NoteVolume(w.Month, v, NowEt());
-                else p.NoteOpenInterest(w.Month, v, NowEt());
-            }
-            catch (Exception ex) { CbLogLimit.Error("contract roll data error", ex); }
-        }
-
-        // The snapshot NinjaTrader keeps of each (MarketData.DailyVolume and OpenInterest, read by name so a NinjaTrader without them
-        // compiles): read at every tick, taken when it changed.
-        private static void PollSnapshots(string lead, ChartBridgeRollPair p, DateTime et)
-        {
-            Watch[] w;
-            lock (WatchLock) { if (!Watches.TryGetValue(lead, out w)) return; w = w.ToArray(); }
-            foreach (Watch x in w)
-            {
-                if (x == null || x.Md == null) continue;
-                long v;
-                if (Snapshot(x.Md, "DailyVolume", out v)) p.NoteSnapshot(x.Month, v, et);
-                if (Snapshot(x.Md, "OpenInterest", out v)) p.NoteOpenInterest(x.Month, v, et);
-            }
-        }
-        private static bool Snapshot(MarketData md, string name, out long v)
-        {
-            v = -1;
-            try
-            {
-                PropertyInfo pi = md.GetType().GetProperty(name);
-                MarketDataEventArgs e = pi != null ? pi.GetValue(md, null) as MarketDataEventArgs : null;
-                if (e == null) return false;
-                v = e.Volume > 0 ? e.Volume : (e.Price > 0 ? (long)Math.Round(e.Price) : -1);
-                return v >= 0;
-            }
-            catch (Exception) { return false; }
-        }
-
         // ---------------------------------------------------------- the safe moment
         // Why a pair may not switch now (null: it may): a position or an order that may still fill in either root of the pair on any
         // account NinjaTrader lists (a row it lists as null counts: not readable), any agent in Auto, the personal bot out of Shadow
@@ -699,6 +502,43 @@ namespace NinjaTrader.NinjaScript.AddOns
         // a position or an order in it never holds the roll (the review of 0.8.1: the switch leaves nothing of it behind; before,
         // a position in the new contract held the roll at every break).
         public static string Safety(string lead, out string diag) { return Safety(lead, null, out diag); }
+        // Rule 4: what remains in the old contract `from` only (positions and orders that may still fill there), the same words.
+        public static string SafetyIn(string lead, string from, out string diag)
+        {
+            string[] roots = { lead, MicroOf(lead) };
+            HashSet<string> old = new HashSet<string>(roots.Select(r => r + " " + from), StringComparer.OrdinalIgnoreCase);
+            List<string> why = new List<string>();
+            int positions = 0, working = 0;
+            try
+            {
+                List<Account> all;
+                lock (Account.All) all = Account.All.ToList();
+                foreach (Account a in all)
+                {
+                    if (a == null || string.IsNullOrEmpty(a.Name) || ChartBridgeOrders.IsNeverTradable(a.Name)) continue;
+                    lock (a.Positions)
+                        foreach (Position p in a.Positions)
+                        {
+                            if (p == null || p.Instrument == null || !old.Contains(p.Instrument.FullName ?? "")) continue;
+                            if (p.MarketPosition == MarketPosition.Flat && p.Quantity == 0) continue;
+                            positions++; why.Add("a position in " + p.Instrument.FullName + " on " + Who(a.Name));
+                        }
+                    lock (a.Orders)
+                        foreach (Order o in a.Orders)
+                        {
+                            if (o == null || o.Instrument == null || !old.Contains(o.Instrument.FullName ?? "") || !ChartBridgeOrders.AgentMayFillState(o.OrderState)) continue;
+                            working++; why.Add("a working order in " + o.Instrument.FullName + " on " + Who(a.Name));
+                        }
+                }
+            }
+            catch (Exception) { diag = null; return null; }
+            if (why.Count == 0) { diag = null; return null; }
+            List<string> d = new List<string>();
+            if (positions > 0) d.Add(positions + " position(s)");
+            if (working > 0) d.Add(working + " working order(s)");
+            diag = string.Join(", ", d) + " in " + from;
+            return string.Join("; ", why.Take(ReasonsShown)) + (why.Count > ReasonsShown ? " (and " + (why.Count - ReasonsShown) + " more)" : "");
+        }
         public static string Safety(string lead, string next, out string diag)
         {
             string[] roots = { lead, MicroOf(lead) };
@@ -774,28 +614,26 @@ namespace NinjaTrader.NinjaScript.AddOns
         private static void TickPair(string lead, DateTime et)
         {
             ChartBridgeRollPair p = PairOf(lead);
+            PinCheck(lead, et);
             string[] sw = Switched(lead);
-            if (sw.Length == 0) { Unwatch(lead); return; }   // every served root of the pair pinned (or none served): not watched
-            string cur = p.LiveMonth(et), next = ChartBridgeRollPair.NextMonth(cur);
-            if (!p.InWindow(et)) { Unwatch(lead); return; }
-            EnsureWatch(lead, cur, next);
-            PollSnapshots(lead, p, et);
-            p.Check(et);
+            if (sw.Length == 0) return;   // every served root of the pair pinned (or none served): never rolled
+            LeftoverCheck(lead, et);
             ChartBridgeRollState st = p.Evaluate(et);
             string roots = string.Join(" and ", sw);
             if (!st.Closed)
             {
-                // past the backstop on the old contract (held at the break, or ChartBridge was off then): said loudly once a session
-                if (st.Session >= ChartBridgeRollPair.BackstopSession(st.Current))
+                // past the roll session on the old contract (held at every break, or ChartBridge was off then): loud once a session
+                if (st.Due != null && st.Session >= ChartBridgeRollPair.RollSession(st.Current))
                     Say(lead, "open " + ChartBridgeRollPair.Day(st.Session), "error", roots + " stay on " + st.Current + " for the session of " + ChartBridgeRollPair.Day(st.Session) +
-                        ": the backstop roll to " + st.Next + " (" + ChartBridgeRollPair.BackstopTradingDays + " trading days before " + st.Current + " expires on " + ChartBridgeRollPair.Day(ChartBridgeRollPair.Expiry(st.Current)) +
-                        ") has not run" + (p.HeldWhy != null ? " (held: " + p.HeldWhy + ")" : "") + ". It rolls at the next session break with no position, no working order and no trader in Auto in " + lead + " or " + MicroOf(lead) + ".", false);
+                        ": the calendar roll to " + st.Next + " (due from the close on " + ChartBridgeRollPair.Day(ChartBridgeRollPair.RollAt(st.Current).Date) + "; " + st.Current + " expires on " +
+                        ChartBridgeRollPair.Day(ChartBridgeRollPair.Expiry(st.Current)) + ") has not run" + (p.HeldWhy != null ? " (held: " + p.HeldWhy + ")" : "") +
+                        ". It rolls at the next session break with no position, no working order and no trader in Auto in " + lead + " or " + MicroOf(lead) + ".", false);
                 return;
             }
             if (st.Due == null) return;
             string diag;
             string why = Safety(lead, st.Next, out diag);
-            // the old contract's last session has ended (the review of 0.8.1): nothing can still trade in it, so the next session must
+            // the old contract's last session has ended (0.8.1's review): nothing can still trade in it, so the next session must
             // not be served on it; the roll is made at this break whatever holds it, and said loudly
             string forced = null;
             if (why != null && st.Session >= ChartBridgeRollPair.Expiry(st.Current)) { forced = why; why = null; diag = null; }
@@ -806,28 +644,66 @@ namespace NinjaTrader.NinjaScript.AddOns
                 foreach (string r in sw) { Instrument inst = Get(r + " " + st.Next); if (inst == null) notFound.Add(r + " " + st.Next); else map[r] = inst; }
                 if (notFound.Count > 0) { why = string.Join(" and ", notFound) + " not found in NinjaTrader"; diag = why; }
             }
-            lock (Said) HeldDiag[lead] = why != null ? diag : null;
+            bool loud = ChartBridgeRollPair.Loud(et, st.Current);
+            lock (Said) { HeldDiag[lead] = why != null ? diag : null; HeldLoud[lead] = why != null && loud; }
             ChartBridgeRollRecord made = p.Decide(et, st.Current, why);
             if (made == null)
             {
                 if (why == null) return;
-                bool backstop = st.Due == "backstop";
-                string text = roots + " roll to " + st.Next + " is due (" + (backstop ? "the backstop: " + ChartBridgeRollPair.BackstopTradingDays + " trading days before " + st.Current + " expires on " + ChartBridgeRollPair.Day(ChartBridgeRollPair.Expiry(st.Current))
-                    : st.Next + "'s daily volume stayed above " + st.Current + "'s through the session of " + ChartBridgeRollPair.Day(st.Session)) + ") but held: " + why +
-                    ". ChartBridge rolls at the first session break with no position, no working order and no trader in Auto in " + lead + " or " + MicroOf(lead) + (backstop ? ". IT IS PAST THE BACKSTOP." : ".");
-                Say(lead, "held " + ChartBridgeRollPair.Day(st.Session) + " " + why, backstop ? "error" : "warn", text, false);
+                string text = roots + " roll to " + st.Next + " is due (the calendar roll: from the close on " + ChartBridgeRollPair.Day(ChartBridgeRollPair.RollAt(st.Current).Date) +
+                    ", " + st.Current + " expires on " + ChartBridgeRollPair.Day(ChartBridgeRollPair.Expiry(st.Current)) + ") but held: " + why +
+                    ". ChartBridge rolls at the first moment in a session break with no position, no working order and no trader in Auto in " + lead + " or " + MicroOf(lead) +
+                    "; it never cancels, closes or disarms anything" + (loud ? ". THE NEXT SESSION OPENS SOON ON " + st.Current + "." : ".");
+                Say(lead, "held " + (loud ? "loud " : "") + ChartBridgeRollPair.Day(st.Session) + " " + why, loud ? "error" : "warn", text, false);
                 return;
             }
             // rolled: the line first (kept for the pages that come back after the swap closes them), then the swap
             string line = p.RollLine(made, roots) + (forced != null ? " (" + st.Current + " has expired, so it rolled though it was held: " + forced + ")" : "");
-            lock (Said) RollLines[lead] = line;
+            lock (Said) { RollLines[lead] = line; HeldLoud[lead] = false; }
             Say(lead, "rolled " + made.To, forced != null ? "error" : "warn", line, true);
-            Unwatch(lead);
             string err;
             try { Func<Dictionary<string, Instrument>, string> h = SwapHook; err = h != null ? h(map) : ChartBridgeServer.SwapContracts(map); }
             catch (Exception ex) { err = ex.Message; }
             if (err != null) ChartBridgeServer.Log("contract roll: the switch to " + made.To + " is recorded, but the live switch did not run: " + err + " (the next start serves " + made.To + ")");
             Save(et);
+        }
+
+        // Rule 4: after a start that caught up a missed roll, a position or a working order left in the old contract is said loudly
+        // once a session (it stays as it is: nothing here touches it).
+        private static void LeftoverCheck(string lead, DateTime et)
+        {
+            string from;
+            lock (Said) if (!Leftover.TryGetValue(lead, out from)) return;
+            ChartBridgePairOld(lead, from, et);
+        }
+        private static void ChartBridgePairOld(string lead, string from, DateTime et)
+        {
+            string ignored;
+            string why = SafetyIn(lead, from, out ignored);
+            if (why == null) { lock (Said) LeftoverWhy.Remove(lead); return; }
+            lock (Said) LeftoverWhy[lead] = ignored;
+            Say(lead, "leftover " + ChartBridgeRollPair.Day(ChartBridgeCme.CurrentSession(et)) + " " + why, "error",
+                lead + " and " + MicroOf(lead) + " serve " + ChartBridgeRollPair.NextMonth(from) + " (rolled at the start), but " + why +
+                " remains in " + from + ". ChartBridge leaves it as it is: close or cancel it by hand.", false);
+        }
+
+        // Rule 6: a pin that names a contract the calendar has rolled past, said once a session (page, Output, /diag, Legion).
+        private static void PinCheck(string lead, DateTime et)
+        {
+            string want = ChartBridgeRollPair.DateMonth(ChartBridgeRollPair.LiveSession(et));
+            List<string> stale = new List<string>();
+            foreach (string r in Served(lead))
+            {
+                string pin;
+                if (!ChartBridgeConfig.ContractOverride.TryGetValue(r, out pin)) continue;
+                string[] parts = (pin ?? "").Trim().Split(' ');
+                string mo = parts.Length > 1 ? parts[parts.Length - 1] : "";
+                int y, m;
+                if (!ChartBridgeRollPair.ParseMonth(mo, out y, out m) || ChartBridgeRollPair.Expiry(mo) < ChartBridgeRollPair.Expiry(want)) stale.Add("contract." + r + " pins " + mo);
+            }
+            string text = stale.Count == 0 ? null : string.Join(" and ", stale) + ", but the calendar roll is on " + want + ": remove the line from config.txt and press F5 in a session break";
+            lock (Said) { if (text == null) { PinSaid.Remove(lead); return; } PinSaid[lead] = text; }
+            Say(lead, "pin " + ChartBridgeRollPair.Day(ChartBridgeCme.CurrentSession(et)) + " " + text, "warn", text, false);
         }
 
         // ---------------------------------------------------------- the notices
@@ -836,13 +712,17 @@ namespace NinjaTrader.NinjaScript.AddOns
         // are closed by the swap and come back. quiet: not sent to the pages now (the swap closes them; Greet gives it).
         private class Notice { public string Json, Text; public DateTime UntilEt; }
         private static readonly Dictionary<string, Notice> Notices = new Dictionary<string, Notice>();
-        private static readonly Dictionary<string, string> Said = new Dictionary<string, string>();       // lead -> the last key said
-        private static readonly Dictionary<string, string> HeldDiag = new Dictionary<string, string>();   // Said lock: lead -> the hold, counts only
-        private static readonly Dictionary<string, string> RollLines = new Dictionary<string, string>();  // Said lock: lead -> the last roll's line (no account in it)
+        private static readonly Dictionary<string, string> Said = new Dictionary<string, string>();          // lead -> the last key said
+        private static readonly Dictionary<string, string> HeldDiag = new Dictionary<string, string>();      // Said lock: lead -> the hold, counts only
+        private static readonly Dictionary<string, bool> HeldLoud = new Dictionary<string, bool>();          // Said lock: lead -> held within the loud time
+        private static readonly Dictionary<string, string> RollLines = new Dictionary<string, string>();     // Said lock: lead -> the last roll's line (no account in it)
+        private static readonly Dictionary<string, string> Leftover = new Dictionary<string, string>();      // Said lock: lead -> the old month after a start's catch-up
+        private static readonly Dictionary<string, string> LeftoverWhy = new Dictionary<string, string>();   // Said lock: lead -> what remains there, counts only
+        private static readonly Dictionary<string, string> PinSaid = new Dictionary<string, string>();       // Said lock: lead -> a stale pin's words
         public static Action<string> PagesHook;   // the harness: sees each status message sent to the pages
         private static void Say(string lead, string key, string level, string text, bool quiet)
         {
-            lock (Said) { string was; if (Said.TryGetValue(lead, out was) && was == key) return; Said[lead] = key; }
+            lock (Said) { string was; if (Said.TryGetValue(lead + "|" + key.Split(' ')[0], out was) && was == key) return; Said[lead + "|" + key.Split(' ')[0]] = key; }
             string json = "{\"type\":\"status\",\"level\":" + CbJson.Str(level) + ",\"text\":" + CbJson.Str(text) + "}";
             DateTime et = NowEt();
             DateTime until = ChartBridgeRollPair.OpenOf(ChartBridgeRollPair.NextSessionDay(ChartBridgeCme.CurrentSession(et)));
@@ -884,21 +764,52 @@ namespace NinjaTrader.NinjaScript.AddOns
                 b.Append(CbJson.Str(lead)).Append(":{\"roots\":[").Append(string.Join(",", new[] { lead, MicroOf(lead) }.Select(CbJson.Str).ToArray())).Append(']');
                 b.Append(",\"switched\":[").Append(string.Join(",", sw.Select(CbJson.Str).ToArray())).Append(']');
                 b.Append(",\"pinned\":{").Append(string.Join(",", served.Where(r => ChartBridgeConfig.ContractOverride.ContainsKey(r)).Select(r => CbJson.Str(r) + ":" + CbJson.Str(ChartBridgeConfig.ContractOverride[r])).ToArray())).Append('}');
-                string missing; bool watching = Watching(lead);
-                lock (WatchLock) Missing.TryGetValue(lead, out missing);
-                b.Append(",\"watching\":").Append(watching ? "true" : "false").Append(",\"notFound\":").Append(CbJson.Str(missing));
-                string held; lock (Said) HeldDiag.TryGetValue(lead, out held);
+                string held, pin, left, rl; bool loud;
+                lock (Said) { HeldDiag.TryGetValue(lead, out held); PinSaid.TryGetValue(lead, out pin); LeftoverWhy.TryGetValue(lead, out left); RollLines.TryGetValue(lead, out rl); HeldLoud.TryGetValue(lead, out loud); }
                 string due = p.Due;
-                string pending = sw.Length == 0 ? "every served root is pinned by contract.<ROOT> in config.txt (or none is served): not watched"
+                string pending = sw.Length == 0 ? "every served root is pinned by contract.<ROOT> in config.txt (or none is served): never rolled"
                     : due == null ? null : !ChartBridgeCme.Closed(et) ? "due (" + due + "): waiting for the session break" : held != null ? "held: " + held : "due (" + due + "): rolls at the next look";
-                b.Append(",\"pending\":").Append(CbJson.Str(pending)).Append(",\"held\":").Append(CbJson.Str(due != null ? held : null));
+                b.Append(",\"pending\":").Append(CbJson.Str(pending)).Append(",\"held\":").Append(CbJson.Str(due != null ? held : null)).Append(",\"loud\":").Append(due != null && held != null && loud ? "true" : "false");
+                b.Append(",\"pinWarning\":").Append(CbJson.Str(pin)).Append(",\"leftover\":").Append(CbJson.Str(left));
                 p.LiveMonth(et);
                 b.Append(',').Append(p.DiagJson(et));
-                string rl; lock (Said) RollLines.TryGetValue(lead, out rl);
                 b.Append(",\"lastRollLine\":").Append(CbJson.Str(rl));   // the page's hold lines name accounts: /diag gives counts only (held)
                 b.Append('}');
             }
             return b.Append('}').ToString();
+        }
+
+        // ---------------------------------------------------------- Legion's roll block (the feed, ChartBridgeLegion)
+        // Per pair: the contract in use, when the next roll is due, whether it is due now, held (counts only, never an account's name),
+        // loud, a stale pin's words and a leftover in the old contract (counts). Legion raises its alert from held, loud, pin, leftover.
+        public static string LegionJson()
+        {
+            try
+            {
+                DateTime et = NowEt();
+                StringBuilder b = new StringBuilder("{");
+                bool first = true;
+                foreach (string lead in Leads)
+                {
+                    if (Served(lead).Length == 0) continue;
+                    ChartBridgeRollPair p = PairOf(lead);
+                    string cur = p.LiveMonth(et);
+                    string held, pin, left; bool loud;
+                    lock (Said) { HeldDiag.TryGetValue(lead, out held); PinSaid.TryGetValue(lead, out pin); LeftoverWhy.TryGetValue(lead, out left); HeldLoud.TryGetValue(lead, out loud); }
+                    string due = p.Due;
+                    if (!first) b.Append(','); first = false;
+                    b.Append(CbJson.Str(lead)).Append(":{\"current\":").Append(CbJson.Str(cur))
+                     .Append(",\"rollAt\":").Append(CbJson.Str(ChartBridgeRollPair.RollAt(cur).ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture)))
+                     .Append(",\"due\":").Append(due != null ? "true" : "false")
+                     .Append(",\"held\":").Append(CbJson.Str(due != null ? held : null))
+                     .Append(",\"loud\":").Append(due != null && held != null && loud ? "true" : "false")
+                     .Append(",\"pinned\":").Append(Switched(lead).Length < Served(lead).Length ? "true" : "false")
+                     .Append(",\"pinWarning\":").Append(CbJson.Str(pin))
+                     .Append(",\"leftover\":").Append(CbJson.Str(left)).Append('}');
+                }
+                return b.Append('}').ToString();
+            }
+            catch (Exception ex) { return "{\"error\":" + CbJson.Str(ex.Message) + "}"; }
         }
     }
 }
