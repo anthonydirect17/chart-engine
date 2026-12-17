@@ -693,13 +693,13 @@ test('0.9.1: Anthony\'s rulings of 2026-12-16 and the review of c5068d7: only Ch
   assert.ok(freshNow && lineNow && ruleNow, 'the three 0.9.1 places in ChartBridgeGroups.cs');
   // the Live lane (Bot-Lab rules 5a): The Desk's live type (prop on a bots-only PC), our own account outside the firm guards
   const liveNow = [
-    [/public bool Archived, HasRules, LiveTyped; public Dictionary<string, string> Rules; \}   \/\/ 0\.9\.1[^\n]*\n/, 'public bool Archived, HasRules; public Dictionary<string, string> Rules; }   // HighClose (unreleased, the floor fix): The Desk\'s highest close as its JSON text, null when it gives none\n'],
-    [/                r\.LiveTyped = r\.Kind == "live";[^\n]*\n/, ''],
+    [/public bool Archived, HasRules, LiveTyped, Own; public Dictionary<string, string> Rules; \}   \/\/ Own \(0\.9\.1[^\n]*\n/, 'public bool Archived, HasRules; public Dictionary<string, string> Rules; }   // HighClose (unreleased, the floor fix): The Desk\'s highest close as its JSON text, null when it gives none\n'],
+    [/                r\.LiveTyped = r\.Kind == "live";[^\n]*\n                r\.Own = r\.LiveTyped && B\("own"\);[^\n]*\n/, ''],
     [/ \|\| r\.LiveTyped\)\)/, '))'],
     [/            if \(OwnLive\(name\)\) return false;[^\n]*\n/, ''],
     [/        \/\/ 0\.9\.1 \(Bot-Lab notes\/RULES\.md section 5a, the Live lane\)[\s\S]*?\n\n(?=        \/\/ ONE PC PER FIRM)/, ''],
     [/        private static volatile HashSet<string> liveListed;[^\n]*\n/, ''],
-    [/            \/\/ 0\.9\.1 \(Bot-Lab rules 5a\): the accounts The Desk lists as live[^\n]*\n            liveListed = [^\n]*\n/, ''],
+    [/            \/\/ 0\.9\.1 \(Bot-Lab rules 5a\): the accounts The Desk lists as OUR OWN live accounts[^\n]*\n            \/\/ [^\n]*\n            liveListed = [^\n]*\n/, ''],
     [/            foreach \(string x in seats \?\? Enumerable\.Empty<string>\(\)\) \{ string lh = LiveHoldWhy\(x\);[^\n]*\n/, ''],
     [/(            bool his = source == "page" \|\| source == "copier";[^\n]*\n)            if \(!his\) \{ string lh = LiveHoldWhy\(name\);[^\n]*\n(            if \(!FirmScope\(name\)\) return null;\n            bool trader = [^\n]*\n)/, '$2$1'],
   ];
