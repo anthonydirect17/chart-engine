@@ -630,8 +630,14 @@ public static partial class AgentHarness
                 }
                 // on a bots-only PC with no personal account, The Desk typing an account live makes it prop (the lane rule never moves it)
                 string w;
+                // a live row The Desk does not mark own (a firm's Live account the firm reading misses, or an older Desk): never ours, it holds
                 List<ChartBridgeGroups.LaneRow> rows = ChartBridgeGroups.LaneRows("{\"v\":1,\"accounts\":[{\"account\":\"PROP-2\",\"kind\":\"live\"},{\"account\":\"PROP-1\",\"kind\":\"eval\"}]}", out w);
                 typeof(ChartBridgeGroups).GetMethod("NoteTyped", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new object[] { rows });
+                Check(rows != null && rows[0].LiveTyped && !rows[0].Own && !ChartBridgeGroups.OwnLive("PROP-2") && (ChartBridgeGroups.LiveHoldWhy("PROP-2") ?? "").Contains("does not list it as one of our own"),
+                      "a live account The Desk does not mark own is never ours: it holds (when in doubt, no trade)");
+                rows = ChartBridgeGroups.LaneRows("{\"v\":1,\"accounts\":[{\"account\":\"PROP-2\",\"kind\":\"live\",\"own\":true},{\"account\":\"PROP-1\",\"kind\":\"eval\",\"own\":true}]}", out w);
+                typeof(ChartBridgeGroups).GetMethod("NoteTyped", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new object[] { rows });
+                Check(rows != null && rows[0].Own && !rows[1].Own, "own is read on a live row only: " + w);
                 Check(rows != null && rows[0].LiveTyped && rows[0].Kind == null && ChartBridgeGroups.InLedger("PROP-2") && ChartBridgeGroups.InLedger("PROP-1"), "The Desk's live type: in the ledger's prop accounts, never a lane rule kind: " + w);
                 Check(ChartBridgeGroups.OwnLive("PROP-2") && !ChartBridgeGroups.OwnLive("PROP-1") && !ChartBridgeGroups.FirmScope("PROP-2") && ChartBridgeGroups.LiveHoldWhy("PROP-2") == null, "our own live account (typed live by hand, no firm in the ledger) is of no firm: no firm guard binds it");
                 P(ArmMsg("lv2", "lanepick.json", ShaOf(pickPath), null, "[\"PROP-2\"]", "live"));

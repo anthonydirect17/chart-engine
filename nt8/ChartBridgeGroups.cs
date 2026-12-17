@@ -2659,7 +2659,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         //    leaves once flat with no working orders (or at once when NinjaTrader no longer lists it).
         //  Anything else is left as it is. Every move, and every refusal once, is a line on its lane (the groups message's laneLog, the
         //  Output window); nothing silent. config.txt laneRule = off stops it (default on).
-        public sealed class LaneRow { public string Account, Kind, Outcome, HighClose; public bool Archived, HasRules, LiveTyped; public Dictionary<string, string> Rules; }   // 0.9.1: LiveTyped, The Desk types it live (prop on a bots-only PC; the lane rule never moves it)   // HighClose (unreleased, the floor fix): The Desk's highest close as its JSON text, null when it gives none
+        public sealed class LaneRow { public string Account, Kind, Outcome, HighClose; public bool Archived, HasRules, LiveTyped, Own; public Dictionary<string, string> Rules; }   // Own (0.9.1, the review of 2026-12-17): The Desk marks it one of our own live accounts   // 0.9.1: LiveTyped, The Desk types it live (prop on a bots-only PC; the lane rule never moves it)   // HighClose (unreleased, the floor fix): The Desk's highest close as its JSON text, null when it gives none
         private static readonly Dictionary<string, List<KeyValuePair<long, string>>> LaneLog = new Dictionary<string, List<KeyValuePair<long, string>>>(StringComparer.Ordinal);
         private static readonly HashSet<string> LaneSaid = new HashSet<string>(StringComparer.Ordinal);   // a refusal said once (account|reason)
         private static readonly string[] LaneRuleKeys = { "size", "dailyLoss", "drawdown", "drawdownType", "lockAt", "target", "consistency", "maxMinis", "maxMicros", "typeId" };
@@ -2710,6 +2710,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 LaneRow r = new LaneRow { Account = S("account"), Kind = S("kind"), Outcome = S("outcome"), Archived = B("archived"), HasRules = B("hasRules") };
                 if (string.IsNullOrEmpty(r.Account)) continue;
                 r.LiveTyped = r.Kind == "live";   // 0.9.1 (Bot-Lab rules 5a, the Live lane): prop on a bots-only PC, never moved by the lane rule
+                r.Own = r.LiveTyped && B("own");   // 0.9.1: The Desk's own word that it is one of ours (no eval or funded type of its firm)
                 if (r.Kind != "eval" && r.Kind != "funded") r.Kind = null;
                 if (r.HasRules)
                 {
@@ -2958,8 +2959,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                     if (la != null) ledger.Add(la.Name);
                 }
             ledgerProp = ledger;
-            // 0.9.1 (Bot-Lab rules 5a): the accounts The Desk lists as live (our own live accounts, and a firm's Live account)
-            liveListed = new HashSet<string>(rows.Where(x => x != null && x.LiveTyped && !string.IsNullOrEmpty(x.Account)).SelectMany(x => { Account lx = Find(x.Account); return lx != null ? new[] { x.Account, lx.Name } : new[] { x.Account }; }), StringComparer.OrdinalIgnoreCase);
+            // 0.9.1 (Bot-Lab rules 5a): the accounts The Desk lists as OUR OWN live accounts ("own": true, the review of 2026-12-17:
+            // a firm's Live account whose name the firm reading misses is never taken for ours; a Desk that does not say holds it)
+            liveListed = new HashSet<string>(rows.Where(x => x != null && x.LiveTyped && x.Own && !string.IsNullOrEmpty(x.Account)).SelectMany(x => { Account lx = Find(x.Account); return lx != null ? new[] { x.Account, lx.Name } : new[] { x.Account }; }), StringComparer.OrdinalIgnoreCase);
             foreach (LaneRow r in rows)
             {
                 if (r == null || string.IsNullOrEmpty(r.Account) || r.Kind == null || r.Outcome != null || r.Archived) continue;
@@ -3474,7 +3476,8 @@ namespace NinjaTrader.NinjaScript.AddOns
         // 0.9.1 (Bot-Lab notes/RULES.md section 5a, the Live lane): one of Anthony's own small live accounts (about $2,000 of our own
         // money, run like a funded account) belongs to no prop firm, so neither one PC per firm nor one direction per firm binds it,
         // and a stale firm reading cannot hold it. It is told by three things together: Anthony typed its group live by hand, The
-        // Desk lists it as live (its lane-accounts list), and The Desk's firm reading, read at least once, gives it no firm. One
+        // Desk lists it as one of our own live accounts (its lane-accounts list, "own": true), and The Desk's firm reading, read at
+        // least once, gives it no firm. One
         // listed with a firm is a firm's Live account: its firm's rules, freshness included, bind it.
         public static bool OwnLive(string name)
         {

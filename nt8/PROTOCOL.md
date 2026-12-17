@@ -4459,9 +4459,10 @@ Bot-Lab's `specrunner/` (its plan step 3.5 build); nothing here sizes a trader's
   new entry on a prop account is refused ("could not tell" is never a yes). Anthony's own ticket and his copier go when the
   firm cannot be known (the 0.6.6 ruling's side for an unreadable `groups.txt`), and use the last reading whatever its age.
   0.9.1 (Bot-Lab rules 5a, the Live lane): Anthony's own live account, its group typed `live` by hand, listed by The Desk as
-  live and given no firm by a firm reading read at least once, is of no firm and outside both guards
+  one of our own (its lane-accounts row `"kind": "live"` with `"own": true`, the review of 2026-12-17) and given no firm by a
+  firm reading read at least once, is of no firm and outside both guards
   (`ChartBridgeGroups.OwnLive`); a firm's Live account keeps its firm's guards, freshness included; an account typed `live`
-  that The Desk has not listed (or whose list could not be read) holds: no Arm, no new entry by the bot, an agent or a lane
+  that The Desk has not listed as our own (or whose list could not be read) holds: no Arm, no new entry by the bot, an agent or a lane
   (`LiveHoldWhy`, one plain sentence).
 - **The GO size is the file's** (law 9.3): a roster file that carries Anthony's GO (`live`, Bot-Lab's `_check_live`) is served
   only when `live.risk_dollars` equals its own `playbook.<live.stage>.risk_dollars` (`live.stage` eval or funded); a
