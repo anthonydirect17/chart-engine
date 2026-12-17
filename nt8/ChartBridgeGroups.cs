@@ -1530,6 +1530,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
             catch (Exception) { exit = false; }
             if (exit) return null;
+            if (source != "page" && source != "copier" && !HandAccepted && !ShortDayRuleOffForCheck) { Func<DateTime> sc = ShortDayClockForCheck; string shortDay = ShortDayWhy(ChartBridgeCme.TradingDay(sc != null ? sc() : ChartBridgeAgents.NowEt())); if (shortDay != null) return shortDay; }   // 0.9.1 (Anthony's rule 3): no new entry by the bot, an agent or a lane on a short day; his own ticket, his copier and a Copilot proposal he accepts are never held by it
             string firmWhy = FirmEntryWhy(source, a, root, isBuy, opposite, !advisory);   // plan step 3.5 (0.6.25): one direction per firm, one PC per firm; logged only for a real order attempt (advisory: plan check 10b)
             if (firmWhy != null) return HeldFirm(source, a.Name, root, qty, advisory, firmWhy, out firmWord);   // 0.8.0 (item 12): its word, and Legion's held list
             EnsureLoaded();
@@ -1560,6 +1561,26 @@ namespace NinjaTrader.NinjaScript.AddOns
                 return null;
             }
             catch (Exception ex) { return "ChartBridge could not read group " + g.Name + "'s positions and orders (" + ex.Message + "): the entry is refused"; }
+        }
+
+        // 0.9.1 (Anthony's rule 3, 2026-12-16: no trades on short days): on a session the shared CME calendar closes early (an early
+        // close or a holiday halt, ChartBridgeCme.EarlyClose by the session's date) nothing automated takes a new entry all session:
+        // the bot, every agent and lane (EntryCheck, after an exit of the account's own position has passed, so exits, flattens and
+        // stops always go). Anthony's own trading is never held by it (the review of c5068d7, Anthony: "Copier keeps copying"): his
+        // ticket ("page"), his copier ("copier": the copies of his own trades) and a Copilot proposal he accepts (HandAccepted). A session date the shared calendar does not
+        // cover is never guessed to be a full one: no new entry there either. The early close flat (0.8.0 item 10) stays as the
+        // backstop for a position carried in. Null when the session is a full one the calendar covers, else the one plain sentence.
+        internal static Func<DateTime> ShortDayClockForCheck;   // the harness only: its New York clock for this rule (null in NinjaTrader: the agents' clock, New York time)
+        internal static bool ShortDayRuleOffForCheck;   // the harness only: puts a position on before the early close flat is tested (never set in NinjaTrader)
+        // Set on the calling thread only while a Copilot proposal Anthony accepted on the page is placed (the bot's and an agent's
+        // AnswerProposal), and while an agent in Copilot checks a plan it will only propose: his own choice, never held by this rule.
+        [ThreadStatic] internal static bool HandAccepted;
+        public const string ShortDayWords = "No new entry today: a short day (an early close or a holiday halt); exits, flattens and stops still work";
+        public static string ShortDayWhy(DateTime session)
+        {
+            if (!ChartBridgeCme.CalendarCovers(session))
+                return "No new entry today: ChartBridge's CME holiday calendar does not reach " + session.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ", so a short day cannot be ruled out; exits, flattens and stops still work";
+            return ChartBridgeCme.EarlyClose(session).HasValue ? ShortDayWords : null;
         }
 
         private static List<ChartBridgeOrders.GroupHolding> Holdings(List<string> members)
@@ -2638,7 +2659,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         //    leaves once flat with no working orders (or at once when NinjaTrader no longer lists it).
         //  Anything else is left as it is. Every move, and every refusal once, is a line on its lane (the groups message's laneLog, the
         //  Output window); nothing silent. config.txt laneRule = off stops it (default on).
-        public sealed class LaneRow { public string Account, Kind, Outcome, HighClose; public bool Archived, HasRules; public Dictionary<string, string> Rules; }   // HighClose (unreleased, the floor fix): The Desk's highest close as its JSON text, null when it gives none
+        public sealed class LaneRow { public string Account, Kind, Outcome, HighClose; public bool Archived, HasRules, LiveTyped, Own; public Dictionary<string, string> Rules; }   // Own (0.9.1, the review of 2026-12-17): The Desk marks it one of our own live accounts   // 0.9.1: LiveTyped, The Desk types it live (prop on a bots-only PC; the lane rule never moves it)   // HighClose (unreleased, the floor fix): The Desk's highest close as its JSON text, null when it gives none
         private static readonly Dictionary<string, List<KeyValuePair<long, string>>> LaneLog = new Dictionary<string, List<KeyValuePair<long, string>>>(StringComparer.Ordinal);
         private static readonly HashSet<string> LaneSaid = new HashSet<string>(StringComparer.Ordinal);   // a refusal said once (account|reason)
         private static readonly string[] LaneRuleKeys = { "size", "dailyLoss", "drawdown", "drawdownType", "lockAt", "target", "consistency", "maxMinis", "maxMicros", "typeId" };
@@ -2688,6 +2709,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                 Func<string, bool> B = k => { ChartBridgeBot.Val v; return d.TryGetValue(k, out v) && v.K == 'b' && v.T == "true"; };
                 LaneRow r = new LaneRow { Account = S("account"), Kind = S("kind"), Outcome = S("outcome"), Archived = B("archived"), HasRules = B("hasRules") };
                 if (string.IsNullOrEmpty(r.Account)) continue;
+                r.LiveTyped = r.Kind == "live";   // 0.9.1 (Bot-Lab rules 5a, the Live lane): prop on a bots-only PC, never moved by the lane rule
+                r.Own = r.LiveTyped && B("own");   // 0.9.1: The Desk's own word that it is one of ours (no eval or funded type of its firm)
                 if (r.Kind != "eval" && r.Kind != "funded") r.Kind = null;
                 if (r.HasRules)
                 {
@@ -2919,6 +2942,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         // rule only. Read for Stop all and, on a bots-only PC with no personal account picked, for which accounts are prop (0.8.1,
         // ChartBridgeBranches.IsProp); no rule here or in the lanes changes with it.
         private static volatile HashSet<string> ledgerProp;
+        private static volatile HashSet<string> liveListed;   // 0.9.1: the accounts The Desk's lane-accounts list types live (null: not read yet)
         public static bool LedgerKnown { get { return ledgerProp != null; } }
         public static bool InLedger(string name) { HashSet<string> l = ledgerProp; return l != null && !string.IsNullOrEmpty(name) && l.Contains(name); }
         internal static void LedgerForCheck(IEnumerable<string> names) { ledgerProp = names == null ? null : new HashSet<string>(names, StringComparer.OrdinalIgnoreCase); }   // the harness only
@@ -2928,13 +2952,16 @@ namespace NinjaTrader.NinjaScript.AddOns
             HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             HashSet<string> ledger = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (LaneRow r in rows)
-                if (r != null && !string.IsNullOrEmpty(r.Account) && (r.Kind == "eval" || r.Kind == "funded"))
+                if (r != null && !string.IsNullOrEmpty(r.Account) && (r.Kind == "eval" || r.Kind == "funded" || r.LiveTyped))
                 {
                     ledger.Add(r.Account);
                     Account la = Find(r.Account);
                     if (la != null) ledger.Add(la.Name);
                 }
             ledgerProp = ledger;
+            // 0.9.1 (Bot-Lab rules 5a): the accounts The Desk lists as OUR OWN live accounts ("own": true, the review of 2026-12-17:
+            // a firm's Live account whose name the firm reading misses is never taken for ours; a Desk that does not say holds it)
+            liveListed = new HashSet<string>(rows.Where(x => x != null && x.LiveTyped && x.Own && !string.IsNullOrEmpty(x.Account)).SelectMany(x => { Account lx = Find(x.Account); return lx != null ? new[] { x.Account, lx.Name } : new[] { x.Account }; }), StringComparer.OrdinalIgnoreCase);
             foreach (LaneRow r in rows)
             {
                 if (r == null || string.IsNullOrEmpty(r.Account) || r.Kind == null || r.Outcome != null || r.Archived) continue;
@@ -3300,7 +3327,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             private readonly Dictionary<string, string> shown = new Dictionary<string, string>(StringComparer.Ordinal);    // folded firm -> the first way The Desk wrote it
             public string Shown(string firm) { string k = FoldFirm(firm), s; if (k == null) return null; if (!shown.TryGetValue(k, out s)) shown[k] = s = ShowFirm(firm); return s; }
         }
-        public const double FirmFreshMs = 10 * 60 * 1000;
+        public const double FirmFreshMs = 150 * 1000;   // 0.9.1 (Anthony's rule 2, 2026-12-16: "a PC that cannot confirm it still owns the firm takes no new entries"): two missed reads of the once a minute poll; 150 s, as the poll is timed from its start and a reading stamped at its answer (the review of c5068d7; 10 minutes before)
         public static bool FirmHarnessManual;            // test hook: the harness gives the reading (FirmsForCheck) and no poll runs
         private static volatile FirmReading firmReading;
         private static volatile string firmLastError;
@@ -3442,13 +3469,40 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (string.IsNullOrEmpty(name) || ChartBridgeBranches.IsNone(name)) return false;
             if (ChartBridgeBranches.PersonalNamed && ChartBridgeBranches.IsPersonal(name)) return false;
             if (ChartBridgeOrders.IsNeverTradable(name)) return false;
+            if (OwnLive(name)) return false;   // 0.9.1: Anthony's own live account is of no firm: no firm guard binds it
             return ChartBridgeBranches.IsProp(name) || InLedger(name) || FirmIn(firmReading, name) != null;
         }
+
+        // 0.9.1 (Bot-Lab notes/RULES.md section 5a, the Live lane): one of Anthony's own small live accounts (about $2,000 of our own
+        // money, run like a funded account) belongs to no prop firm, so neither one PC per firm nor one direction per firm binds it,
+        // and a stale firm reading cannot hold it. It is told by three things together: Anthony typed its group live by hand, The
+        // Desk lists it as one of our own live accounts (its lane-accounts list, "own": true), and The Desk's firm reading, read at
+        // least once, gives it no firm. One
+        // listed with a firm is a firm's Live account: its firm's rules, freshness included, bind it.
+        public static bool OwnLive(string name)
+        {
+            if (string.IsNullOrEmpty(name) || !TypedLive(name)) return false;
+            HashSet<string> listed = liveListed;
+            FirmReading r = firmReading;
+            return listed != null && listed.Contains(name) && r != null && FirmIn(r, name) == null;
+        }
+        private static bool TypedLive(string name) { string g = GroupOf(name); return g != null && TypeOf(g) == "live"; }
+        // An account typed live here that is neither our own (OwnLive) nor of a known firm: The Desk has not listed it yet, or its
+        // list or its firm reading could not be read. When in doubt, no trade (the page's rule 14): no Arm and no new entry by the
+        // bot, an agent or a lane until it is listed; the one plain sentence why, else null.
+        public static string LiveHoldWhy(string name)
+        {
+            if (string.IsNullOrEmpty(name) || !TypedLive(name) || OwnLive(name)) return null;
+            if (FirmIn(firmReading, name) != null) return null;   // a firm's Live account: its firm's rules decide
+            return name + " is typed live on this PC, but The Desk does not list it as one of our own live accounts yet (or its list could not be read), so it takes no new entry";
+        }
+        internal static void LiveListedForCheck(IEnumerable<string> names) { liveListed = names == null ? null : new HashSet<string>(names, StringComparer.OrdinalIgnoreCase); }   // the harness only
 
         // ONE PC PER FIRM for a trader's seats (the pick, Auto and its restore): null when every prop seat is of one firm and that
         // firm runs on this PC (a trader with no prop seat: null), else why not.
         public static string SeatsFirmWhy(IEnumerable<string> seats)
         {
+            foreach (string x in seats ?? Enumerable.Empty<string>()) { string lh = LiveHoldWhy(x); if (lh != null) return lh; }   // 0.9.1: a live account The Desk has not listed holds the pick, Auto and the Arm
             List<string> scope = (seats ?? Enumerable.Empty<string>()).Where(FirmScope).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             if (scope.Count == 0) return null;
             FirmReading r = firmReading;
@@ -3481,9 +3535,10 @@ namespace NinjaTrader.NinjaScript.AddOns
         private static string FirmEntryWhy(string source, Account a, string root, bool isBuy, bool opposite, bool log)
         {
             string name = a.Name;
+            bool his = source == "page" || source == "copier";   // Anthony's own ticket and his copier: the last reading, whatever its age
+            if (!his) { string lh = LiveHoldWhy(name); if (lh != null) return lh; }   // 0.9.1 (Bot-Lab rules 5a): a live account The Desk has not listed holds
             if (!FirmScope(name)) return null;
             bool trader = source != null && source.StartsWith("agent:", StringComparison.Ordinal);
-            bool his = source == "page" || source == "copier";   // Anthony's own ticket and his copier: the last reading, whatever its age
             FirmReading r = firmReading;
             if (trader) { string stale = FirmStale(r); if (stale != null) return "No new entry by a trader on " + name + ": " + stale + ", so one PC per firm and one direction per firm cannot be checked. Exits and flattens still work."; }
             string firm = FirmIn(r, name);

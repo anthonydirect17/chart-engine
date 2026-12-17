@@ -1150,7 +1150,9 @@ listed account that was not Connected always counted; WORK lists 100 old account
 one never does), `positions` (Connected accounts, ticked or not, with a position in any
 contract, long, short or a quantity), `working` (Connected accounts with an order that may still fill: any state that is
 not done), `botArmed` (the personal bot in any mode but shadow), `agentsArmed` (agents in any mode but shadow, or about to
-get a saved Auto back), `editor` (`"open"`, `"closed"` or `"unknown"`: a NinjaScript Editor window of this NinjaTrader,
+get a saved Auto back; 0.9.1, Anthony's ruling 22b: not an armed lane flat between sessions, the market closed (not within 5
+minutes of the open) with no position, working entry or proposal of its own and every seat idle: the update restarts ChartBridge and every lane comes back disarmed,
+re-armed by hand), `editor` (`"open"`, `"closed"` or `"unknown"`: a NinjaScript Editor window of this NinjaTrader,
 read from inside it, its own window list on its UI thread for at most 1 s, by the window's type or title; `"unknown"` when
 the list cannot be read). The editor is read only when asked: `GET /diag?copyGate=1` (the PC updater's ask, and only the
 updater's); a plain `/diag`, such as the page's once a minute, never touches NinjaTrader's UI thread and says `"editor":
@@ -4451,9 +4453,17 @@ Bot-Lab's `specrunner/` (its plan step 3.5 build); nothing here sizes a trader's
   - and each new entry on a prop account whose firm runs on another PC or has none set (a firm moved to another PC while
     a trader is in Auto: its next entry is refused there). A trader with no prop seat (personal, Sim, None) is not bound.
   Anthony's own ticket and the copier are not bound to a PC (item 79).
-- **Not known:** with no reading, a reading older than 10 minutes, or an account with no firm, a trader's (and the bot's)
+- **Not known:** with no reading, a reading older than 150 seconds (0.9.1, Anthony's rule 2 of 2026-12-16: two missed reads of
+  the once a minute poll, which is timed from its start while a reading is stamped at its answer; 10 minutes before), or an
+  account with no firm, a trader's (and the bot's)
   new entry on a prop account is refused ("could not tell" is never a yes). Anthony's own ticket and his copier go when the
   firm cannot be known (the 0.6.6 ruling's side for an unreadable `groups.txt`), and use the last reading whatever its age.
+  0.9.1 (Bot-Lab rules 5a, the Live lane): Anthony's own live account, its group typed `live` by hand, listed by The Desk as
+  one of our own (its lane-accounts row `"kind": "live"` with `"own": true`, the review of 2026-12-17) and given no firm by a
+  firm reading read at least once, is of no firm and outside both guards
+  (`ChartBridgeGroups.OwnLive`); a firm's Live account keeps its firm's guards, freshness included; an account typed `live`
+  that The Desk has not listed as our own (or whose list could not be read) holds: no Arm, no new entry by the bot, an agent or a lane
+  (`LiveHoldWhy`, one plain sentence).
 - **The GO size is the file's** (law 9.3): a roster file that carries Anthony's GO (`live`, Bot-Lab's `_check_live`) is served
   only when `live.risk_dollars` equals its own `playbook.<live.stage>.risk_dollars` (`live.stage` eval or funded); a
   lineup's each bot's `live` against the lineup's one playbook. A key the GO size is read from (`live`, `playbook`,
@@ -4544,7 +4554,10 @@ Bot-Lab's own install (a reviewed pull request puts them under Bot-Lab's `roster
   `*.json` files directly in the folder whose name is letters, digits, `-` and `_` (40 at most) before `.json`; never a
   subfolder, never a link (the folder itself must not be one either); at most 200 files (`left` says how many more),
   each at most 256 KB, valid JSON, an object whose TOP-LEVEL `format` is `specrunner.roster/1` or
-  `specrunner.lineup/1` (0.6.21: the words in a nested object, a list or a string do not count); the whole answer at
+  `specrunner.lineup/1` (0.6.21: the words in a nested object, a list or a string do not count), or (0.9.1, the live hookup)
+  `pyramid.version/1`, the pyramid's version file a lane is armed on, checked whole: exactly `format`, `version`
+  (MAJOR.MINOR), `lanes` (a list of `eval`, `funded` and `live`, each once, at least one) and `rules` (1 to 80 letters, digits
+  and `-_.:`), at most 4096 bytes (`nt8/LANE_CONTRACT.md` section 16); the whole answer at
   most 2 MB (0.6.21: a file that would pass it is listed with "not served: the answer would pass 2 MB"). 0.6.21:
   `rosterFolder` is a full path on a drive letter (`C:\...`) and nothing else: a path with no drive and a network
   share (`\\server\share\...`) are refused. Links: a file or a folder that is a link (a reparse point) is never
@@ -5778,6 +5791,54 @@ the next try is 60 s later. `/diag` `heartbeat`: `{"on","path","everySec","runni
 (`path` the file config.txt names, `"default"` for the default file (its path holds the Windows user name), `null` when off; `lastWrite` UTC ms or `null`; `lastError` `null` after a good write). Read only: no
 order, no order path change; the feed to Legion is unchanged.
 
+### The lane contract (lane/1, the bot module; frozen, built in 0.9.0, not installed)
+
+The contract between Bot-Lab's pyramid runtime, Legion and ChartBridge's bot module for the rebuild, written first and
+frozen before any code: `nt8/LANE_CONTRACT.md` is the whole text and wins over this summary. ChartBridge 0.9.0 builds it
+(`nt8/ChartBridgeLanes.cs`, harness `nt8/check/LaneHarness.cs`); until 0.9.0 is installed (its independent review and
+install card), every PC runs 0.8.3 and every section above holds as there.
+No shared file changes for it (the order path and its gates, accounts, groups, the copier, Merge, the PIN, Cut half, the
+data side, the roll).
+
+- **The lane** is one object in one file (`lane-<id>.txt`): `id`, `pc`, `stage` (`eval`, `funded`, `live`, stored once),
+  `seats`, `pick` and `pickSha`, `rules` (always the pick's own), `mode` (`off`, `shadow`, `auto`), `arm`, `day`.
+- **The state** is one of `empty`, `setting up`, `armed waiting`, `live`, `holding`, `flat time`, `day stopped`,
+  `stood down`, `killed`, `held`, `stopped`, with `since`, `code` and `why`.
+- **One Arm, all or nothing** (`laneArm`): the pick's rules, the pick and Auto in one step, or refused whole with a code
+  (`ARM_STRICT`, `LANE_UNKNOWN`, `CONTRACT`, `ARM_KILLED`, `ARM_EXPOSED`, `ARM_STAGE`, `ARM_SEAT`, `ARM_PICK`,
+  `ARM_PICK_SHA`, `ARM_RULES`, `ARM_SIZE`, `ARM_ROLL`, `ARM_SAVE`). The Arm record keeps the pick, its sha256, the rules'
+  sha256, seats and sizes, the stage, ChartBridge's version, the contract and the runtime's build.
+- **An Arm stands until stopped** (replaces Auto ending at 17:00 ET, 0.6.18); before each session ChartBridge re-checks
+  the GO, the holds, the seats, the runtime's contract and the size (`GO_PICK`, `GO_HOLD`, `GO_SEAT`, `GO_RUNTIME`,
+  `GO_SIZE`: `held` for that session, the Arm stands). The timers are unchanged: flat by 16:00 at the latest.
+- **Disarmed** (`stopped`) by Anthony (`STOP_ANTHONY`), the kill switch (`STOP_KILL`), a flag (`STOP_FLAG`), a restart
+  (`STOP_RESTART`: every bot comes back disarmed; the 0.6.16 restore is not used for a lane), the roll (`STOP_ROLL`), a
+  change of the lane (`STOP_LANE_CHANGE`), and a pick file or runtime build not the Arm's (`STOP_PICK_CHANGED`,
+  `STOP_RUNTIME_CHANGED`; Anthony 2026-12-16, "Disarm, you re-arm": never held, Legion alerts, it trades again only
+  after Anthony checks and presses Arm).
+- **The roll**: at the calendar roll's `rollAt` the module disarms each armed lane trading a root of that pair and tells
+  Legion; `laneArm` is refused (`ARM_ROLL`) until the roll is made. The roll itself is unchanged and never disarms anyone.
+- **Coded errors**: `reject` gains `code` before `reason`; a shared gate's refusal is `GATE`, a plan check's `PLAN_1` to
+  `PLAN_12`. Nothing matches English text. As built in 0.9.0: the lane messages, `CONTRACT` and Legion's acks carry codes;
+  `GATE` and `PLAN_1` to `PLAN_12` are not built yet (plan refusals keep their words; contract section 15).
+- **The handshake**: `agentHello` and `welcome` gain `contract` (`lane/1`); no common contract is `CONTRACT` and the
+  connection closes; a runner without the key is served as today and never trades a lane.
+- **One size function**: the hard ceiling, then the firm's maximum, then the lane's rule; a shared gate that would cut it
+  refuses the Arm (`ARM_SIZE`), never a silent cap.
+- **Legion's feed** gains `lanes` and `contract`, and fills by change from Legion's cursor (`fillsFrom`). As built (contract
+  section 15): a lane row's `seats` is `{count, groups}`, with `rulesSha` and per-seat `sizes`; `laneAlerts` beside it; the
+  cursor comes back as a `#fillsFrom<TAB><id>` line in a commands answer or a top-level `fillsFrom` in a JSON answer, and
+  the feed says `fillsFrom` and `fillsTo`; no cursor, the full list as before.
+
+- **Added in 0.9.1** (Anthony's rulings of 2026-12-16, contract section 16): a short day holds an armed lane (`GO_SHORT_DAY`)
+  (an Arm on such a session too) and the order path refuses the bot's, agents' and lanes' entries that day; the armed pick file
+  is checked right before every new entry and once a minute in the background (changed or gone: `STOP_PICK_CHANGED`), and a lane
+  that disarmed itself in a trade may still close it with its own `flatten`; an armed lane flat between sessions (not within 5
+  minutes of the open) no longer holds an update (`copyGate`), which brings every lane back disarmed; a `GO_RUNTIME` hold for no runtime at the open is released by itself by a later `lane/1`
+  hello that session; every refusal, hold and disarm carries one plain sentence (the detail in the Output window).
+
+Checked by `test/lane-contract.test.js` (the two texts agree on the states and the codes).
+
 ### The calendar roll (0.8.3)
 
 Anthony 2026-12-15, after neither trading PC rolled from 12-26 to 03-27 under the 0.8.1 liquidity roll (WORK starts NinjaTrader
@@ -5906,6 +5967,15 @@ at 13:10 by its rules (the CME early close at 13:15 less 5 minutes)").
   `CalendarTo`: 2024-01-01 to 2027-12-31). `test/nt8-early-close.test.js` holds them to the shared file row for row, so a
   new shared calendar fails that test until the table is copied again. Outside the range nothing is cut, as Bot-Lab's engine
   and runner do (no early close is guessed).
+- **0.9.1 (Anthony's rule 3, 2026-12-16: no trades on short days):** on such a session no automated source takes a new entry
+  at all: `ChartBridgeGroups.EntryCheck` (after an exit of the account's own position has passed) refuses the bot, every agent and
+  lane all session with "No new entry today: a short day (an early close or a holiday halt); exits, flattens and stops still
+  work"; a session date the shared calendar does not cover is never guessed a full one ("... does not reach <date>, so a short
+  day cannot be ruled out ..."). Anthony's own trading is never held by it: his ticket, his copier and a Copilot proposal he
+  accepts (proposed in Copilot, placed on his accept). `/diag` and Legion's feed carry `calendarWarning` from 30 days before the
+  calendar ends. The cut times above still apply
+  to the flat, the backstop for a position carried in. An armed lane is held for the session with `GO_SHORT_DAY`
+  (`LANE_CONTRACT.md` section 16).
 - The strip `agent` gains `"earlyClose":{"covered":true,"close":"13:15","entryUntil":"13:09","flatAt":"13:10"}` (the times in
   force) only on such a session, and `"earlyClose":{"covered":false,"close":null,"entryUntil":null,"flatAt":null}` on a session
   past the shared calendar (nothing is cut there, and Legion can say the calendar does not cover it). `/diag` `agents.<id>.earlyClose`: `{"today":"13:15" or null,"covered":true|false,"calendarTo":"2027-12-31"}`.

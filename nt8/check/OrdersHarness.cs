@@ -83,6 +83,9 @@ public static class OrdersHarness
     {
         ChartBridgeServer.DeltaFiles = false;   // 0.6.25: no delta table file is read or written, except in its own cases (check/DeltaHarness.cs)
         ChartBridgeBranches.HarnessManual = true;   // 0.6.3: the 2 s timer never runs the reset on this PC's clock while a harness runs (each case calls Check)
+        // 0.9.1: the short day rule (ChartBridgeGroups.ShortDayWhy) reads the agent harness's clock while it is set, else a full weekday,
+        // so no section depends on the day the harness runs (a short day, or a date past the shared calendar, would refuse every bot entry)
+        ChartBridgeGroups.ShortDayClockForCheck = () => { Func<DateTime> a = ChartBridgeAgents.ClockEt; return a != null ? a() : new DateTime(2026, 10, 8, 10, 0, 0); };
         AllOffLines();
         // 0.3.7: ChartBridge's folder (planned_brackets.txt) in a fresh directory, never a shared /tmp/nt8 from an earlier run
         string home = Path.Combine(Path.GetTempPath(), "cb-orders-" + Guid.NewGuid().ToString("N"));

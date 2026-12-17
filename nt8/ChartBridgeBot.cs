@@ -2284,7 +2284,10 @@ namespace NinjaTrader.NinjaScript.AddOns
                 return null;
             }
             Order placed;
-            string why = Place(p.S, p.Account, out placed), withdrawn;
+            string why, withdrawn;
+            ChartBridgeGroups.HandAccepted = true;   // 0.9.1: Anthony accepted it on the page: his own choice, never held by the short day rule
+            try { why = Place(p.S, p.Account, out placed); }
+            finally { ChartBridgeGroups.HandAccepted = false; }
             lock (Sync) { p.State = why == null ? "accepted" : "rejected"; p.Entry = placed; if (placed != null) EntryOfSignal[id] = placed; withdrawn = p.WithdrawnWhy; }
             // Review 2 finding 7: the bot withdrew it while it was being placed: cancelled at once if it has not filled.
             bool cancelled = why == null && withdrawn != null && placed != null && placed.Filled == 0 && Cancel(placed);

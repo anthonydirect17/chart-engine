@@ -77,7 +77,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         }
 
         // ---------------------------------------------------------- Legion's commands (the controls)
-        public static readonly string[] Commands = { "agentMode", "agentPick", "agentAccount", "agentStopAll", "agentFlattenOff", "accountGroup", "memberBench", "agentRules", "groupSave" };   // Anthony 2026-12-05: agentRules, the build's own rules sent by Legion's Arm from its roster file; groupSave, a new lane (Legion sends a new group only)
+        public static readonly string[] Commands = { "agentMode", "agentPick", "agentAccount", "agentStopAll", "agentFlattenOff", "accountGroup", "memberBench", "agentRules", "groupSave", "laneArm", "laneDisarm", "laneSave", "laneDelete", "laneDemote" };   // 0.9.0: the five lane commands of lane/1 (LANE_CONTRACT.md section 6)   // Anthony 2026-12-05: agentRules, the build's own rules sent by Legion's Arm from its roster file; groupSave, a new lane (Legion sends a new group only)
         public const string CommandsHead = "legion.commands/1";
         public const int MaxCommands = 50, KeepIds = 500, MaxAcks = 100;
         private static readonly System.Text.RegularExpressions.Regex IdRx = new System.Text.RegularExpressions.Regex("^[A-Za-z0-9_-]{1,40}$");
@@ -147,7 +147,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         // One command: its type from the fixed list, its cid the command's id (any cid it carries is refused), through the page's own handler.
         public static void Run(string id, string msg)
         {
-            string type = ChartBridgeClient.TypeOf(msg), text = null;
+            string type = ChartBridgeClient.TypeOf(msg), text = null, ackCode = null;
             bool ok = false;
             try
             {
@@ -174,16 +174,17 @@ namespace NinjaTrader.NinjaScript.AddOns
                             else ChartBridgeAgents.OnPageMessage(page, type, full);
                         }
                         finally { RunningPage = null; page.Close(); }
-                        string reject = null, status = null;
+                        string reject = null, status = null, code = null;
                         lock (got)
                             foreach (string j in got)
                             {
                                 string t = ChartBridgeClient.TypeOf(j);
-                                if (t == "reject" && reject == null) reject = Member(j, "reason") ?? "refused";
+                                if (t == "reject" && reject == null) { reject = Member(j, "reason") ?? "refused"; code = Member(j, "code"); }   // 0.9.0: its code too (lane/1 section 10)
                                 else if (t == "status" && j.IndexOf(CbJson.Str(id), StringComparison.Ordinal) >= 0) status = Member(j, "text");
                             }
                         ok = AckOk(reject, status);
                         text = reject ?? status ?? "done";
+                        ackCode = code;
                     }
                 }
             }
@@ -191,7 +192,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             ChartBridgeServer.Log("Legion command " + id + " (" + (type ?? "?") + "): " + (ok ? "done" : "refused") + ": " + text);
             lock (Acks)
             {
-                Acks.Add("{\"id\":" + CbJson.Str(id) + ",\"type\":" + (type == null ? "null" : CbJson.Str(type)) + ",\"ok\":" + (ok ? "true" : "false") + ",\"text\":" + CbJson.Str(text ?? "") + ",\"at\":" + NowMs().ToString("0", CultureInfo.InvariantCulture) + "}");
+                Acks.Add("{\"id\":" + CbJson.Str(id) + ",\"type\":" + (type == null ? "null" : CbJson.Str(type)) + ",\"ok\":" + (ok ? "true" : "false") + (ackCode != null ? ",\"code\":" + CbJson.Str(ackCode) : "") + ",\"text\":" + CbJson.Str(text ?? "") + ",\"at\":" + NowMs().ToString("0", CultureInfo.InvariantCulture) + "}");
                 if (Acks.Count > MaxAcks) Acks.RemoveRange(0, Acks.Count - MaxAcks);
             }
         }
@@ -230,22 +231,50 @@ namespace NinjaTrader.NinjaScript.AddOns
         private static long sent, failed;
 
         // ---------------------------------------------------------- the fills (ChartBridgeServer.Deliver, every execution once; listen only)
-        private static readonly List<KeyValuePair<double, string>> Fills = new List<KeyValuePair<double, string>>();   // its time (UTC ms), the exec message
+        private sealed class FillRow { public double U, Id; public string Json; }
+        private static readonly List<FillRow> Fills = new List<FillRow>();   // its time (UTC ms), its fill id, the exec message
+        // 0.9.0 (lane/1, fills by change; LANE_CONTRACT.md section 15): every fill gets an id, this run's base (its start, UTC ms x 1000)
+        // plus one a fill, so a cursor from an earlier run is always below this run's base and reads as unknown (the full list).
+        private static double fillBase = Math.Floor(ChartBridgeTime.NowUtcMs()) * 1000, fillSeq;
+        private static double? fillsCursor;   // the last fill id Legion took (its answer's fillsFrom), or null: the full list as before
+        public static double FillBase { get { lock (Fills) return fillBase; } }
         public static void OnExec(string execJson)
         {
             if (!On || string.IsNullOrEmpty(execJson)) return;
             double u = NowMs();
             System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(execJson, "\"u\":([0-9.]+)");
             if (m.Success) double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out u);
-            lock (Fills) { Fills.Add(new KeyValuePair<double, string>(u, execJson)); if (Fills.Count > MaxFills) Fills.RemoveRange(0, Fills.Count - MaxFills); }
+            lock (Fills) { Fills.Add(new FillRow { U = u, Id = fillBase + (++fillSeq), Json = execJson }); if (Fills.Count > MaxFills) Fills.RemoveRange(0, Fills.Count - MaxFills); }
         }
-        public static string FillsJson(double now)
+        public static string FillsJson(double now) { string range; return FillsJson(now, out range); }
+        private static string FillId(double id) { return ((long)id).ToString(CultureInfo.InvariantCulture); }   // whole digits (a double's "0" keeps only 15)
+        // The fills for the feed: with no cursor (a Legion that sends none, or one from another run) the last 24 hours as before; with
+        // Legion's cursor, only the fills after it, in the order they came. range: ,"fillsFrom":<cursor or null>,"fillsTo":<last id or null>.
+        public static string FillsJson(double now, out string range)
         {
             lock (Fills)
             {
-                Fills.RemoveAll(f => now - f.Key > FillsKeepMs);
-                return "[" + string.Join(",", Fills.OrderBy(f => f.Key).Select(f => f.Value)) + "]";
+                Fills.RemoveAll(f => now - f.U > FillsKeepMs);
+                double last = fillBase + fillSeq;
+                double? cur = fillsCursor.HasValue && fillsCursor.Value >= fillBase && fillsCursor.Value <= last ? fillsCursor : null;
+                List<FillRow> rows = cur.HasValue ? Fills.Where(f => f.Id > cur.Value).OrderBy(f => f.Id).ToList() : Fills.OrderBy(f => f.U).ToList();
+                double? to = rows.Count > 0 ? rows.Max(f => f.Id) : cur;
+                range = ",\"fillsFrom\":" + (cur.HasValue ? FillId(cur.Value) : "null") + ",\"fillsTo\":" + (to.HasValue ? FillId(to.Value) : (Fills.Count > 0 ? FillId(Fills.Max(f => f.Id)) : "null"));
+                return "[" + string.Join(",", rows.Select(f => f.Json)) + "]";
             }
+        }
+        // Legion's cursor from its answer: a line "#fillsFrom<TAB><id>" in a commands answer (an older ChartBridge skips it: not a
+        // command id), or a top-level "fillsFrom":<id> in a JSON answer. No cursor in an answer leaves the last one as it was.
+        private static readonly System.Text.RegularExpressions.Regex CursorLineRx = new System.Text.RegularExpressions.Regex("^#fillsFrom\t([0-9]{1,16})$");
+        public static void TakeCursor(string answer)
+        {
+            if (string.IsNullOrEmpty(answer)) return;
+            double v;
+            string got = null;
+            string[] lines = answer.Replace("\r", "").Split('\n');
+            if (lines[0].Trim() == CommandsHead) { foreach (string l in lines) { System.Text.RegularExpressions.Match lm = CursorLineRx.Match(l.Trim()); if (lm.Success) got = lm.Groups[1].Value; } }
+            else { string raw = ChartBridgeRoster.JsonMember(answer, "fillsFrom"); if (raw != null && System.Text.RegularExpressions.Regex.IsMatch(raw, "^[0-9]{1,16}$")) got = raw; }   // a top-level key only
+            if (got != null && double.TryParse(got, NumberStyles.Integer, CultureInfo.InvariantCulture, out v)) lock (Fills) fillsCursor = v;
         }
         public static string QuotesJson()
         {
@@ -304,7 +333,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         public static void Clear()
         {
             lock (Held) Held.Clear();
-            lock (Fills) Fills.Clear();
+            lock (Fills) { Fills.Clear(); fillsCursor = null; }
             lock (Acks) Acks.Clear();
             lock (RunSet) { RunSet.Clear(); RunIds.Clear(); }
             lock (Pending) Pending.Clear();
@@ -344,21 +373,25 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         // The body Legion reads: format legion.pc/1. "at" is left out of the change check, so a quiet PC sends only its heartbeat.
         public static string Core(string accounts, string groups, IEnumerable<string> agents, string bot) { return Core(accounts, groups, agents, bot, "[]", "{}"); }
-        public static string Core(string accounts, string groups, IEnumerable<string> agents, string bot, string fills, string quotes)
+        public static string Core(string accounts, string groups, IEnumerable<string> agents, string bot, string fills, string quotes) { return Core(accounts, groups, agents, bot, fills, quotes, ",\"fillsFrom\":null,\"fillsTo\":null"); }
+        public static string Core(string accounts, string groups, IEnumerable<string> agents, string bot, string fills, string quotes, string fillsRange)
         {
-            StringBuilder b = new StringBuilder("\"format\":\"legion.pc/1\"");
+            StringBuilder b = new StringBuilder("\"format\":\"legion.pc/1\",\"contract\":\"lane/1\"");   // 0.9.0: the lane contract beside the format (lane/1 section 7)
             b.Append(",\"pc\":").Append(CbJson.Str(ChartBridgeBars.PcName()))
              .Append(",\"version\":").Append(CbJson.Str(ChartBridgeServer.Version))
              .Append(",\"accounts\":").Append(string.IsNullOrEmpty(accounts) ? "null" : accounts)
              .Append(",\"groups\":").Append(string.IsNullOrEmpty(groups) ? "null" : groups)
              .Append(",\"agents\":[").Append(string.Join(",", agents.Where(a => !string.IsNullOrEmpty(a)))).Append(']')
              .Append(",\"bot\":").Append(string.IsNullOrEmpty(bot) ? "null" : bot)
-             .Append(",\"fills\":").Append(string.IsNullOrEmpty(fills) ? "[]" : fills)
+             .Append(",\"fills\":").Append(string.IsNullOrEmpty(fills) ? "[]" : fills).Append(fillsRange ?? "")   // 0.9.0: fillsFrom and fillsTo, the fills by change
              .Append(",\"quotes\":").Append(string.IsNullOrEmpty(quotes) ? "{}" : quotes)
              .Append(",\"acks\":").Append(AcksJson())
              .Append(",\"held\":").Append(HeldJson(NowMs()))   // 0.8.0 (item 12): entries held back by a limit
              .Append(",\"botsOnly\":").Append(BotsOnly ? "true" : "false")
-             .Append(",\"roll\":").Append(ChartBridgeRoll.LegionJson());   // 0.8.3: the calendar roll per pair (held, loud, a stale pin, a leftover)
+             .Append(",\"roll\":").Append(ChartBridgeRoll.LegionJson())   // 0.8.3: the calendar roll per pair (held, loud, a stale pin, a leftover)
+             .Append(",\"lanes\":").Append(LanesJson())   // 0.9.0: each lane's state, code and words (lane/1 section 6), counts and group ids only
+             .Append(",\"laneAlerts\":").Append(LaneAlertsJson())   // 0.9.0: one line per disarm or hold, for Legion's alerts
+             .Append(",\"calendarWarning\":").Append(ChartBridgeLanes.CalendarWarningJson());   // 0.9.1: one plain line from 30 days before the shared CME calendar ends (null before), for Legion to show
             return b.ToString();
         }
 
@@ -372,13 +405,15 @@ namespace NinjaTrader.NinjaScript.AddOns
             try { groups = ChartBridgeGroups.GroupsJson(); } catch (Exception) { groups = null; }
             try { foreach (ChartBridgeAgent ag in ChartBridgeAgents.All() ?? new ChartBridgeAgent[0]) agents.Add(ag.StripJson()); } catch (Exception) { }
             try { bot = ChartBridgeBot.StripJson(); } catch (Exception) { bot = null; }
-            string fills = "[]", quotes = "{}";
-            try { fills = FillsJson(NowMs()); } catch (Exception) { fills = "[]"; }
+            string fills = "[]", quotes = "{}", range = null;
+            try { fills = FillsJson(NowMs(), out range); } catch (Exception) { fills = "[]"; range = null; }
             try { quotes = QuotesJson(); } catch (Exception) { quotes = "{}"; }
-            MaybeSend(Core(accounts, groups, agents, bot, fills, quotes));
+            MaybeSend(Core(accounts, groups, agents, bot, fills, quotes, range ?? ",\"fillsFrom\":null,\"fillsTo\":null"));
         }
 
         private static void Note(string text) { lock (Sync) why = text; }
+        private static string LanesJson() { try { return ChartBridgeLanes.FeedJson(); } catch (Exception) { return "[]"; } }
+        private static string LaneAlertsJson() { try { return ChartBridgeLanes.AlertsJson(NowMs()); } catch (Exception) { return "[]"; } }
 
         // Sends the core when it changed or the heartbeat is due, one send at a time (a slow Legion never stacks sends up).
         public static bool MaybeSend(string core)
@@ -449,6 +484,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 lock (Sync) { back = state != "sent"; state = "sent"; why = null; lastOkMs = NowMs(); sent++; }
                 if (back) ChartBridgeServer.Log("Legion is taking this PC's feed.");
                 AcksTaken(body);   // the outcomes it carried reached Legion
+                TakeCursor(answer);   // 0.9.0: the last fill Legion took (fills by change); none: as before
                 TakeAnswer(answer);   // the controls pressed on Legion, each once
             }
             catch (WebException wex)

@@ -95,11 +95,42 @@ public static partial class AgentHarness
                   "early close: the strip says the close and the times in force, beside the rules as set: " + M.StripJson());
             Check(M.DiagJson().Contains("\"earlyClose\":{\"today\":\"13:15\",\"covered\":true,\"calendarTo\":\"2027-12-31\"}") && M.DiagJson().EndsWith(",\"league\":false}"), "early close: /diag says today's close and the calendar's end: " + M.DiagJson());
             et = new DateTime(2026, 11, 27, 13, 8, 0);
-            Order e = PlacedOn(sim, Good(NewId()));
-            Check(e != null, "early close: a plan at 13:08 is placed: " + AgentReject());
+            // 0.9.1 (Anthony's rule 3, 2026-12-16: no trades on short days): inside the cut window, the market open, every automated
+            // source is refused a new entry all session (the bot, an agent, the copier); his own ticket never is; an exit always goes
+            int c0 = sim.Calls.Count;
+            Order no = PlacedOn(sim, Good(NewId()));
+            Check(no == null && sim.Calls.Count == c0 && AgentReject().Contains(ChartBridgeGroups.ShortDayWords), "0.9.1 rule 3: a short day: a plan at 13:08 (inside the cut window) is refused, nothing sent: " + AgentReject());
+            Check(Gate("bot", sim, "MNQ", true) == ChartBridgeGroups.ShortDayWords && Gate("agent:manrae", sim, "MNQ", true) == ChartBridgeGroups.ShortDayWords,
+                  "0.9.1 rule 3: the bot and an agent: no new entry on a short day: " + Gate("bot", sim, "MNQ", true));
+            Check(!(Gate("copier", sim, "MNQ", false) ?? "").Contains("short day"), "the review of c5068d7 (Anthony: \"Copier keeps copying\"): his copier is never held by it: " + Gate("copier", sim, "MNQ", false));
+            ChartBridgeGroups.HandAccepted = true;
+            try { Check(!(Gate("agent:manrae", sim, "MNQ", true) ?? "").Contains("short day") && !(Gate("bot", sim, "MNQ", true) ?? "").Contains("short day"), "the review of c5068d7: a Copilot proposal Anthony accepts is never held by it"); }
+            finally { ChartBridgeGroups.HandAccepted = false; }
+            Check(!(Gate("page", sim, "MNQ", true) ?? "").Contains("short day"), "0.9.1 rule 3: Anthony's own ticket is never held by it: " + Gate("page", sim, "MNQ", true));
+            Check(ChartBridgeGroups.ShortDayWhy(new DateTime(2026, 11, 23)) == null && ChartBridgeGroups.ShortDayWhy(new DateTime(2026, 11, 26)) == ChartBridgeGroups.ShortDayWords &&
+                  ChartBridgeGroups.ShortDayWhy(new DateTime(2026, 4, 3)) == ChartBridgeGroups.ShortDayWords && (ChartBridgeGroups.ShortDayWhy(new DateTime(2028, 11, 22)) ?? "").Contains("does not reach 2028-11-22"),
+                  "0.9.1 rule 3: a full session none; an early close, a holiday halt and Good Friday a short day; a date past the shared calendar never guessed (no entry)");
+            Mode("manrae", "copilot");
+            string pid = NewId();
+            A(Good(pid));
+            Check(Proposal().Contains("\"id\":\"" + pid + "\"") && Proposal().Contains("\"state\":\"open\""), "the review of c5068d7: in Copilot a plan on a short day is proposed to Anthony: " + Proposal() + AgentReject());
+            P("{\"type\":\"agentAnswer\",\"cid\":\"sd1\",\"agent\":\"manrae\",\"id\":\"" + pid + "\",\"answer\":\"accept\",\"at\":1791467200400}");
+            Order acc = Entry(sim);
+            Check(acc != null && IsLive(acc) && Proposal().Contains("\"state\":\"accepted\""), "the review of c5068d7: Anthony accepts it: placed on the short day (his own choice): " + Proposal());
+            Settle(sim);
+            Mode("manrae", "auto");
+            Advance(1000);   // one agent pass: the cancelled entry's owner lock clears
+            // the early close flat stays the backstop for a position carried in: one put on here with the rule off for the harness only
+            ChartBridgeGroups.ShortDayRuleOffForCheck = true;
+            Order e;
+            try { e = PlacedOn(sim, Good(NewId())); }
+            finally { ChartBridgeGroups.ShortDayRuleOffForCheck = false; }
+            Check(e != null, "early close: a position to carry (put on with the rule off for the harness): " + AgentReject());
             if (e == null) return;
             Fill(e, 1, 24999);
             Advance(500);
+            Check(ChartBridgeGroups.EntryCheck("agent:manrae", sim, "MNQ", false, 1, false, false) == null && ChartBridgeGroups.EntryCheck("bot", sim, "MNQ", false, 1, false, false) == null,
+                  "0.9.1 rule 3: an exit of the position always goes on a short day");
             et = new DateTime(2026, 11, 27, 13, 9, 59);
             int c2 = sim.Calls.Count;
             Advance(500);
@@ -118,8 +149,12 @@ public static partial class AgentHarness
             et = new DateTime(2026, 11, 26, 12, 50, 0);
             Advance(500);
             Mode("manrae", "auto");
-            Order t = PlacedOn(sim, Good(NewId()));
-            Check(t != null, "a holiday halt: a plan at 12:50 is placed: " + AgentReject());
+            Check(PlacedOn(sim, Good(NewId())) == null && AgentReject().Contains(ChartBridgeGroups.ShortDayWords), "0.9.1 rule 3: a holiday halt is a short day: a plan at 12:50 is refused: " + AgentReject());
+            ChartBridgeGroups.ShortDayRuleOffForCheck = true;   // a position to carry into the halt's flat, put on with the rule off for the harness only
+            Order t;
+            try { t = PlacedOn(sim, Good(NewId())); }
+            finally { ChartBridgeGroups.ShortDayRuleOffForCheck = false; }
+            Check(t != null, "a holiday halt: a position at 12:50 (the rule off for the harness): " + AgentReject());
             if (t != null)
             {
                 Fill(t, 1, 24999);
@@ -141,6 +176,8 @@ public static partial class AgentHarness
             Advance(500);
             Check(M.StripJson().Contains("\"earlyClose\":{\"covered\":false,\"close\":null,\"entryUntil\":null,\"flatAt\":null}") && M.DiagJson().Contains("\"earlyClose\":{\"today\":null,\"covered\":false"),
                   "early close: a session the shared calendar does not cover: the strip says covered false (nothing cut): " + M.StripJson());
+            Mode("manrae", "auto");
+            Check(PlacedOn(sim, Good(NewId())) == null && AgentReject().Contains("does not reach 2028-11-24, so a short day cannot be ruled out"), "0.9.1 rule 3: a session the shared calendar does not cover: never guessed a full one, no new entry: " + AgentReject());
             Settle(sim);
             Mode("manrae", "shadow");
         });

@@ -1,5 +1,103 @@
 # Changelog
 
+## ChartBridge 0.9.1 and chart 1.72.1 (2026-12-16): Anthony's rulings on the bot module, built, not installed
+
+ChartBridge 0.9.1 is BUILT, NOT INSTALLED, built on 0.9.0 (itself not installed): it goes with 0.9.0 to the independent review and
+the install card. Items 1, 2, 4, 5 and 6 touch the order path or the update gate and are listed one by one for the review. The page
+(1.72.1) is unchanged and works with any ChartBridge from 0.6.2: `live/COMPAT.json` `minChartBridge` stays 0.6.2.
+
+### ChartBridge 0.9.1
+
+1. **One PC per firm, the takeover gap** (Anthony's rule 2: "a PC that cannot confirm it still owns the firm takes no new
+   entries"): a trader's new entry, pick, Auto and its restore on a prop account need The Desk's account ledger read in the last
+   150 seconds (`ChartBridgeGroups.FirmFreshMs`; two missed reads of the once a minute poll, which is timed from its start while a
+   reading is stamped at its answer; 10 minutes before). Exits always go; Anthony's own ticket and the copier use the last reading
+   whatever its age, as before.
+2. **No trades on short days** (Anthony's rule 3): on a session the shared CME calendar closes early (an early close or a holiday
+   halt) the order path (`ChartBridgeGroups.EntryCheck`, after an exit has passed) refuses every new entry of the bot, an agent
+   and a lane all session: "No new entry today: a short day (an early close or a holiday halt); exits, flattens and stops still
+   work". A date the shared calendar does not cover is never guessed a full session: no new entry. Anthony's own trading is
+   never held by it: his ticket, his copier (Anthony at the review: "Copier keeps copying") and a Copilot proposal he accepts. The
+   0.8.0 early close flat stays as the backstop for a position carried in. An armed lane is held for the session with
+   `GO_SHORT_DAY` (`nt8/LANE_CONTRACT.md` section 16), the Arm standing, and so is an Arm made on such a session.
+3. **Plain words**: every code that refuses an Arm, holds a lane or disarms it (`ARM_*`, `GO_*`, `STOP_*`, `CONTRACT`,
+   `LANE_UNKNOWN`, `LANE_ARMED`, `LANE_FILE`) carries one plain sentence with no code names, the disarm's status line too; the code
+   and the technical detail go to the Output window. No check or code removed.
+4. **The pick before every entry and once a minute** (ruling 22d; Anthony at the review: "a check every half second is
+   excessive"): the armed pick file is read right before every new entry of the lane and in the background once a minute (one
+   read at a time a lane, never on the agents' pass, which never waits on it); another sha256 than the Arm's, or the file gone,
+   disarms (`STOP_PICK_CHANGED`) and refuses that entry. A file whose size and last write time match its last good read is not
+   hashed again.
+5. **An update between sessions** (ruling 22b, "after an update ALWAYS re-arm by hand"): an armed lane flat between sessions (the
+   market closed, not within 5 minutes of the open, nothing of its own open, every seat idle) no longer counts in `/diag`
+   `copyGate` `agentsArmed`, so the PC updater may copy a new ChartBridge then; the restart brings every lane back disarmed
+   (`STOP_RESTART`).
+6. **A late runner** (ruling 23f): a lane held `GO_RUNTIME` for no runtime at the check near the open is released by itself when
+   a `lane/1` runtime says hello later that session; the check runs again and the lane's words in Legion's feed say it was
+   released and when.
+7. **Closing after a self disarm** (Anthony at the review): a lane that disarmed itself while in a trade (its pick or runtime build
+   changed, its accounts changed, the roll) may still close that position by its own exit logic: its runner's `flatten` is taken
+   while it holds something of its own. Never a new entry; its stop and target stay; once flat, nothing more. Not after Anthony's
+   Stop, the kill switch, Legion's Demote or a restart.
+8. **The calendar's end said early**: from 30 days before the shared CME calendar ends (2027-12-31), `/diag` and Legion's feed
+   carry `calendarWarning`, one plain line; never a block before the end.
+
+9. **A pyramid version as a lane's pick** (the live hookup): `GET /roster` serves `pyramid.version/1` files, checked whole, and
+   `laneArm` takes one as the pick with the same sha256 pin, the same check before every entry and once a minute, and the same
+   disarm on a change; a malformed one is listed with why and cannot be armed; a version not made for the lane's stage is refused
+   (`ARM_PICK`). A lane's plan may be a limit entry, a stop entry (`stopEntry`) or carry no fixed target (`noTarget`), as every
+   agent's: nothing new was needed there, the harness now shows it for a lane.
+10. **The Live lane** (Bot-Lab rules 5a): a lane of stage `live` on a firm's Live account or one of Anthony's own live accounts
+   (its group typed `live`), sized like any lane up to the hard ceiling, never the personal account. No consistency rule on a
+   Live account; our own account (listed by The Desk as live, with no firm) is outside one PC per firm and one direction per
+   firm, so a stale ledger cannot hold it, while a firm's Live account keeps its firm's rules; one The Desk has not listed yet
+   (or whose list could not be read) holds: no Arm, no new entry by the bot, an agent or a lane; on a bots-only PC, an account The Desk types `live`
+   is prop. Every eval and funded answer is unchanged.
+Harness: `nt8/check/AgentHarness.cs` (rule 2), `nt8/check/OrderPathHarness.cs` (rule 3 on every source, the copier and an
+accepted proposal free, the backstop flat), `nt8/check/LaneHarness.cs` `Lanes091` (`GO_SHORT_DAY` at the check and at the Arm,
+22d, the close after a self disarm, 22b and the 5 minutes, 23f, the calendar's end, the words); each new check fails on the build
+before it and passes on 0.9.1.
+
+## ChartBridge 0.9.0 and chart 1.72.0 (2026-12-16): the bot module (lane/1), built, not installed
+
+ChartBridge 0.9.0 is BUILT, NOT INSTALLED: it waits for its own independent review and its own install card (new behaviour on the
+order side of the bot channel). The page (1.72.0) is unchanged and works with any ChartBridge from 0.6.2: `live/COMPAT.json`
+`minChartBridge` stays 0.6.2.
+
+### ChartBridge 0.9.0
+
+- **The lane contract, `lane/1`** (`nt8/LANE_CONTRACT.md`, summary in `nt8/PROTOCOL.md` "The lane contract"), written first and
+  now built in the new `nt8/ChartBridgeLanes.cs`: a lane is one object with one file (`lane-<id>.txt`) on an agent of
+  config.txt's agents line, its runner connecting as today.
+- **One Arm, all or nothing** (`laneArm`): the 13 checks in order, each with its code (`ARM_STRICT` to `ARM_SAVE`); a refusal
+  leaves the lane exactly as it was; then the pick and Auto in one step under the agent's placement gate. The Arm record
+  (pick, its sha256, the rules' sha256, seats and sizes, stage, ChartBridge's version, contract, runtime) is in the lane file.
+- **An Arm stands until stopped**: no end at 17:00 ET and no reset to None for a lane; checked before each session
+  (`GO_PICK`, `GO_HOLD`, `GO_SEAT`, `GO_RUNTIME`, `GO_SIZE`: held for that session, the Arm stands). The flat times are
+  unchanged.
+- **Disarmed** by a Stop (`STOP_ANTHONY`), the kill switch (`STOP_KILL`), Legion's Demote (`STOP_FLAG`), a restart
+  (`STOP_RESTART`: every lane comes back disarmed, the saved Auto is never written or read for a lane), the roll at `rollAt`
+  (`STOP_ROLL`; the roll code itself is unchanged and never disarms), a change of its seats or their stage
+  (`STOP_LANE_CHANGE`), a changed pick file (`STOP_PICK_CHANGED`) and a changed runtime build (`STOP_RUNTIME_CHANGED`).
+  A disarm cancels the lane's own unfilled entries and keeps its position with its stop and target.
+- **`maxQty` below a lane's size refuses the Arm** (`ARM_SIZE`, Anthony 2026-12-15, "Refuse the Arm"), never a silent cap.
+- **The handshake**: `agentHello` takes `contract`; `welcome` carries `contract` and `lane`; no common contract is a
+  `reject` with `code` `CONTRACT` and the connection closes; a runner with no `contract` is served as before and never
+  trades a lane.
+- **Legion's feed** carries `contract` beside `format`, `lanes` (per lane its state, code, words, seats as counts and group
+  ids, pick, `rulesSha`, per-seat `sizes`, `armedAt`, `armedFor`) and `laneAlerts`, and the fills by change (`fillsFrom`,
+  `fillsTo`; a Legion that sends no cursor gets the full list as before). Legion's commands gain the five lane types.
+- **The order path is unchanged**: a lane's plan goes through plan checks 1 to 12, the owner lock, the shared gates and the
+  order path as every agent's; the module adds one refusal in plan check 2 for a lane that may not enter. Every shared file
+  but `ChartBridge.cs` (its version and one dispatch line for the lane messages) is the 0.8.3 file byte for byte
+  (`test/nt8-record.test.js`). Harness: `nt8/check/LaneHarness.cs`.
+- **The independent review's fixes (of 8181a69)**: a refused Arm leaves the pick and its file exactly as they were (`ARM_OFF`
+  while Flatten and turn off waits, `ARM_APPLY` for a failed apply); the lane guards run under the placement gate and nothing
+  lets a page message past them; the rules in force must be the Arm's (`STOP_LANE_CHANGE`); the watcher decides under the
+  gate and only for the Arm it read; the before-session check also runs from 30 minutes before the open, holding
+  `GO_RUNTIME` with no runtime; a flatten that cannot start is FAILED and an alarm; Legion's acks carry the code; the fills
+  cursor is read from a top-level key only; one group-seat lane in the harness (`nt8/LANE_CONTRACT.md` section 15).
+
 ## ChartBridge 0.8.3 and chart 1.71.0 (2026-12-16): the calendar roll
 
 ChartBridge 0.8.3 is copied by the PC updater and needs F5 in NinjaTrader once flat. The page (1.71.0) is unchanged and works
