@@ -1,5 +1,13 @@
 # Changelog
 
+## Chart 1.72.2 (2026-12-17): the Flow panel's control table fits (page only)
+
+Anthony 2026-12-17: "the numbers in the right column are cut off" (the Flow tab's Who is in control). On Windows the side
+column's scrollbar takes about 17 pixels, and the table's fixed columns were 6 pixels inside the card without it, so the Delta
+and Buy columns were cut. The buy share bar now gives up its width first (to none) and the label column is 4 pixels narrower, so
+the numbers keep theirs. `test/flow-smoke.mjs` checks every row fits with a 20 pixel gutter taken from the side column. No
+ChartBridge change; `minChartBridge` stays 0.6.2.
+
 ## ChartBridge 0.9.1 and chart 1.72.1 (2026-12-16): Anthony's rulings on the bot module, built, not installed
 
 ChartBridge 0.9.1 is BUILT, NOT INSTALLED, built on 0.9.0 (itself not installed): it goes with 0.9.0 to the independent review and

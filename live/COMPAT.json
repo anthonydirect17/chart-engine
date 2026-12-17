@@ -1,8 +1,9 @@
 {
   "about": "The oldest ChartBridge each page version works with. nt8/update-pc.ps1 installs a page automatically only when the ChartBridge compiled on the PC is this version or newer. Keep it with the CHANGELOG: every release that needs a newer ChartBridge raises minChartBridge (and adds a line to history), and page follows package.json.",
-  "page": "1.72.1",
+  "page": "1.72.2",
   "minChartBridge": "0.6.2",
   "history": [
+    { "page": "1.72.2", "minChartBridge": "0.6.2", "note": "CHANGELOG chart 1.72.2: the Flow panel's Who is in control table fits beside a Windows scrollbar (page only). The page works with any ChartBridge from 0.6.2; minChartBridge stays 0.6.2." },
     { "page": "1.72.1", "minChartBridge": "0.6.2", "note": "CHANGELOG ChartBridge 0.9.1 and chart 1.72.1: Anthony's rulings of 2026-12-16 on the bot module and the order path (ChartBridge only; built, not installed: its own independent review and install card first): a firm reading fresh for 2 minutes, no automated entry on a short day, the pick checked every pass, an update may land while a lane is flat between sessions, a late runner releases its hold, plain words for every lane code. The page is unchanged and works with any ChartBridge from 0.6.2; minChartBridge stays 0.6.2." },
     { "page": "1.72.0", "minChartBridge": "0.6.2", "note": "CHANGELOG ChartBridge 0.9.0 and chart 1.72.0: the bot module, the lane contract lane/1 (ChartBridge only; built, not installed: its own independent review and install card first). The page is unchanged and works with any ChartBridge from 0.6.2; minChartBridge stays 0.6.2." },
     { "page": "1.71.0", "minChartBridge": "0.6.2", "note": "CHANGELOG ChartBridge 0.8.3 and chart 1.71.0: the calendar roll (ChartBridge, F5 when flat; the order path unchanged): NQ with MNQ and ES with MES roll in the weekend break from the Friday a week before expiry, held rolls loud and retried, a PC off at the roll starts on the new contract, a stale pin said, a roll block in Legion's feed. The page is unchanged." },

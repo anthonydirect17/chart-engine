@@ -56,6 +56,17 @@ try {
   check(m && m.sessions.some(s => s[1]), 'a session ChartBridge has no table for shows as missing (the fake lists one)');
   check(m && m.control, 'who is in control, from the delta table');
   check(m && m.cells > 0, 'where size traded, from the session table');
+  // Anthony 2026-12-17: on Windows the side column's scrollbar takes about 17 px, and the control table's right columns were
+  // cut off. Every row of it fits with a 20 px gutter taken from the side column.
+  const ctlFit = await page.evaluate(() => {
+    const side = document.querySelector('.fl-side'); if (!side) return null;
+    const was = side.style.paddingRight; side.style.paddingRight = '20px';
+    const rows = [...document.querySelectorAll('.fl-ctl')];
+    const over = rows.filter(r => r.scrollWidth > r.clientWidth + 1).length;
+    side.style.paddingRight = was;
+    return { rows: rows.length, over };
+  });
+  check(ctlFit && ctlFit.rows >= 7 && ctlFit.over === 0, 'who is in control fits beside a Windows scrollbar (' + JSON.stringify(ctlFit) + ')');
   const titles = await page.$$eval('.fl-side .fl-t', a => a.map(x => x.textContent));
   check(JSON.stringify(titles) === JSON.stringify(['Value migration', 'Who is in control', 'Naked POCs', 'Where size traded', '60 and 240 minute boxes']), 'the readouts in order: ' + titles.join(', '));
   const painted = await page.evaluate(() => {
