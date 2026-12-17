@@ -58,7 +58,8 @@
 .fl-move.dn { color: var(--ws-sell); }
 
 /* who is in control: the buying share of each window as a bar */
-.fl-ctl { display: grid; grid-template-columns: 74px minmax(24px, 1fr) 54px 54px 58px 34px; align-items: center; gap: 6px; }
+/* the bar gives up its width first (to none), so the numbers keep theirs beside a Windows scrollbar (Anthony 2026-12-17) */
+.fl-ctl { display: grid; grid-template-columns: 70px minmax(0, 1fr) 54px 54px 58px 34px; align-items: center; gap: 5px; }
 .fl-ctl-h span { color: var(--ws-muted); font: 600 10px var(--fl-cond); letter-spacing: .08em; text-transform: uppercase; text-align: right; }
 .fl-cbar { position: relative; height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--ws-sell) 55%, transparent); overflow: hidden; }
 .fl-cbar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--ws-buy); }
