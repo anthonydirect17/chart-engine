@@ -1010,6 +1010,25 @@ namespace NinjaTrader.NinjaScript.AddOns
                     saveDirty = true;
                 }
                 m.Pairs.AddRange(made);
+                // 0.9.2 (the review): an ATR or EMA trail whose fill's own bar finished before this fill came here (the trade that
+                // finishes it can come before the execution) never saw that bar's completion: its trail step for that bar runs now,
+                // once, by the same rule (TrailDue: only the trade's way, strictly on the stop's side of that bar's close); the move is
+                // sent at the next trade by MoveDue's rules (500 ms apart, never at or through the last trade). The ATR trail's best is
+                // the trades from the fill to that bar's end, as at the bar's completion.
+                EngBars ebT;
+                if ((s.AtrTrail > 0 || s.EmaTrail > 0) && !m.NoMoves && root != null && EngByRoot.TryGetValue(root, out ebT))
+                {
+                    EngAtr a = TrailMinutes(s) == 5 ? ebT.Atr5 : ebT.Atr1;
+                    if (a.Proven && a.DoneEnd > 0)
+                        foreach (MPair p in made)
+                        {
+                            if (p.Stop == null || !(a.DoneEnd > p.FillEt * 1000)) continue;
+                            double keep = p.TrailBest;
+                            if (s.AtrTrail > 0) { double b = ebT.BestBetween(p.FillEt, a.DoneEnd / 1000.0, m.Buy); p.TrailBest = double.IsNaN(b) ? p.Fill : b; }
+                            TrailDue(m, p, last, null, a);
+                            p.TrailBest = keep;
+                        }
+                }
                 // 1.42: its execution is of a session before a trade already seen on root (its fill handled after the open): that
                 // session's close has passed, so its bar trail ends now (the open's trade ended the others before this fill came).
                 // So does a guessed session before the latest trade's (the PC clock behind the feed): its execution may never come,
@@ -1391,6 +1410,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
             // the best price (highest for a buy) of the trades at or after et, NaN with none
             public double BestSince(double et, bool buy) { double b = double.NaN; foreach (double[] x in recentTrades) if (x[0] >= et && (double.IsNaN(b) || (buy ? x[1] > b : x[1] < b))) b = x[1]; return b; }
+            // 0.9.2 (the review): the best price of the trades at or after et and before to (a bar's end), NaN with none
+            public double BestBetween(double et, double to, bool buy) { double b = double.NaN; foreach (double[] x in recentTrades) if (x[0] >= et && x[0] < to && (double.IsNaN(b) || (buy ? x[1] > b : x[1] < b))) b = x[1]; return b; }
             private void Recent(double et, double price, List<long[]> fin)
             {
                 if (!KeepRecent) return;

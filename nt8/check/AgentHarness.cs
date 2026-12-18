@@ -6583,7 +6583,7 @@ public static partial class AgentHarness
     // ChartBridge's EMA trail as it runs it live (the engine's _trail at each bar's completion, then ChartBridge's own send rules:
     // 500 ms between moves, never at or through the last trade): "j:price" per stop move; loose and close count the bars whose EMA
     // was not the trade's way from the stop, and those whose EMA was but not strictly on the stop's side of the bar's close.
-    static List<string> ModelEma(long[] wall, double[] px, int fill, int end, int sg, RefBarsT b, double[] ema, double first, out int loose, out int close)
+    static List<string> ModelEma(long[] wall, double[] px, int fill, int end, int sg, RefBarsT b, double[] ema, double first, out int loose, out int close, int sendFrom = 0)   // sendFrom: no move before that trade (the review: legs placed late)
     {
         List<string> got = new List<string>();
         double stop = first, want = 0;
@@ -6599,7 +6599,7 @@ public static partial class AgentHarness
                 if (!tighter) loose++; else if (!beyond) close++;
                 if (tighter && beyond && (want == 0 || sg * (at - want) > 1e-9)) want = at;
             }
-            if (want != 0 && sg * (want - stop) > 1e-9 && wall[j] - lastMove >= 500 && (sg > 0 ? want < px[j] - 1e-9 : want > px[j] + 1e-9))
+            if (j >= sendFrom && want != 0 && sg * (want - stop) > 1e-9 && wall[j] - lastMove >= 500 && (sg > 0 ? want < px[j] - 1e-9 : want > px[j] + 1e-9))
             {
                 got.Add(j + ":" + want.ToString("0.##", CultureInfo.InvariantCulture));
                 stop = want; lastMove = wall[j];
@@ -7033,6 +7033,99 @@ public static partial class AgentHarness
             mnq.MasterInstrument.TickSize = 0.5;
             try { refused(1, 16, ",\"bandMidMinutes\":1", "go on a root with a 0.25 tick only", "a tick that is not 0.25"); }
             finally { mnq.MasterInstrument.TickSize = tickWas; }
+        });
+        // the review of 0.9.2: the trade that finishes the fill's own bar comes before the execution reaches ChartBridge (the legs
+        // are placed after it). As run, but trade fill + 1 (it finishes the fill's bar) is seen between the entry and its fill, the
+        // execution's own time the fill's trade's; the stop moves recorded from trade fill + 2.
+        Func<int, int, string, double, List<string>> runLate = (fill, end, strat, price) =>
+        {
+            List<string> got = new List<string>();
+            long now = 0;
+            NinjaTrader.Core.GeneralOptionsClass.Zone = ChartBridgeTime.Eastern;
+            ChartBridgeServer.ClockForHarness = () => new DateTime(1970, 1, 1).AddMilliseconds(now);
+            ChartBridgeOrders.StrategyClock = () => now;
+            ChartBridgeOrders.StrategyInline = true;
+            now = wall[0] - 7200000;
+            ChartBridgeOrders.NoteLast("MNQ", px[0], now / 1000.0, 1);
+            for (int j = 0; j <= fill; j++) { now = wall[j]; ChartBridgeOrders.NoteLast("MNQ", px[j], wall[j] / 1000.0, vol[j]); }
+            bool buy = strat.StartsWith("buy");
+            Order e;
+            string why = ChartBridgeOrders.PlaceAgentEntry("manrae", "{\"type\":\"order\",\"account\":\"SIM-E\",\"root\":\"MNQ\",\"side\":\"" + (buy ? "buy" : "sell") + "\",\"kind\":\"limit\",\"qty\":1,\"price\":" +
+                                                           px[fill].ToString("0.##", CultureInfo.InvariantCulture) + ",\"strategy\":{" + strat.Substring(strat.IndexOf(' ') + 1) + "}}", out e);
+            if (e == null) { got.Add("not placed: " + why); return got; }
+            now = wall[fill + 1];
+            ChartBridgeOrders.NoteLast("MNQ", px[fill + 1], wall[fill + 1] / 1000.0, vol[fill + 1]);   // finishes the fill's bar, before the execution
+            FieldInfo fu = typeof(ChartBridgeServer).GetField("execUtcMs", PS), fs = typeof(ChartBridgeServer).GetField("execUtcSet", PS);
+            DateTime utc = TimeZoneInfo.ConvertTimeToUtc(new DateTime(1970, 1, 1).AddMilliseconds(wall[fill]), ChartBridgeTime.Eastern);
+            fu.SetValue(null, (utc - new DateTime(1970, 1, 1)).TotalMilliseconds); fs.SetValue(null, true);
+            try { Fill(e, 1, price); } finally { fs.SetValue(null, false); }
+            Order sl = LegOf(sime, e, "stop", 1);
+            if (sl == null) { got.Add("no stop leg"); return got; }
+            Action<string, Order> prev = sime.OnCall;
+            sime.OnCall = (kind, o) => { if (kind == "change" && o.Name != null && o.Name.Contains(" stop ")) { o.StopPrice = o.StopPriceChanged; o.OrderState = OrderState.Working; Update(o); } else if (prev != null) prev(kind, o); };
+            try
+            {
+                for (int j = fill + 2; j < end; j++)
+                {
+                    now = wall[j];
+                    int k0 = sime.Calls.Count;
+                    ChartBridgeOrders.NoteLast("MNQ", px[j], wall[j] / 1000.0, vol[j]);
+                    foreach (string call in sime.Calls.Skip(k0))
+                    {
+                        Match mm = Regex.Match(call, "^change " + Regex.Escape(sl.Name) + " L[^ ]* S([0-9.]+) ");
+                        if (mm.Success) got.Add(j + ":" + Dn(mm.Groups[1].Value).ToString("0.##", CultureInfo.InvariantCulture));
+                    }
+                }
+            }
+            finally { sime.OnCall = prev; }
+            return got;
+        };
+        Part("0.9.2 (the review): the fill's own bar finished before its execution came: the EMA and ATR trails still take that bar's move, by the same rules", () =>
+        {
+            Func<int, bool> barEnds = j => b1.BarOf[j + 1] != b1.BarOf[j] && b1.BarOf[j + 2] == b1.BarOf[j + 1];   // trade j + 1 finishes j's bar, j + 2 finishes none
+            double[] e9 = RefEma(b1.Closes, 9);
+            int emaDone = 0, atrDone = 0;
+            foreach (int sg in new[] { 1, -1 })
+            {
+                // the EMA trail: the model's first move at fill + 1 (the fill's bar), late it goes at fill + 2, then the same
+                for (int j = 3000; j < n - 900 && emaDone < (sg > 0 ? 2 : 3); j++)
+                {
+                    if (!barEnds(j)) continue;
+                    int k0 = RefLast(b1.Ends, wall[j]), lo, cl;
+                    double first = RefTrailFirst(px[j], sg, k0 < 0 ? double.NaN : e9[k0]);
+                    List<string> normal = ModelEma(wall, px, j, j + 800, sg, b1, e9, first, out lo, out cl);
+                    if (normal.Count < 2 || normal[0].Split(':')[0] != (j + 1).ToString(CultureInfo.InvariantCulture)) continue;
+                    List<string> want = ModelEma(wall, px, j, j + 800, sg, b1, e9, first, out lo, out cl, j + 2);
+                    if (want.Count == 0 || want[0].Split(':')[0] != (j + 2).ToString(CultureInfo.InvariantCulture)) continue;
+                    fresh();
+                    List<string> got = runLate(j, j + 800, (sg > 0 ? "buy" : "sell") + " \"name\":\"agent manrae\",\"stop\":8,\"emaTrail\":1,\"emaLength\":9", px[j]);
+                    Check(string.Join(";", got) == string.Join(";", want), "EMA trail " + (sg > 0 ? "long" : "short") + " at trade " + j + ", the fill's bar finished by trade " + (j + 1) + " before the execution: that bar's move (" + normal[0] + ") goes at the next trade, then the same: got " + string.Join(";", got) + ", want " + string.Join(";", want));
+                    Settle(sime);
+                    emaDone++;
+                }
+                // the ATR trail (1 minute, x 2, its stop 20 points away): ChartBridge's own moves with the bar seen first, then late
+                for (int j = 3001; j < n - 900 && atrDone < (sg > 0 ? 2 : 3); j += 1)
+                {
+                    if (!barEnds(j)) continue;
+                    string stopAt = (px[j] - sg * 20).ToString("0.##", CultureInfo.InvariantCulture);
+                    string strat = (sg > 0 ? "buy" : "sell") + " \"name\":\"agent manrae\",\"stop\":80,\"stopAt\":" + stopAt + ",\"t1\":300,\"t1Share\":100,\"atrTrail\":1,\"atrMult\":2";
+                    fresh();
+                    List<string> normal = run(j, j + 800, strat, 1, px[j], null, null, 1);
+                    Settle(sime);
+                    if (normal.Count < 2 || normal[0].Split(':')[0] != (j + 1).ToString(CultureInfo.InvariantCulture) || wall[int.Parse(normal[1].Split(':')[0], CultureInfo.InvariantCulture)] - wall[j + 2] < 1000) { j += 200; continue; }
+                    string price0 = normal[0].Split(':')[1];
+                    if (sg > 0 ? !(Dn(price0) < px[j + 2]) : !(Dn(price0) > px[j + 2])) { j += 200; continue; }
+                    List<string> want = new List<string> { (j + 2) + ":" + price0 };
+                    want.AddRange(normal.Skip(1));
+                    fresh();
+                    List<string> got = runLate(j, j + 800, strat, px[j]);
+                    Check(string.Join(";", got) == string.Join(";", want), "ATR trail " + (sg > 0 ? "long" : "short") + " at trade " + j + ", the fill's bar finished by trade " + (j + 1) + " before the execution: that bar's move (" + normal[0] + ") goes at the next trade, then the same: got " + string.Join(";", got) + ", want " + string.Join(";", want));
+                    Settle(sime);
+                    atrDone++;
+                }
+            }
+            Check(emaDone == 3 && atrDone == 3, "the review: the cases ran: EMA " + emaDone + " of 3, ATR " + atrDone + " of 3");
+            ChartBridgeOrders.StrategyInline = false;
         });
         Part("0.9.2: the EMA trail through a feed drop: its stop kept, the bars rebuilt from NinjaTrader's history and checked, the bars it missed caught up, then the same moves", () =>
         {
