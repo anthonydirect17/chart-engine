@@ -1395,7 +1395,15 @@ namespace NinjaTrader.NinjaScript.AddOns
             public double AtrMult = double.NaN, FirstMinR = double.NaN, FirstCapR = double.NaN;
             public string AtrMultText, FirstMinRText, FirstCapRText, FirstLevels;
             public bool LevelPick { get { return FirstLevels != null || !double.IsNaN(FirstMinR) || !double.IsNaN(FirstCapR); } }
-            public bool Managed { get { return FirstTicks > 0 || BeTicks > 0 || PriceStop || RangeTicks > 0 || RangeBehind >= 0 || AtrMinutes > 0 || !double.IsNaN(AtrMult) || LevelPick; } }   // placed as an agent Order Strategy entry (" mx")
+            // 0.9.2 (Anthony 2026-12-18, "Teach ChartBridge exits"), each as Bot-Lab's engine runs it: TargetLevels (the prior day's
+            // candidates, as FirstLevels), TargetSession (which of the session's own levels count; null: all six), TargetMinR and
+            // TargetCapR, the whole target at the nearest level, picked at each fill; BandMinutes (1 or 5, 0: none), the one target at
+            // the middle Bollinger band of those bars at each fill; EmaMinutes (1 or 5, 0: none) and EmaLength, the EMA trail.
+            public string TargetLevels, TargetSession, TargetMinRText, TargetCapRText;
+            public double TargetMinR = double.NaN, TargetCapR = double.NaN;
+            public int BandMinutes, EmaMinutes, EmaLength;
+            public bool LevelTarget { get { return TargetLevels != null || TargetSession != null || !double.IsNaN(TargetMinR) || !double.IsNaN(TargetCapR); } }
+            public bool Managed { get { return FirstTicks > 0 || BeTicks > 0 || PriceStop || RangeTicks > 0 || RangeBehind >= 0 || AtrMinutes > 0 || !double.IsNaN(AtrMult) || LevelPick || LevelTarget || BandMinutes > 0 || EmaMinutes > 0 || EmaLength > 0; } }   // placed as an agent Order Strategy entry (" mx")
         }
 
         private class Proposal
@@ -3756,7 +3764,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             { "agentHello", new[] { "type", "name", "build", "contract" } },   // 0.9.0: contract, the lane contracts the runner speaks (lane/1)
             { "beat", new[] { "type" } },
             { "subscribe", new[] { "type", "root", "days", "tickHours", "sub" } },
-            { "plan", new[] { "type", "id", "root", "side", "kind", "price", "limitPrice", "qty", "stopTicks", "targetTicks", "expireSec", "riskDollars", "setup", "reason", "confidence", "seatsRev", "sizes", "dayStopDollars", "dayLossDollars", "firstTicks", "firstQty", "secondTicks", "secondQty", "beTicks", "timeStopSec", "stopPrice", "targetR", "firstR", "secondR", "beR", "rangeTicks", "rangeBehind", "atrBarMinutes", "atrMult", "firstLevels", "firstMinR", "firstCapR" } },   // 0.6.0: seatsRev, sizes; 0.7.0: the managed exits, the time stop and the stop at a price
+            { "plan", new[] { "type", "id", "root", "side", "kind", "price", "limitPrice", "qty", "stopTicks", "targetTicks", "expireSec", "riskDollars", "setup", "reason", "confidence", "seatsRev", "sizes", "dayStopDollars", "dayLossDollars", "firstTicks", "firstQty", "secondTicks", "secondQty", "beTicks", "timeStopSec", "stopPrice", "targetR", "firstR", "secondR", "beR", "rangeTicks", "rangeBehind", "atrBarMinutes", "atrMult", "firstLevels", "firstMinR", "firstCapR", "targetLevels", "targetSession", "targetMinR", "targetCapR", "bandMidMinutes", "emaTrailMinutes", "emaTrailLength" } },   // 0.6.0: seatsRev, sizes; 0.7.0: the managed exits, the time stop and the stop at a price; 0.9.2: three more of the engine's exits
             { "skip", new[] { "type", "id", "setup", "reason" } },
             { "withdraw", new[] { "type", "id", "reason" } },
             { "note", new[] { "type", "kind", "text" } },
@@ -4078,6 +4086,35 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (fl != null && FirstLevelsRx.IsMatch(fl)) p.FirstLevels = fl;
                 else if (p.BadManaged == null) p.BadManaged = "firstLevels must be up to ten prices joined by ; (the prior day's levels, \"\" for none)";
             }
+            // 0.9.2: the whole target at the nearest level, the middle band target and the EMA trail, each optional
+            foreach (string k in new[] { "targetMinR", "targetCapR" })
+            {
+                if (!d.ContainsKey(k)) continue;
+                if (Number(d, k, out x, out raw) != 1 || double.IsInfinity(x) || x > 100 || (k == "targetMinR" ? x < 0 : !(x > 0)))
+                {
+                    if (p.BadManaged == null) p.BadManaged = k + (k == "targetMinR" ? " must be a number from 0 to 100 (R)" : " must be a number above 0 and at most 100 (R)");
+                    continue;
+                }
+                if (k == "targetMinR") { p.TargetMinR = x; p.TargetMinRText = raw; } else { p.TargetCapR = x; p.TargetCapRText = raw; }
+            }
+            if (d.ContainsKey("targetLevels"))
+            {
+                string tl = S(d, "targetLevels");
+                if (tl != null && FirstLevelsRx.IsMatch(tl)) p.TargetLevels = tl;
+                else if (p.BadManaged == null) p.BadManaged = "targetLevels must be up to ten prices joined by ; (the prior day's levels, \"\" for none)";
+            }
+            if (d.ContainsKey("targetSession"))
+            {
+                string ts = S(d, "targetSession");
+                if (ts != null && SessionLevelsRx.IsMatch(ts)) p.TargetSession = ts;
+                else if (p.BadManaged == null) p.BadManaged = "targetSession must be names joined by ; from ONH, ONL, IBH, IBL, VWAP and dPOC (\"\" for none; leave it out for all six)";
+            }
+            foreach (string k in new[] { "bandMidMinutes", "emaTrailMinutes", "emaTrailLength" })
+            {
+                if (!d.ContainsKey(k)) continue;
+                if (Whole(d, k, out w) != 1 || w < 1) { if (p.BadManaged == null) p.BadManaged = k + " must be a whole number of 1 or more (leave it out for none)"; continue; }
+                if (k == "bandMidMinutes") p.BandMinutes = w; else if (k == "emaTrailMinutes") p.EmaMinutes = w; else p.EmaLength = w;
+            }
             // 0.6.0: sizes "5,3,4" (whole numbers in seat order) and seatsRev (a whole number)
             if (d.ContainsKey("sizes"))
             {
@@ -4118,6 +4155,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         }
         private static readonly Regex SizesRx = new Regex("^(?:0|[1-9][0-9]{0,5})(?:,(?:0|[1-9][0-9]{0,5})){0,63}$");
         private static readonly Regex FirstLevelsRx = new Regex("^([0-9]{1,9}(\\.[0-9]{1,10}){0,1}(;[0-9]{1,9}(\\.[0-9]{1,10}){0,1}){0,9}){0,1}$");   // 0.7.0: as ChartBridgeOrders reads t1Prior
+        private static readonly Regex SessionLevelsRx = new Regex("^((ONH|ONL|IBH|IBL|VWAP|dPOC)(;(ONH|ONL|IBH|IBL|VWAP|dPOC)){0,5}){0,1}$");   // 0.9.2: as ChartBridgeOrders reads t1Session
 
         private void OnPlan(Dictionary<string, Val> d)
         {
@@ -4177,6 +4215,9 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (p.LevelPick) t += " first at the nearest level (at least " + (p.FirstMinRText ?? "?") + "R, else " + (p.FirstCapRText ?? "?") + "R; prior levels " + (p.FirstLevels ?? "?") + ")";   // 0.7.0, the live pieces 4
             if (p.RangeTicks > 0) t += " Range " + p.RangeTicks + " trail " + p.RangeBehind + " behind";
             if (p.AtrMinutes > 0) t += " ATR trail " + (p.AtrMultText ?? "?") + " x ATR(14) of " + p.AtrMinutes + " minute bars";
+            if (p.LevelTarget) t += " target at the nearest level (at least " + (p.TargetMinRText ?? "?") + "R, else " + (p.TargetCapRText ?? "?") + "R; prior levels " + (p.TargetLevels ?? "?") + "; session levels " + (p.TargetSession == null ? "all six" : p.TargetSession.Length == 0 ? "none" : p.TargetSession) + ")";   // 0.9.2
+            if (p.BandMinutes > 0) t += " target at the middle band of " + p.BandMinutes + " minute bars";
+            if (p.EmaMinutes > 0 || p.EmaLength > 0) t += " EMA trail " + p.EmaLength + " EMA of " + p.EmaMinutes + " minute bars";
             return t;
         }
 
@@ -4468,6 +4509,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
             string four = PiecesFourProblem(p, split);
             if (four != null) return four;
+            string five = PiecesFiveProblem(p, split);   // 0.9.2
+            if (five != null) return five;
             if (p.Managed && !ChartBridgeOrders.AgentStrategiesOn) return "managed exits need Order Strategies on (strategies = on in config.txt)";
             if (maxBracket > 0 && (p.FirstTicks > maxBracket || p.SecondTicks > maxBracket || p.BeTicks > maxBracket)) return "firstTicks, secondTicks and beTicks must be at most " + maxBracket + " (maxBracketTicks in config.txt)";
             if (p.TimeStopSec > 0 && (p.TimeStopSec < ChartBridgeAgents.TimeStopMinSec || p.TimeStopSec > ChartBridgeAgents.TimeStopMaxSec))
@@ -4527,6 +4570,61 @@ namespace NinjaTrader.NinjaScript.AddOns
             return null;
         }
 
+        // 0.9.2 (Anthony 2026-12-18, "Teach ChartBridge exits"): part of check 4, after the live pieces 4. Each exit only as Bot-Lab's
+        // engine runs it, refused in one plain sentence otherwise:
+        //  - the whole target at the nearest level (level_target E6, named_target): targetLevels, targetMinR and targetCapR together
+        //    (targetSession with them, left out: all six of the session's own levels); the plan's one target (no split, no targetR, no
+        //    firstLevels, targetTicks its planned distance); the session's own levels it reads held, as for firstLevels;
+        //  - the middle band target (the Bollinger fade's band_mid): bandMidMinutes 1 or 5; the plan's one target (no split, no
+        //    targetR, no level fields, targetTicks its planned distance); that size's session bars held;
+        //  - the EMA trail (trail_stop, trail_ema): emaTrailMinutes 1 or 5 with emaTrailLength 2 to 200; alone (no split, no beTicks,
+        //    no Range or ATR trail, no target: targetTicks 0 under the trader's own No target rule, no stopPrice: it places its own
+        //    first stop); that size's session bars held.
+        // A stop-limit (ManagedProblem) and Order Strategies off (Checks) are refused for every managed exit.
+        private string PiecesFiveProblem(Plan p, bool split)
+        {
+            bool lt = p.LevelTarget, band = p.BandMinutes > 0, ema = p.EmaMinutes > 0 || p.EmaLength > 0;
+            if (!lt && !band && !ema) return null;
+            string root = (p.Root ?? "").ToUpperInvariant();
+            Instrument ti = ChartBridgeServer.ServedInstrumentFor(root);
+            if (ti == null || ti.MasterInstrument == null || Math.Abs(ti.MasterInstrument.TickSize - 0.25) > 1e-12)
+                return "the whole target at the nearest level, the middle band target and the EMA trail go on a root with a 0.25 tick only (the engine's bars and levels are built on it)";
+            if (lt)
+            {
+                if (p.TargetLevels == null || double.IsNaN(p.TargetMinR) || double.IsNaN(p.TargetCapR)) return "targetLevels, targetMinR and targetCapR go together (the whole target at the nearest level; targetSession goes with them)";
+                if (split) return "the whole target at the nearest level goes on a plan without a split (no firstTicks or firstQty)";
+                if (p.TargetRText != null) return "targetR and the whole target at the nearest level are refused together: one target";
+                if (p.LevelPick) return "firstLevels and targetLevels are refused together: one target at the nearest level";
+                if (band) return "bandMidMinutes and targetLevels are refused together: one target";
+                if (p.TargetTicks < 1) return "the whole target at the nearest level needs targetTicks, its planned distance (a plan with no target has no target to pick)";
+                if ((p.TargetSession == null || p.TargetSession.Length > 0) && !ChartBridgeOrders.EngSessionProven(root, 1))
+                    return "the whole target at the nearest level needs the session's own levels for " + root + " (" + (p.TargetSession == null ? "VWAP, the developing POC, the overnight and the initial balance" : p.TargetSession.Replace(";", ", ")) + ") from the session's first trade: ChartBridge did not see this session open and every trade since (it started, restarted or lost the feed after 18:00 New York)" + FillSaid(root);
+            }
+            if (band)
+            {
+                if (p.BandMinutes != 1 && p.BandMinutes != 5) return "bandMidMinutes must be 1 or 5";
+                if (split) return "the middle band target goes on a plan without a split (no firstTicks or firstQty)";
+                if (p.TargetRText != null) return "targetR and the middle band target are refused together: one target";
+                if (p.LevelPick) return "firstLevels and bandMidMinutes are refused together: one target";
+                if (p.TargetTicks < 1) return "the middle band target needs targetTicks, its planned distance (a plan with no target has no target to place)";
+                if (!ChartBridgeOrders.EngSessionProven(root, p.BandMinutes))
+                    return "the middle band target needs the session's own " + p.BandMinutes + " minute bars for " + root + " from the session's first trade: ChartBridge did not see this session open and every trade since (it started, restarted or lost the feed after 18:00 New York)" + FillSaid(root);
+            }
+            if (ema)
+            {
+                if (p.EmaMinutes < 1 || p.EmaLength < 1) return "emaTrailMinutes and emaTrailLength go together (the EMA trail)";
+                if (p.EmaMinutes != 1 && p.EmaMinutes != 5) return "emaTrailMinutes must be 1 or 5";
+                if (p.EmaLength < ChartBridgeOrders.EmaLenMin || p.EmaLength > ChartBridgeOrders.EmaLenMax) return "emaTrailLength must be a whole number of bars from " + ChartBridgeOrders.EmaLenMin + " to " + ChartBridgeOrders.EmaLenMax;
+                bool range = p.RangeTicks > 0 || p.RangeBehind >= 0, atr = p.AtrMinutes > 0 || !double.IsNaN(p.AtrMult);
+                if (split || p.BeTicks > 0 || range || atr) return "the EMA trail goes alone: no split, no beTicks and no Range or ATR trail on the same plan";
+                if (p.TargetTicks > 0 || lt || band || p.LevelPick) return "the EMA trail has no target: targetTicks must be 0 (the trader's own No target rule) and no target field goes with it";
+                if (p.PriceStop) return "stopPrice and the EMA trail are refused together: the EMA trail places its own first stop at the fill";
+                if (!ChartBridgeOrders.EngSessionProven(root, p.EmaMinutes))
+                    return "the EMA trail needs the session's own " + p.EmaMinutes + " minute bars for " + root + " from the session's first trade: ChartBridge did not see this session open and every trade since (it started, restarted or lost the feed after 18:00 New York)" + FillSaid(root);
+            }
+            return null;
+        }
+
         // 0.7.0: what the backfill of the engine's own bars is doing for the root, for a refusal ("; NinjaTrader's history: ...").
         private static string FillSaid(string root) { string s = ChartBridgeOrders.EngFillState(root); return s == null ? "" : "; its rebuild from NinjaTrader's history: " + s; }
 
@@ -4557,10 +4655,17 @@ namespace NinjaTrader.NinjaScript.AddOns
             else
             {
                 if (p.TargetTicks > 0) b.Append(",\"t1\":").Append(p.TargetTicks).Append(",\"t1Share\":100").Append(RText("t1R", p.TargetRText));
+                if (p.LevelTarget)   // 0.9.2: the whole target at the nearest level, by the first target's rule on one target alone
+                {
+                    b.Append(",\"t1MinR\":").Append(p.TargetMinRText).Append(",\"t1CapR\":").Append(p.TargetCapRText).Append(",\"t1Prior\":").Append(CbJson.Str(p.TargetLevels));
+                    if (p.TargetSession != null) b.Append(",\"t1Session\":").Append(CbJson.Str(p.TargetSession));
+                }
+                if (p.BandMinutes > 0) b.Append(",\"t1Band\":").Append(p.BandMinutes);   // 0.9.2
                 if (p.BeTicks > 0) b.Append(",\"beAfter\":").Append(p.BeTicks).Append(",\"bePlus\":0").Append(RText("beR", p.BeRText));   // 0.7.0: none with a stop at a price alone
             }
             if (p.RangeTicks > 0) b.Append(",\"rangeTrail\":").Append(p.RangeTicks).Append(",\"rangeBehind\":").Append(p.RangeBehind);   // 0.7.0, pieces 4
             if (p.AtrMinutes > 0) b.Append(",\"atrTrail\":").Append(p.AtrMinutes).Append(",\"atrMult\":").Append(p.AtrMultText);
+            if (p.EmaMinutes > 0) b.Append(",\"emaTrail\":").Append(p.EmaMinutes).Append(",\"emaLength\":").Append(p.EmaLength);   // 0.9.2
             return b.Append("}}").ToString();
         }
 
@@ -6516,6 +6621,14 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (p.RangeTicks > 0) b.Append(",\"rangeTicks\":").Append(p.RangeTicks).Append(",\"rangeBehind\":").Append(p.RangeBehind);   // 0.7.0, pieces 4
             if (p.AtrMinutes > 0) b.Append(",\"atrBarMinutes\":").Append(p.AtrMinutes).Append(",\"atrMult\":").Append(p.AtrMultText ?? "null");
             if (p.LevelPick) b.Append(",\"firstLevels\":").Append(Str(p.FirstLevels)).Append(",\"firstMinR\":").Append(p.FirstMinRText ?? "null").Append(",\"firstCapR\":").Append(p.FirstCapRText ?? "null");
+            if (p.LevelTarget)   // 0.9.2
+            {
+                b.Append(",\"targetLevels\":").Append(Str(p.TargetLevels));
+                if (p.TargetSession != null) b.Append(",\"targetSession\":").Append(Str(p.TargetSession));
+                b.Append(",\"targetMinR\":").Append(p.TargetMinRText ?? "null").Append(",\"targetCapR\":").Append(p.TargetCapRText ?? "null");
+            }
+            if (p.BandMinutes > 0) b.Append(",\"bandMidMinutes\":").Append(p.BandMinutes);
+            if (p.EmaMinutes > 0 || p.EmaLength > 0) b.Append(",\"emaTrailMinutes\":").Append(p.EmaMinutes).Append(",\"emaTrailLength\":").Append(p.EmaLength);
             return b.ToString();
         }
 
