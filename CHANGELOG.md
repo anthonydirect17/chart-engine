@@ -6,10 +6,13 @@ Anthony 2026-12-18, "Teach ChartBridge exits": of the builds the pyramid cannot 
 not run. ChartBridge 0.9.2 runs three more of Bot-Lab's backtest engine exits on an agent's plan, each as the engine runs it
 (`teststudio/engine.py`, `leveltarget.py`, `barindicators.py`) on the session's own bars and levels ChartBridge already builds
 for the live pieces 4. It is BUILT, NOT INSTALLED, built on 0.9.1 (itself not installed): it goes to the independent review of
-the batch with Bot-Lab's side and to the install card (by hand on each trading PC while flat). Money and orders: every change is
-in the agent channel's plan checks and the Order Strategy machinery; `ChartBridgeOrders.cs` and every other add-on file but
-`ChartBridge.cs` (its version) is the 0.9.1 file byte for byte (`test/nt8-record.test.js`). The page is unchanged:
-`live/COMPAT.json` `minChartBridge` stays 0.6.2.
+the batch with Bot-Lab's side and to the install card (by hand on each trading PC while flat). Money and orders, said plainly:
+`ChartBridgeOrders.cs` is the 0.9.1 file byte for byte, and so is every other add-on file but `ChartBridge.cs` (its version line),
+`ChartBridgeAgents.cs` (the plan fields and their checks) and `ChartBridgeStrategies.cs` (`test/nt8-record.test.js`).
+`ChartBridgeStrategies.cs` is the same `ChartBridgeOrders` partial class, the Order Strategy machinery: it changes how an order
+is placed only when a plan sets one of the new fields, in two places: the EMA trail's first stop price, and a stop with no
+target when the middle band is not a tick beyond the fill. Its one change for every trail is the catch-up below (item 4). The
+page is unchanged: `live/COMPAT.json` `minChartBridge` stays 0.6.2.
 
 1. **The whole target at the nearest level** (`level_target` E6, `named_target`): `targetLevels` (up to ten prior-day prices),
    `targetSession` (which of ONH, ONL, IBH, IBL, VWAP and dPOC count; left out: all six), `targetMinR`, `targetCapR`. The plan's
@@ -24,6 +27,12 @@ in the agent channel's plan checks and the Order Strategy machinery; `ChartBridg
    the wrong side: exactly 8 ticks); then at each later bar's completion the stop to that bar's EMA, only the trade's way and
    strictly on the stop's side of the bar's close, 500 ms between moves as the other trails. No target, alone. Kept in
    `managed.txt` through a restart; after a feed drop the rebuild's catch-up replays the bars it missed, as the ATR trail.
+4. **A trail's first bar when the execution comes late** (the independent review): the trade that finishes the fill's own bar
+   can reach ChartBridge before the execution does, so the ATR or EMA trail never saw that bar's completion and missed the move
+   the engine makes at its end. Now, when the legs are placed and the last finished bar of the trail's size ended after the
+   fill, that bar's trail step runs once for the new legs by the same rule (the ATR trail's best from the fill to that bar's
+   end), and the move goes at the next trade by the usual rules (500 ms apart, never at or through the last trade). This fixes
+   the 0.7.0 ATR trail too.
 
 Each refused in one plain sentence at check 4 (with a split, `targetR`, the other target fields, a stop-limit, a plan with no
 target for the two targets, `stopPrice` for the EMA trail, Order Strategies off, a tick that is not 0.25), and by name while the

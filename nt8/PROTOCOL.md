@@ -4904,7 +4904,12 @@ rebuild's state after it, as the ATR trail.
 The order strategy carries them as an agent's keys, refused from the page and kept in `managed.txt`: `t1MinR`, `t1CapR` and
 `t1Prior` on one target alone (`t1` at `t1Share` 100, no `firstBe`) with `t1Session` (the session's levels it reads, left out:
 all six); `t1Band` (1 or 5) on one target alone; `emaTrail` (1 or 5) and `emaLength` (2 to 200), with no target, no split, no
-break-even, no other trail and no `stopAt`. After a restart each is read back from `managed.txt` and its legs are matched as the
+break-even, no other trail and no `stopAt`. The EMA trail's first stop has no cap against the plan's `stopTicks`: a stop entry
+that fills far beyond the EMA gets its stop at the EMA however far (as the engine, which sizes on the plan and flags the trade
+over the limit). When the trade that finishes the fill's own bar reaches ChartBridge before the execution (the independent
+review), the ATR or EMA trail would never see that bar finish: so when the legs are placed and the last finished bar of the
+trail's size ended after the fill, that bar's trail step runs once for them by the same rule (the ATR trail's best from the fill
+to that bar's end), its move sent at the next trade by the usual rules; this holds for the 0.7.0 ATR trail too. After a restart each is read back from `managed.txt` and its legs are matched as the
 first target's (the picked target is not checked against a distance); the EMA trail moves again at the next bar ChartBridge
 holds, and after a feed drop it waits for the rebuild from NinjaTrader's history, whose catch-up replays the bars it missed by
 the same rule (as the ATR trail), the stop kept meanwhile ("the bars its EMA trail reads are lost"). If the session's bars are
