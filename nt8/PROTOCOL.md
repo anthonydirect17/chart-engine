@@ -3544,7 +3544,7 @@ not even the window. A change is saved, logged and sent to the agent in a new `w
 | `agentHello` | `name` (1 to 40), `build` (1 to 40) | first message |
 | `beat` | none | |
 | `subscribe` | `root`, `days`, `tickHours`, `sub` (as the page's) | answered as for a page: `history`, `ticks`, `ready`, then live `tick` for that root (the agent gets live `tick` for every served root anyway) |
-| `plan` | `id` (1 to 40, unique per agent per trading day), `root`, `side` (`buy`/`sell`), `kind` (`limit`/`stopLimit`; 0.6.18 `market`, 0.7.0 `stop`, each by the trader's rules), `price`, `limitPrice` (stopLimit only, and then required), `qty`, `stopTicks`, `targetTicks`, `expireSec`, `riskDollars`, `setup` (1 to 40), `reason` (1 to 200), `confidence` (0 to 1); 0.6.0: `seatsRev` and `sizes` ("Group trading (0.6.0)"); 0.6.19: `dayStopDollars` (optional: "The day's profit stop (0.6.19)"), `dayLossDollars` (optional: "The day's loss stop (0.6.22)"); 0.7.0: `firstTicks`, `firstQty`, `secondTicks`, `secondQty`, `beTicks`, `timeStopSec`, `stopPrice`, `targetR`, `firstR`, `secondR`, `beR`, and the live pieces 4: `rangeTicks`, `rangeBehind`, `atrBarMinutes`, `atrMult`, `firstLevels`, `firstMinR`, `firstCapR` (each optional: "Plan fields for the spec runner (0.7.0)") | one entry plan; checked, then by mode: logged, proposed or placed |
+| `plan` | `id` (1 to 40, unique per agent per trading day), `root`, `side` (`buy`/`sell`), `kind` (`limit`/`stopLimit`; 0.6.18 `market`, 0.7.0 `stop`, each by the trader's rules), `price`, `limitPrice` (stopLimit only, and then required), `qty`, `stopTicks`, `targetTicks`, `expireSec`, `riskDollars`, `setup` (1 to 40), `reason` (1 to 200), `confidence` (0 to 1); 0.6.0: `seatsRev` and `sizes` ("Group trading (0.6.0)"); 0.6.19: `dayStopDollars` (optional: "The day's profit stop (0.6.19)"), `dayLossDollars` (optional: "The day's loss stop (0.6.22)"); 0.7.0: `firstTicks`, `firstQty`, `secondTicks`, `secondQty`, `beTicks`, `timeStopSec`, `stopPrice`, `targetR`, `firstR`, `secondR`, `beR`, and the live pieces 4: `rangeTicks`, `rangeBehind`, `atrBarMinutes`, `atrMult`, `firstLevels`, `firstMinR`, `firstCapR` (each optional: "Plan fields for the spec runner (0.7.0)"); 0.9.2: `targetLevels`, `targetSession`, `targetMinR`, `targetCapR`, `bandMidMinutes`, `emaTrailMinutes`, `emaTrailLength` (each optional: "Plan fields for the spec runner (0.7.0)", its 0.9.2 part) | one entry plan; checked, then by mode: logged, proposed or placed |
 | `skip` | `id`, `setup` (optional), `reason` | a decision not to trade; logged and shown |
 | `withdraw` | `id`, `reason` | expires an open proposal, cancels an unfilled entry |
 | `note` | `kind` (`look`, `thinking`, `lesson`, `notebook`, `status`), `text` (1 to 1,000) | display only, never the order path; the last 200 per agent are kept for pages that sign in later |
@@ -4864,6 +4864,65 @@ mid-trail with the history equal and with a trade a tick off, a start part way (
 its times -4 to +106 ms off the live feed's, and a live trade missed in the first overlap: refused with a warning, then held on
 a fresh overlap), a nearest-level target placed at a fill, and a restBare split read back after a
 restart; and, made up in the harness itself, a Range trail whose catch-up must not take a bar finished before its arm.
+
+**0.9.2: three more of the engine's exits** (Anthony 2026-12-18, "Teach ChartBridge exits"). Three more optional plan fields,
+each run as Bot-Lab's engine runs it (`teststudio/engine.py` THE BRACKET, TRAILING STOP and THE BOLLINGER FADE,
+`teststudio/leveltarget.py`, `teststudio/barindicators.py`), on the same bars and levels as the live pieces 4 (the session's own
+1 and 5 minute bars from 18:00, the VWAP, the developing POC, the overnight high and low from 09:30 and the initial balance from
+10:30). A runner sends them only to ChartBridge 0.9.2 or later (`welcome.version`); an older one refuses each as an unknown key.
+
+| Field | Meaning |
+|---|---|
+| `targetLevels`, `targetSession`, `targetMinR`, `targetCapR` | the whole target at the nearest level (`level_target` E6 and `named_target`): the plan's one target (no split, no `targetR`), picked at each fill by the first target's rule above (`leveltarget._pick`): of the candidate levels known at the fill's trade, each strictly beyond the fill, its target 2 ticks in front of it on the tick (a long: the level less 2 ticks, rounded down; a short: plus 2 ticks, rounded up), counted when more than 1 tick and at least `targetMinR` R beyond the fill; the nearest by the level's own price when nearer than `targetCapR` R, else `targetCapR` R from the fill (to the tick beyond, as `targetR`). R is the fill's distance to `stopPrice`, or `stopTicks` without one (at least one tick). The candidates: `targetLevels`, up to ten prior-day prices joined by `;` (`""` for none), and the session's own levels `targetSession` names, joined by `;` from `ONH`, `ONL`, `IBH`, `IBL`, `VWAP`, `dPOC` (`""` for none; left out: all six, as `firstLevels` reads them). E6 sends the prior day's PDH, PDL, PD VAH, PD VAL and PD POC and leaves `targetSession` out; a named level sends that level only (a prior-day one as the one price in `targetLevels` with `targetSession` `""`, a session one as `targetLevels` `""` and `targetSession` that name). A level not known at the fill gives the cap. `targetTicks` stays the planned distance every check reads |
+| `bandMidMinutes` | the middle band target (the Bollinger fade's `band_mid`), 1 or 5: the plan's one target (no split, no `targetR`), at each fill the Bollinger middle (the simple average of the last 20 closes, chart-engine's `bandsAt`) of the session's bars of that size at the last bar ended by the fill's trade (never the bar the fill's trade is in), rounded to the tick a half up (`botlab/levels.py` `round_to`); there when at least one tick beyond the fill. Else, and while it is not known (fewer than 20 bars of that size this session), the fill keeps its stop and no target (out by its stop or the flat), said once in NinjaTrader's Output window. `targetTicks` stays the planned distance |
+| `emaTrailMinutes`, `emaTrailLength` | the EMA trail (`trail_stop`, the pullback setup's `trail_ema`), bars of 1 or 5 minutes, an EMA of 2 to 200 bars (chart-engine's `emaAt`: seeded at the Nth bar with the simple average of the first N closes, then prev + (close - prev) x 2 / (N + 1), on the session's own bars from 18:00; not known before its Nth bar ended). The first stop at each fill: the EMA at the last bar of that size ended by the fill's trade, to the tick away from the trade (down for a long, up for a short), but never nearer the fill than 8 ticks (`TRAIL_MIN_TICKS`): a long's stop the lower of the two, a short's the higher; an EMA not known, or on the wrong side, gives exactly 8 ticks. Then at the first trade of each later bar of its size (the bar before is complete), the stop to that bar's EMA, rounded the same way, only the trade's way (never loosened) and strictly on the stop's side of that bar's close; else it stays. No target (`targetTicks` 0, under the trader's own No target rule); alone (no split, no `beTicks`, no Range or ATR trail, no `stopPrice`: it places its own first stop). The moves keep ChartBridge's 500 ms between stop moves and never go at or through the last trade, as the Range and ATR trails |
+
+The bars ended by a fill's trade: the completed bars of that size whose end is at or before the fill's time (its execution's
+own, else the root's last trade's), and the bar still forming when its end is at or before that time too (every trade of it came
+before the fill's; the trade that completes it has not come yet). Refused in one plain sentence at check 4: "targetLevels,
+targetMinR and targetCapR go together (the whole target at the nearest level; targetSession goes with them)", "targetLevels must
+be up to ten prices joined by ; ...", "targetSession must be names joined by ; from ONH, ONL, IBH, IBL, VWAP and dPOC ...",
+"targetMinR must be a number from 0 to 100 (R)", "targetCapR must be a number above 0 and at most 100 (R)", "the whole target at
+the nearest level goes on a plan without a split (no firstTicks or firstQty)", "targetR and the whole target at the nearest level
+are refused together: one target", "firstLevels and targetLevels are refused together: one target at the nearest level",
+"bandMidMinutes and targetLevels are refused together: one target", "the whole target at the nearest level needs targetTicks, its
+planned distance (a plan with no target has no target to pick)", "bandMidMinutes must be 1 or 5", "the middle band target goes on
+a plan without a split (no firstTicks or firstQty)", "targetR and the middle band target are refused together: one target",
+"firstLevels and bandMidMinutes are refused together: one target", "the middle band target needs targetTicks, its planned
+distance (a plan with no target has no target to place)", "emaTrailMinutes and emaTrailLength go together (the EMA trail)",
+"emaTrailMinutes must be 1 or 5", "emaTrailLength must be a whole number of bars from 2 to 200", "the EMA trail goes alone: no
+split, no beTicks and no Range or ATR trail on the same plan", "the EMA trail has no target: targetTicks must be 0 (the trader's
+own No target rule) and no target field goes with it", "stopPrice and the EMA trail are refused together: the EMA trail places
+its own first stop at the fill", "the whole target at the nearest level, the middle band target and the EMA trail go on a root
+with a 0.25 tick only (...)", never on a stop-limit, and Order Strategies off. And by name while the bars are not held: "the
+whole target at the nearest level needs the session's own levels for <root> (<the levels>) from the session's first trade:
+ChartBridge did not see this session open and every trade since (...)" (not with `targetSession` `""`, which reads the prior
+day's levels only), "the middle band target needs the session's own <n> minute bars for <root> from the session's first trade:
+...", "the EMA trail needs the session's own <n> minute bars for <root> from the session's first trade: ...", each with the
+rebuild's state after it, as the ATR trail.
+
+The order strategy carries them as an agent's keys, refused from the page and kept in `managed.txt`: `t1MinR`, `t1CapR` and
+`t1Prior` on one target alone (`t1` at `t1Share` 100, no `firstBe`) with `t1Session` (the session's levels it reads, left out:
+all six); `t1Band` (1 or 5) on one target alone; `emaTrail` (1 or 5) and `emaLength` (2 to 200), with no target, no split, no
+break-even, no other trail and no `stopAt`. The EMA trail's first stop has no cap against the plan's `stopTicks`: a stop entry
+that fills far beyond the EMA gets its stop at the EMA however far (as the engine, which sizes on the plan and flags the trade
+over the limit). When the trade that finishes the fill's own bar reaches ChartBridge before the execution (the independent
+review), the ATR or EMA trail would never see that bar finish: so when the legs are placed and the last finished bar of the
+trail's size ended after the fill, that bar's trail step runs once for them by the same rule (the ATR trail's best from the fill
+to that bar's end), its move sent at the next trade by the usual rules; this holds for the 0.7.0 ATR trail too. After a restart each is read back from `managed.txt` and its legs are matched as the
+first target's (the picked target is not checked against a distance); the EMA trail moves again at the next bar ChartBridge
+holds, and after a feed drop it waits for the rebuild from NinjaTrader's history, whose catch-up replays the bars it missed by
+the same rule (as the ATR trail), the stop kept meanwhile ("the bars its EMA trail reads are lost"). If the session's bars are
+not ChartBridge's own at a fill (a drop or a restart since the open), the EMA trail's first stop is 8 ticks from the fill and the
+middle band gives no target, each said; a nearest level that reads session levels is picked from the prior day's alone, with
+an alarm, as the first target. Proved in `check/AgentHarness.cs` (`PiecesFive`) against the engine's rules ported there a
+second time on their own (the time bars, the EMA, the middle band, `_pick`, `_trail_first`, `_trail`): every EMA (2, 9, 20, 50,
+200) and middle band of the 1 and 5 minute bars of `check/engine-cases.txt`'s tape to the last bit, before and after each
+trade; the first stop (the 8 tick floor, an EMA on the wrong side, one not known yet) and every stop move of long and short
+trails through the order path (bars whose EMA would loosen the stop, and bars whose EMA is not strictly on the stop's side of
+their close, never sent); the middle band at the fill (a tick beyond, not a tick beyond, not known); the whole target with the
+prior day's levels, each named level, the session's levels named or none, min R, a level on the wrong side, the cap; each
+refusal; a feed drop under the EMA trail; and each read back after a restart.
 
 **Each fill to the agent.** The agent's `exec` adds `planId` (the plan of the trade ChartBridge booked the fill to: its entry's
 fill, its legs', its flat close, and a close made by hand on that trade, role `other`; null for a fill booked to no plan's

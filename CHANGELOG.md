@@ -1,5 +1,48 @@
 # Changelog
 
+## ChartBridge 0.9.2 (2026-12-18): three more of the engine's exits, built, not installed
+
+Anthony 2026-12-18, "Teach ChartBridge exits": of the builds the pyramid cannot trade live, about 79% use an exit ChartBridge did
+not run. ChartBridge 0.9.2 runs three more of Bot-Lab's backtest engine exits on an agent's plan, each as the engine runs it
+(`teststudio/engine.py`, `leveltarget.py`, `barindicators.py`) on the session's own bars and levels ChartBridge already builds
+for the live pieces 4. It is BUILT, NOT INSTALLED, built on 0.9.1 (itself not installed): it goes to the independent review of
+the batch with Bot-Lab's side and to the install card (by hand on each trading PC while flat). Money and orders, said plainly:
+`ChartBridgeOrders.cs` is the 0.9.1 file byte for byte, and so is every other add-on file but `ChartBridge.cs` (its version line),
+`ChartBridgeAgents.cs` (the plan fields and their checks) and `ChartBridgeStrategies.cs` (`test/nt8-record.test.js`).
+`ChartBridgeStrategies.cs` is the same `ChartBridgeOrders` partial class, the Order Strategy machinery: it changes how an order
+is placed only when a plan sets one of the new fields, in two places: the EMA trail's first stop price, and a stop with no
+target when the middle band is not a tick beyond the fill. Its one change for every trail is the catch-up below (item 4). The
+page is unchanged: `live/COMPAT.json` `minChartBridge` stays 0.6.2.
+
+1. **The whole target at the nearest level** (`level_target` E6, `named_target`): `targetLevels` (up to ten prior-day prices),
+   `targetSession` (which of ONH, ONL, IBH, IBL, VWAP and dPOC count; left out: all six), `targetMinR`, `targetCapR`. The plan's
+   one target is picked at each fill by the first target's rule of 0.7.0 (`leveltarget._pick`): the nearest candidate strictly
+   beyond the fill, 2 ticks in front of it on the tick, more than a tick and at least `targetMinR` R beyond the fill, when nearer
+   than `targetCapR` R; else `targetCapR` R (to the tick beyond). A level not known at the fill gives the cap.
+2. **The middle band target** (the Bollinger fade's `band_mid`): `bandMidMinutes` 1 or 5. At each fill the 20 close middle of
+   the last bar of that size ended by the fill's trade, rounded to the tick a half up; the target there when at least a tick
+   beyond the fill, else (or before 20 bars) no target, said once in the Output window.
+3. **The EMA trail** (`trail_stop`): `emaTrailMinutes` 1 or 5, `emaTrailLength` 2 to 200. The first stop at the fill is the EMA
+   of the last bar ended by the fill's trade, to the tick away from the trade, never nearer than 8 ticks (an EMA not known or on
+   the wrong side: exactly 8 ticks); then at each later bar's completion the stop to that bar's EMA, only the trade's way and
+   strictly on the stop's side of the bar's close, 500 ms between moves as the other trails. No target, alone. Kept in
+   `managed.txt` through a restart; after a feed drop the rebuild's catch-up replays the bars it missed, as the ATR trail.
+4. **A trail's first bar when the execution comes late** (the independent review): the trade that finishes the fill's own bar
+   can reach ChartBridge before the execution does, so the ATR or EMA trail never saw that bar's completion and missed the move
+   the engine makes at its end. Now, when the legs are placed and the last finished bar of the trail's size ended after the
+   fill, that bar's trail step runs once for the new legs by the same rule (the ATR trail's best from the fill to that bar's
+   end), and the move goes at the next trade by the usual rules (500 ms apart, never at or through the last trade). This fixes
+   the 0.7.0 ATR trail too.
+
+Each refused in one plain sentence at check 4 (with a split, `targetR`, the other target fields, a stop-limit, a plan with no
+target for the two targets, `stopPrice` for the EMA trail, Order Strategies off, a tick that is not 0.25), and by name while the
+session's bars or levels it reads are not ChartBridge's own. The order strategy carries them as an agent's own keys (`t1Session`,
+`t1MinR` on one target alone, `t1Band`, `emaTrail`, `emaLength`), refused from the page. PROTOCOL.md "Plan fields for the spec
+runner (0.7.0)" gains its 0.9.2 part. Proved in `check/AgentHarness.cs` (`PiecesFive`) against the engine's rules ported there a
+second time: every EMA and middle band on the engine cases' tape to the last bit, the first stop and every move of the EMA trail
+through the order path, the band and the nearest level at the fill, each refusal, a feed drop and a restart.
+`nt8/check/check.sh` compiles `ChartBridgeLanes.cs` again (left out of its list since 0.9.0, so it failed to compile on its own).
+
 ## Chart 1.72.2 (2026-12-17): the Flow panel's control table fits (page only)
 
 Anthony 2026-12-17: "the numbers in the right column are cut off" (the Flow tab's Who is in control). On Windows the side

@@ -5915,7 +5915,7 @@ public static partial class AgentHarness
         });
         // run right after PiecesFour (Run above), every account's state seeded again after it: a restart of the order code forgets
         // every other part's orders
-        piecesFourRestart = () => { piecesFourRestartSplit(); piecesFourRestartBest(); };
+        piecesFourRestart = () => { piecesFourRestartSplit(); piecesFourRestartBest(); if (piecesFiveRestart != null) piecesFiveRestart(); };   // 0.9.2: and the three new exits
         piecesFourRestartBest = () => Part("0.7.0 pieces 4 (the reviewer's last check): after a restart the catch-up's arm reads managed.txt's best only, never this run's trades before the legs were read back", () =>
         {
             string[] c = rows.First(r => r[0] == "trail" && r[7] != "none");
@@ -6510,6 +6510,673 @@ public static partial class AgentHarness
                 double placed = double.NaN;
                 run(fill, fill + 2, trailStrat(buy ? "buy" : "sell", c[4], c[5], more), thirds ? 3 : 2, fillP, null, (j, e) => { Order k1 = LegOf(sime, e, "target", 1); if (k1 != null) placed = k1.LimitPrice; }, 1);
                 Check(Near(placed, Dn(c[7])), "pieces 4: " + c[1] + ": the first target placed at the nearest level the engine picks: " + placed + ", want " + c[7]);
+                Settle(sime);
+            }
+            ChartBridgeOrders.StrategyInline = false;
+        });
+        PiecesFive(wall, px, vol, n, prior, run, fresh);   // 0.9.2: three more of the engine's exits, on the same tape
+    }
+
+    // 0.9.2 (Anthony 2026-12-18, "Teach ChartBridge exits"): three more of the engine's exits run by ChartBridge, the whole target at
+    // the nearest level (targetLevels, targetSession, targetMinR, targetCapR), the middle band target (bandMidMinutes) and the EMA
+    // trail (emaTrailMinutes, emaTrailLength). The engine's rules are ported here a second time, on their own, from Bot-Lab's
+    // teststudio (barindicators.py: the session's time bars, chart-engine's EMA and Bollinger middle, read at the last bar ended by
+    // a trade; leveltarget.py _pick; engine.py _tick_away, _trail_first, _trail and _target_price's band_mid), and ChartBridge's
+    // answers are checked against them on the engine cases' tape and on a made-up session, through the real order path.
+    static Action piecesFiveRestart;
+    sealed class RefBarsT { public List<long> Ends = new List<long>(); public List<double> Closes = new List<double>(); public int[] BarOf; }
+    // teststudio/germanicus.py bars: a bar per clock span of the given minutes holding trades (start inclusive), stamped with its end,
+    // its close the last trade in it
+    static RefBarsT RefBars(long[] wall, double[] px, int n, int minutes)
+    {
+        long span = minutes * 60000L, kPrev = long.MinValue;
+        RefBarsT r = new RefBarsT { BarOf = new int[n] };
+        for (int j = 0; j < n; j++)
+        {
+            long k = wall[j] / span;
+            if (k != kPrev) { r.Ends.Add((k + 1) * span); r.Closes.Add(px[j]); kPrev = k; }
+            else r.Closes[r.Closes.Count - 1] = px[j];
+            r.BarOf[j] = r.Ends.Count - 1;
+        }
+        return r;
+    }
+    // teststudio/movinglevels.py _ema_series (NaN for None)
+    static double[] RefEma(List<double> c, int len)
+    {
+        double[] o = new double[c.Count];
+        double prev = double.NaN;
+        for (int i = 0; i < c.Count; i++)
+        {
+            double v;
+            if (i < len - 1) v = double.NaN;
+            else if (i == len - 1 || double.IsNaN(prev)) { double s = 0; for (int j = i - len + 1; j <= i; j++) s += c[j]; v = s / len; }
+            else v = prev + (c[i] - prev) * (2.0 / (len + 1));
+            o[i] = v; prev = v;
+        }
+        return o;
+    }
+    // teststudio/barindicators.py _bands_series, the middle of 20 (NaN before bar 19)
+    static double RefMid(List<double> c, int i) { if (i < 19) return double.NaN; double s = 0; for (int j = i - 19; j <= i; j++) s += c[j]; return s / 20; }
+    // _last_ended: the last bar whose end stamp is at or before w (-1: none)
+    static int RefLast(List<long> ends, long w) { int lo = 0, hi = ends.Count; while (lo < hi) { int m = (lo + hi) / 2; if (ends[m] <= w) lo = m + 1; else hi = m; } return lo - 1; }
+    static double RefAway(double x, int sg) { double q = x / 0.25; return (sg > 0 ? Math.Floor(q + 1e-9) : Math.Ceiling(q - 1e-9)) * 0.25; }
+    static double RefRoundTo(double p) { return Math.Floor(p / 0.25 + 0.5) * 0.25; }
+    // engine.py _trail_first
+    static double RefTrailFirst(double entry, int sg, double ema) { double least = entry - sg * 8 * 0.25; if (double.IsNaN(ema)) return least; double at = RefAway(ema, sg); return sg > 0 ? Math.Min(at, least) : Math.Max(at, least); }
+    // engine.py _target_price, band_mid, on the band level rounded a half up (barindicators.band_series)
+    static double RefBand(double entry, int sg, double mid) { if (double.IsNaN(mid)) return double.NaN; double m = RefRoundTo(mid); return sg * (m - entry) >= 0.25 - 1e-9 ? m : double.NaN; }
+    // leveltarget.py _pick; the cap the tick beyond (ChartBridge's targetR rule, which a trade reaches exactly when it reaches the cap)
+    static double RefPick(double entry, int sg, double r, IEnumerable<double> known, double minR, double capR)
+    {
+        const double eps = 1e-9;
+        double cap = entry + sg * capR * r, bestLv = double.NaN, bestLt = double.NaN;
+        foreach (double lv in known)
+        {
+            double lt;
+            if (sg > 0) { if (!(lv > entry + eps)) continue; lt = Math.Floor((lv - 0.5) / 0.25 + eps) * 0.25; if (!(lt > entry + 0.25 + eps) || lt - entry < minR * r - eps) continue; }
+            else { if (!(lv < entry - eps)) continue; lt = Math.Ceiling((lv + 0.5) / 0.25 - eps) * 0.25; if (!(lt < entry - 0.25 - eps) || entry - lt < minR * r - eps) continue; }
+            if (double.IsNaN(bestLv) || sg * (lv - bestLv) < 0) { bestLv = lv; bestLt = lt; }
+        }
+        if (!double.IsNaN(bestLt) && sg * (bestLt - cap) < -eps) return bestLt;
+        return entry + sg * Math.Max(1, Math.Ceiling(capR * r / 0.25 - 1e-9)) * 0.25;
+    }
+    // ChartBridge's EMA trail as it runs it live (the engine's _trail at each bar's completion, then ChartBridge's own send rules:
+    // 500 ms between moves, never at or through the last trade): "j:price" per stop move; loose and close count the bars whose EMA
+    // was not the trade's way from the stop, and those whose EMA was but not strictly on the stop's side of the bar's close.
+    static List<string> ModelEma(long[] wall, double[] px, int fill, int end, int sg, RefBarsT b, double[] ema, double first, out int loose, out int close, int sendFrom = 0)   // sendFrom: no move before that trade (the review: legs placed late)
+    {
+        List<string> got = new List<string>();
+        double stop = first, want = 0;
+        long lastMove = 0;
+        loose = close = 0;
+        for (int j = fill + 1; j < end; j++)
+        {
+            int k = b.BarOf[j - 1];
+            if (b.BarOf[j] != k && b.Ends[k] > wall[fill] && !double.IsNaN(ema[k]))
+            {
+                double at = RefAway(ema[k], sg);
+                bool tighter = sg * (at - stop) > 1e-9, beyond = sg * (b.Closes[k] - at) > 1e-9;
+                if (!tighter) loose++; else if (!beyond) close++;
+                if (tighter && beyond && (want == 0 || sg * (at - want) > 1e-9)) want = at;
+            }
+            if (j >= sendFrom && want != 0 && sg * (want - stop) > 1e-9 && wall[j] - lastMove >= 500 && (sg > 0 ? want < px[j] - 1e-9 : want > px[j] + 1e-9))
+            {
+                got.Add(j + ":" + want.ToString("0.##", CultureInfo.InvariantCulture));
+                stop = want; lastMove = wall[j];
+            }
+        }
+        return got;
+    }
+
+    static void PiecesFive(long[] wall, double[] px, long[] vol, int n, double[] prior, Func<int, int, string, int, double, Func<int, bool>, Action<int, Order>, int, List<string>> run, Action freshPlain)
+    {
+        Action fresh = () => { freshPlain(); P(RulesWith(",\"noTarget\":true")); };   // an EMA trail has no target: the trader's No target rule on
+        RefBarsT b1 = RefBars(wall, px, n, 1), b5 = RefBars(wall, px, n, 5);
+        Part("0.9.2: the session's 1 and 5 minute closes, each EMA and the middle band at the last bar ended by a trade, as Bot-Lab's engine", () =>
+        {
+            ChartBridgeOrders.EngBars b = new ChartBridgeOrders.EngBars();
+            b.SessionOpen(1);
+            int bad = 0, seen = 0, known = 0;
+            int[] lens = { 2, 9, 20, 50, 200 };
+            Dictionary<int, double[]> e1 = lens.ToDictionary(x => x, x => RefEma(b1.Closes, x)), e5 = lens.ToDictionary(x => x, x => RefEma(b5.Closes, x));
+            for (int j = 0; j < n; j++)
+            {
+                bool sample = j % 37 == 5;
+                // before the trade goes in (the bar still forming here may have ended: ChartBridgeOrders.EngAtr.ClosesEndedBy) and after it
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    if (pass == 1) { bool d1, d5; b.Trade(1, wall[j] / 1000.0, px[j], vol[j], out d1, out d5); if (d1 || d5) foreach (int L in lens) foreach (bool five in new[] { false, true }) {
+                        if (five ? !d5 : !d1) continue;
+                        ChartBridgeOrders.EngAtr a = five ? b.Atr5 : b.Atr1;
+                        RefBarsT rb = five ? b5 : b1;
+                        int k = rb.BarOf[j] - 1;
+                        double want = (five ? e5 : e1)[L][k], got = a.DoneEma(L);
+                        seen++;
+                        if (!(double.IsNaN(want) ? double.IsNaN(got) : Near(got, want) && got == want)) bad++;
+                    } }
+                    if (!sample) continue;
+                    foreach (bool five in new[] { false, true })
+                    {
+                        RefBarsT rb = five ? b5 : b1;
+                        List<double> cl = (five ? b.Atr5 : b.Atr1).ClosesEndedBy(wall[j]);
+                        int k = RefLast(rb.Ends, wall[j]);
+                        if (cl.Count != k + 1) { bad++; continue; }
+                        double mid = ChartBridgeOrders.EngAtr.MidOf(cl, 20), wm = k < 0 ? double.NaN : RefMid(rb.Closes, k);
+                        seen++;
+                        if (!(double.IsNaN(wm) ? double.IsNaN(mid) : mid == wm)) bad++;
+                        foreach (int L in lens)
+                        {
+                            double got = ChartBridgeOrders.EngAtr.EmaOf(cl, cl.Count, L), want = k < 0 ? double.NaN : (five ? e5 : e1)[L][k];
+                            seen++;
+                            if (!double.IsNaN(want)) known++;
+                            if (!(double.IsNaN(want) ? double.IsNaN(got) : got == want)) bad++;
+                        }
+                    }
+                }
+            }
+            Check(bad == 0 && seen > 5000 && known > 1000, "0.9.2: every EMA (2, 9, 20, 50, 200) and middle band of the session's 1 and 5 minute bars, at each completed bar and at sample trades before and after the trade goes in, is the engine's to the last bit: " + bad + " wrong of " + seen);
+            ChartBridgeOrders.EngAtr c = b.Atr1.Clone();
+            bool d1x, d5x;
+            int cnt = c.ClosesEndedBy(long.MaxValue).Count;
+            b.Trade(1, (wall[n - 1] + 120000) / 1000.0, px[n - 1], 1, out d1x, out d5x);
+            Check(c.ClosesEndedBy(long.MaxValue).Count == cnt && b.Atr1.ClosesEndedBy(long.MaxValue).Count == cnt + 1, "0.9.2: a copy of the bars (the rebuild's catch-up) keeps its own closes");
+            b.SessionOpen(2);
+            Check(b.Atr1.ClosesEndedBy(long.MaxValue).Count == 0 && double.IsNaN(b.Atr1.DoneEma(2)), "0.9.2: the session's open starts every EMA afresh (the engine holds one session)");
+        });
+        Part("0.9.2: the EMA trail's first stop, the middle band target and the whole target at the nearest level, case by case", () =>
+        {
+            Func<double, double, bool> same = (a, x) => double.IsNaN(a) ? double.IsNaN(x) : !double.IsNaN(x) && Math.Abs(a - x) < 1e-9;
+            // the EMA trail's first stop (engine.py _trail_first)
+            Check(same(ChartBridgeOrders.EmaFirstStop(20000, true, 19990.1, 0.25), 19990), "EMA trail: a long's EMA 39 ticks under: the stop at the EMA, to the tick under it");
+            Check(same(ChartBridgeOrders.EmaFirstStop(20000, false, 20010.1, 0.25), 20010.25), "EMA trail: a short's EMA over: the stop at the EMA, to the tick over it");
+            Check(same(ChartBridgeOrders.EmaFirstStop(20000, true, 19999, 0.25), 19998) && same(ChartBridgeOrders.EmaFirstStop(20000, false, 20001, 0.25), 20002), "EMA trail: the 8 tick floor: an EMA nearer than 8 ticks gives the stop 8 ticks from the fill");
+            Check(same(ChartBridgeOrders.EmaFirstStop(20000, true, 19998.1, 0.25), 19998) && same(ChartBridgeOrders.EmaFirstStop(20000, true, 19997.9, 0.25), 19997.75), "EMA trail: an EMA just inside the floor rounds to it; just beyond, the EMA's own tick");
+            Check(same(ChartBridgeOrders.EmaFirstStop(20000, true, 20003, 0.25), 19998) && same(ChartBridgeOrders.EmaFirstStop(20000, false, 19997, 0.25), 20002), "EMA trail: an EMA on the wrong side gives exactly 8 ticks");
+            Check(same(ChartBridgeOrders.EmaFirstStop(20000, true, double.NaN, 0.25), 19998) && same(ChartBridgeOrders.EmaFirstStop(20000, false, double.NaN, 0.25), 20002), "EMA trail: an EMA not known yet gives exactly 8 ticks");
+            Check(same(ChartBridgeOrders.TickAway(19990.25 - 1e-12, true, 0.25), 19990.25) && same(ChartBridgeOrders.TickAway(19990.25 + 1e-12, false, 0.25), 19990.25), "EMA trail: a hair off a tick is that tick (engine.py's EPS)");
+            // the middle band target (engine.py _target_price, band_mid)
+            Check(same(ChartBridgeOrders.BandTarget(20000, true, 20000.2, 0.25), 20000.25), "band: a long's middle a tick over the fill (20000.2 a half up to 20000.25): the target there");
+            Check(same(ChartBridgeOrders.BandTarget(20000, true, 20000.1, 0.25), double.NaN), "band: a long's middle not a tick over the fill (20000.1 to 20000): no target");
+            Check(same(ChartBridgeOrders.BandTarget(20000, true, 20000.125, 0.25), 20000.25), "band: half a tick rounds up (botlab/levels.py round_to)");
+            Check(same(ChartBridgeOrders.BandTarget(20000, false, 19999.75, 0.25), 19999.75) && same(ChartBridgeOrders.BandTarget(20000, false, 19999.875, 0.25), double.NaN), "band: a short's middle a tick under: the target; 19999.875 rounds up to 20000: no target");
+            Check(same(ChartBridgeOrders.BandTarget(20000, true, 19990, 0.25), double.NaN) && same(ChartBridgeOrders.BandTarget(20000, false, 20010, 0.25), double.NaN), "band: the middle on the wrong side: no target");
+            Check(same(ChartBridgeOrders.BandTarget(20000, true, double.NaN, 0.25), double.NaN), "band: the middle not known yet (fewer than 20 bars): no target");
+            // the whole target at the nearest level (leveltarget.py _pick); R 2 points (8 ticks)
+            Func<double[], double, double, bool, double> pick = (lv, minR, capR, buy) => ChartBridgeOrders.PickFirst(20000, buy, 2, lv, minR, capR, 0.25);
+            Check(pick(new double[0], 0, 2, true) == 20004 && pick(new double[0], 0, 1.3, true) == 20002.75, "level target: no level known: the cap (2R; 1.3R to the tick beyond)");
+            Check(pick(new[] { 19990.0, 19995 }, 0, 2, true) == 20004, "level target: levels on the wrong side are not candidates: the cap");
+            Check(pick(new[] { 20003.0, 20002.0 }, 0, 2, true) == 20001.5 && pick(new[] { 19997.0, 19998.0 }, 0, 2, false) == 19998.5, "level target: two levels: the nearest wins, 2 ticks in front of it");
+            Check(pick(new[] { 20002.0, 20003.5 }, 1, 2, true) == 20003 && pick(new[] { 20002.0, 20003.5 }, 0.5, 2, true) == 20001.5, "level target: min R not met (the nearer one's target 1.5 points out, under 1R of 2 points): the next one; at 0.5R the nearer");
+            Check(pick(new[] { 20000.75 }, 0, 2, true) == 20004, "level target: a level whose target is not more than 1 tick beyond the fill: the cap");
+            Check(pick(new[] { 20005.0 }, 0, 2, true) == 20004, "level target: a level beyond the cap: the cap");
+            Check(RefPick(20000, 1, 2, new[] { 20003.0, 20002.0 }, 0, 2) == 20001.5 && RefPick(20000, 1, 2, new double[0], 0, 1.3) == 20002.75, "level target: the port of the engine's pick agrees");
+            ChartBridgeOrders.EngProfile pf = new ChartBridgeOrders.EngProfile();
+            pf.SessionOpen();
+            double t0 = 1772388000;
+            pf.Trade(t0 + 3600, 20010, 1, 0.25); pf.Trade(t0 + 7200, 19990, 1, 0.25);   // the overnight: 20010 and 19990
+            pf.Trade(t0 + 56000, 20000, 3, 0.25);                                          // 09:33: regular hours
+            double rth = t0 + 56000 + 10;
+            Func<ICollection<string>, string> kn = only => string.Join(";", pf.Known(rth, new[] { 20020.0 }, 0.25, only).OrderBy(x => x).Select(x => x.ToString("0.##", CultureInfo.InvariantCulture)));
+            Check(kn(null) == "19990;20000;20000;20010;20020" && kn(new string[0]) == "20020" && kn(new[] { "ONH" }) == "20010;20020" && kn(new[] { "ONL", "dPOC" }) == "19990;20000;20020",
+                  "level target: targetSession: left out all six (here ONH, ONL, the VWAP and the developing POC), \"\" none, or the named ones only: " + kn(null) + " | " + kn(new string[0]) + " | " + kn(new[] { "ONH" }) + " | " + kn(new[] { "ONL", "dPOC" }));
+        });
+        long w0 = wall[0];
+        Func<double, string> P2 = x => x.ToString("0.##", CultureInfo.InvariantCulture);
+        Part("0.9.2: the EMA trail through the order path: its first stop at the fill, then each bar's EMA, never loosened, never through the bar's close, 500 ms between moves", () =>
+        {
+            // fills: the ATR trail's own cases, and three found on the tape: the EMA nearer than 8 ticks, on the wrong side, not known yet
+            List<int[]> cases = new List<int[]>();   // {fill, sg, minutes, length, end}
+            foreach (int f in new[] { 3904, 13592, 19331 }) foreach (int sg in new[] { 1, -1 }) cases.Add(new[] { f, sg, 1, 9, Math.Min(n, f + 2500) });
+            cases.Add(new[] { 13592, 1, 5, 9, Math.Min(n, 13592 + 6000) }); cases.Add(new[] { 3904, -1, 5, 20, Math.Min(n, 3904 + 6000) }); cases.Add(new[] { 19331, 1, 1, 50, Math.Min(n, 19331 + 4000) });
+            double[] e19 = RefEma(b1.Closes, 9);
+            int floorAt = -1, wrongAt = -1;
+            for (int j = 2000; j < n - 600 && (floorAt < 0 || wrongAt < 0); j += 7)
+            {
+                int k = RefLast(b1.Ends, wall[j]);
+                if (k < 0 || double.IsNaN(e19[k])) continue;
+                double d = px[j] - RefAway(e19[k], 1);
+                if (floorAt < 0 && d > 0 && d < 2) floorAt = j;          // a long's EMA under the fill, nearer than 8 ticks
+                if (wrongAt < 0 && d < -0.5) wrongAt = j;               // a long's EMA over the fill
+            }
+            Check(floorAt > 0 && wrongAt > 0, "EMA trail: the tape has a fill with the EMA inside 8 ticks (" + floorAt + ") and one with it on the wrong side (" + wrongAt + ")");
+            if (floorAt > 0) cases.Add(new[] { floorAt, 1, 1, 9, floorAt + 600 });
+            if (wrongAt > 0) cases.Add(new[] { wrongAt, 1, 1, 9, wrongAt + 600 });
+            cases.Add(new[] { 300, 1, 5, 200, 2000 });   // the 200 EMA of 5 minute bars is not known until the session's 200th bar
+            int loose = 0, close = 0, movesAll = 0;
+            foreach (int[] c in cases)
+            {
+                fresh();
+                int fill = c[0], sg = c[1], mins = c[2], len = c[3], end = c[4];
+                RefBarsT rb = mins == 5 ? b5 : b1;
+                double[] ema = RefEma(rb.Closes, len);
+                int k0 = RefLast(rb.Ends, wall[fill]);
+                double eAt = k0 < 0 ? double.NaN : ema[k0], first = RefTrailFirst(px[fill], sg, eAt);
+                int lo, cl;
+                List<string> want = ModelEma(wall, px, fill, end, sg, rb, ema, first, out lo, out cl);
+                loose += lo; close += cl; movesAll += want.Count;
+                double placedStop = double.NaN;
+                string strat = (sg > 0 ? "buy" : "sell") + " \"name\":\"agent manrae\",\"stop\":8,\"emaTrail\":" + mins + ",\"emaLength\":" + len;
+                List<string> got = run(fill, end, strat, 1, px[fill], j =>
+                {
+                    if (j == fill + 1) { Order e = sime.Orders.Last(o => ChartBridgeAgents.IsEntryName(o.Name)); Order s = LegOf(sime, e, "stop", 1); if (s != null) placedStop = s.StopPrice; Check(LegOf(sime, e, "target", 1) == null, "EMA trail: no target leg"); }
+                    return true;
+                }, null, 1);
+                string what = "EMA trail " + (sg > 0 ? "long" : "short") + " at trade " + fill + " (" + len + " EMA of " + mins + " minute bars)";
+                Check(Math.Abs(placedStop - first) < 1e-9, what + ": the first stop at the fill is the engine's (" + P2(first) + (double.IsNaN(eAt) ? ", the EMA not known yet" : ", the EMA " + eAt.ToString("0.####", CultureInfo.InvariantCulture)) + "): " + P2(placedStop));
+                Check(string.Join(";", got) == string.Join(";", want), what + ": every stop move at the bar's completion and the engine's price: got " + string.Join(";", got) + ", want " + string.Join(";", want));
+                if (fill == floorAt) Check(Math.Abs(first - (px[fill] - 2)) < 1e-9, "EMA trail: the 8 tick floor: the EMA inside 8 ticks of a long's fill gives the stop 8 ticks under it");
+                if (fill == wrongAt) Check(Math.Abs(first - (px[fill] - 2)) < 1e-9, "EMA trail: an EMA over a long's fill (the wrong side) gives the stop 8 ticks under it");
+                if (len == 200) Check(double.IsNaN(eAt) && Math.Abs(first - (px[fill] - 2)) < 1e-9 && got.Count == 0, "EMA trail: the EMA not known yet: the stop 8 ticks from the fill, and no move while it is not known");
+                Settle(sime);
+            }
+            Check(movesAll > 20 && loose > 20 && close > 0, "EMA trail: the cases move the stop (" + movesAll + " moves), meet bars whose EMA would loosen it (" + loose + ", never sent) and bars whose EMA is not strictly on the stop's side of their close (" + close + ", never sent)");
+            ChartBridgeOrders.StrategyInline = false;
+        });
+        Part("0.9.2: the middle band target through the order path: at the fill, the middle of the last bar ended by its trade a half up; none when not a tick beyond or not known, said once", () =>
+        {
+            // a fill with the middle more than a tick beyond, one with it less than a tick beyond, one before 20 bars, each side, 1 and 5 minutes
+            List<int[]> cases = new List<int[]>();   // {fill, sg, minutes}
+            foreach (int mins in new[] { 1, 5 })
+            {
+                RefBarsT rb = mins == 5 ? b5 : b1;
+                int beyond = -1, near = -1;
+                for (int j = 3000; j < n - 50 && (beyond < 0 || near < 0); j += 11)
+                {
+                    int k = RefLast(rb.Ends, wall[j]);
+                    double mid = k < 0 ? double.NaN : RefMid(rb.Closes, k);
+                    if (double.IsNaN(mid)) continue;
+                    double t = RefBand(px[j], 1, mid);
+                    if (beyond < 0 && !double.IsNaN(t) && t - px[j] >= 1) beyond = j;
+                    if (near < 0 && double.IsNaN(t) && RefRoundTo(mid) > px[j] - 1e-9) near = j;   // over the fill, but not a tick
+                }
+                Check(beyond > 0 && near > 0, "band " + mins + ": the tape has both kinds of fill (" + beyond + ", " + near + ")");
+                cases.Add(new[] { beyond, 1, mins }); cases.Add(new[] { beyond, -1, mins }); cases.Add(new[] { near, 1, mins }); cases.Add(new[] { 40, 1, mins });
+            }
+            foreach (int[] c in cases)
+            {
+                fresh();
+                int fill = c[0], sg = c[1], mins = c[2];
+                RefBarsT rb = mins == 5 ? b5 : b1;
+                int k = RefLast(rb.Ends, wall[fill]);
+                double mid = k < 0 ? double.NaN : RefMid(rb.Closes, k), want = RefBand(px[fill], sg, mid);
+                double got = double.NaN; bool stopLeg = false;
+                int said0 = LogLines("with no target");
+                string strat = (sg > 0 ? "buy" : "sell") + " \"name\":\"agent manrae\",\"stop\":20,\"t1\":40,\"t1Share\":100,\"t1Band\":" + mins;
+                run(fill, fill + 2, strat, 1, px[fill], null, (j, e) => { if (j != fill + 1) return; Order t = LegOf(sime, e, "target", 1); if (t != null) got = t.LimitPrice; stopLeg = LegOf(sime, e, "stop", 1) != null; }, 1);
+                string what = "band " + mins + " minute " + (sg > 0 ? "long" : "short") + " at trade " + fill + " (the middle " + (double.IsNaN(mid) ? "not known" : mid.ToString("0.####", CultureInfo.InvariantCulture)) + ")";
+                Check(stopLeg && (double.IsNaN(want) ? double.IsNaN(got) : Math.Abs(got - want) < 1e-9), what + ": the target the engine places (" + (double.IsNaN(want) ? "none" : P2(want)) + "): " + (double.IsNaN(got) ? "none" : P2(got)) + ", its stop placed");
+                Check(double.IsNaN(want) == (LogLines("with no target") == said0 + 1), what + ": a fill with no target is said once in the Output window, else nothing");
+                Settle(sime);
+            }
+            ChartBridgeOrders.StrategyInline = false;
+        });
+        Part("0.9.2: the whole target at the nearest level through the order path: the prior day's levels, the session's own as targetSession names them, the cap", () =>
+        {
+            // the session's own levels at a fill after 10:30 (the overnight and the initial balance known), worked out here from the
+            // tape (botlab/levels.py known_at)
+            Func<int, Dictionary<string, double>> levelsAt = upto => {
+            double onH = double.MinValue, onL = double.MaxValue, ibH = double.MinValue, ibL = double.MaxValue, pv = 0, vv = 0;
+            Dictionary<long, long> rows = new Dictionary<long, long>();
+            for (int j = 0; j <= upto; j++)
+            {
+                long tod = (wall[j] / 1000) % 86400;
+                pv += px[j] * vol[j]; vv += vol[j];
+                if (tod >= 64800 || tod < 34200) { onH = Math.Max(onH, px[j]); onL = Math.Min(onL, px[j]); }
+                else if (tod < 37800) { ibH = Math.Max(ibH, px[j]); ibL = Math.Min(ibL, px[j]); }
+                if (vol[j] > 0 && tod >= 34200 && tod < 57600) { long r = (long)Math.Floor(px[j] / 0.25 + 0.5), x; rows.TryGetValue(r, out x); rows[r] = x + vol[j]; }
+            }
+            long rlo = rows.Keys.Min(), rhi = rows.Keys.Max(), mx = rows.Values.Max();
+            double poc = rows.Where(x => x.Value == mx).Select(x => x.Key).OrderBy(q => Math.Abs(2 * q - (rlo + rhi))).ThenBy(q => q).First() * 0.25;
+            return new Dictionary<string, double> { { "ONH", onH }, { "ONL", onL }, { "IBH", ibH }, { "IBL", ibL }, { "VWAP", pv / vv }, { "dPOC", poc } }; };
+            string priorT = string.Join(";", prior.Select(x => x.ToString("R", CultureInfo.InvariantCulture)));
+            // {fill, side, the prior day's levels, targetSession (null: left out), minR, capR}; R 6 points (24 ticks). Every level is
+            // over the price there (the session fell after 10:30): a short's are all on the wrong side
+            string p0 = prior[0].ToString("R", CultureInfo.InvariantCulture), p1 = prior[1].ToString("R", CultureInfo.InvariantCulture);
+            object[][] cases = {
+                new object[] { 30001, 1, priorT, null, 0.0, 8.0 }, new object[] { 30001, 1, priorT, null, 5.0, 10.0 }, new object[] { 30001, -1, priorT, null, 0.0, 2.0 }, new object[] { 28000, 1, priorT, null, 0.0, 3.0 },
+                new object[] { 28000, 1, priorT, null, 1.0, 3.0 }, new object[] { 28000, 1, priorT, null, 1.0, 2.0 },
+                new object[] { 30001, 1, "", "ONH", 0.0, 20.0 }, new object[] { 30001, 1, "", "IBH", 0.0, 20.0 }, new object[] { 30001, -1, "", "ONL", 0.0, 2.0 }, new object[] { 30001, 1, "", "IBL", 0.0, 20.0 },
+                new object[] { 30001, 1, p0, "", 0.0, 20.0 }, new object[] { 30001, 1, p1, "", 0.0, 3.0 }, new object[] { 30001, 1, "", "", 0.0, 1.3 }, new object[] { 30001, 1, "", "VWAP;dPOC", 0.0, 20.0 },
+            };
+            int capped = 0, levelled = 0;
+            foreach (object[] c in cases)
+            {
+                fresh();
+                int fill = (int)c[0], sg = (int)c[1];
+                string lv = (string)c[2], ses = (string)c[3];
+                double minR = (double)c[4], capR = (double)c[5], stopTicks = 24, r = stopTicks * 0.25;
+                Dictionary<string, double> sess = levelsAt(fill);
+                List<double> known = lv.Length == 0 ? new List<double>() : lv.Split(';').Select(Dn).ToList();
+                foreach (KeyValuePair<string, double> s in sess) if (ses == null || ses.Split(';').Contains(s.Key)) known.Add(s.Value);
+                double want = RefPick(px[fill], sg, r, known, minR, capR), got = double.NaN;
+                if (Math.Abs(want - (px[fill] + sg * Math.Ceiling(capR * r / 0.25 - 1e-9) * 0.25)) < 1e-9) capped++; else levelled++;
+                string strat = (sg > 0 ? "buy" : "sell") + " \"name\":\"agent manrae\",\"stop\":24,\"t1\":40,\"t1Share\":100,\"t1MinR\":" + minR.ToString("R", CultureInfo.InvariantCulture) + ",\"t1CapR\":" + capR.ToString("R", CultureInfo.InvariantCulture) +
+                               ",\"t1Prior\":\"" + lv + "\"" + (ses == null ? "" : ",\"t1Session\":\"" + ses + "\"");
+                run(fill, fill + 2, strat, 1, px[fill], null, (j, e) => { if (j != fill + 1) return; Order t = LegOf(sime, e, "target", 1); if (t != null) got = t.LimitPrice; }, 1);
+                Check(Math.Abs(got - want) < 1e-9, "level target " + (sg > 0 ? "long" : "short") + " (prior \"" + lv + "\", targetSession " + (ses == null ? "left out" : "\"" + ses + "\"") + ", min " + minR + "R, cap " + capR + "R): the engine's target " + P2(want) + ": " + P2(got));
+                Settle(sime);
+            }
+            Check(capped >= 4 && levelled >= 6, "level target: the cases meet the cap (" + capped + ") and a level (" + levelled + ")");
+            ChartBridgeOrders.StrategyInline = false;
+        });
+        Part("0.9.2: the order path refuses each new field wrong by itself, in one plain sentence", () =>
+        {
+            fresh();
+            int calls = sime.Calls.Count;
+            Action<string, string, string> refused = (strat, has, what) =>
+            {
+                Order none;
+                string why = ChartBridgeOrders.PlaceAgentEntry("manrae", "{\"type\":\"order\",\"account\":\"SIM-E\",\"root\":\"MNQ\",\"side\":\"buy\",\"kind\":\"limit\",\"qty\":1,\"price\":24999,\"strategy\":{\"name\":\"x\",\"stop\":8" + strat + "}}", out none);
+                Check(why != null && why.Contains(has) && none == null && sime.Calls.Count == calls, "0.9.2 order path: " + what + ": " + why);
+            };
+            refused(",\"t1\":16,\"t1Share\":100,\"t1Session\":\"ONH\"", "t1Session needs t1MinR, t1CapR and t1Prior", "t1Session alone");
+            refused(",\"t1\":16,\"t1Share\":100,\"t1MinR\":0,\"t1CapR\":2,\"t1Prior\":\"\",\"t1Session\":\"ONX\"", "t1Session must be names joined by ;", "a session level not named right");
+            refused(",\"t1\":16,\"t1Share\":100,\"t1MinR\":0,\"t1CapR\":2,\"t1Prior\":\"\",\"t1R\":1,\"stopAt\":24990", "t1R and t1MinR are refused together", "the nearest level with t1R");
+            refused(",\"t1\":16,\"t1Share\":50,\"t2\":20,\"t2Share\":50,\"t1MinR\":0,\"t1CapR\":2,\"t1Prior\":\"\"", "t1MinR and t1CapR need t1Prior, and firstBe", "the nearest level on two targets by share");
+            refused(",\"t1\":16,\"t1Share\":100,\"t1Band\":2", "t1Band must be 1 or 5", "a band of 2 minute bars");
+            refused(",\"t1\":16,\"t1Share\":50,\"t2\":20,\"t2Share\":50,\"t1Band\":1", "t1Band goes on one target alone", "the band on two targets");
+            refused(",\"t1Band\":1", "t1Band goes on one target alone", "the band with no target");
+            refused(",\"t1\":16,\"t1Share\":100,\"t1Band\":1,\"t1MinR\":0,\"t1CapR\":2,\"t1Prior\":\"\"", "t1Band is refused with t1R and t1MinR", "the band with the nearest level");
+            refused(",\"emaTrail\":1", "emaTrail and emaLength go together", "the EMA trail without its length");
+            refused(",\"emaTrail\":3,\"emaLength\":9", "emaTrail must be 1 or 5", "an EMA trail on 3 minute bars");
+            refused(",\"emaTrail\":1,\"emaLength\":201", "emaLength must be a whole number of bars from 2 to 200", "an EMA of 201");
+            refused(",\"emaTrail\":1,\"emaLength\":1", "emaLength must be a whole number of bars from 2 to 200", "an EMA of 1");
+            refused(",\"emaTrail\":1,\"emaLength\":9,\"t1\":16,\"t1Share\":100", "emaTrail goes alone", "the EMA trail with a target");
+            refused(",\"emaTrail\":1,\"emaLength\":9,\"beAfter\":8,\"bePlus\":0", "emaTrail goes alone", "the EMA trail with break-even");
+            refused(",\"emaTrail\":1,\"emaLength\":9,\"stopAt\":24990", "emaTrail goes alone", "the EMA trail with a stop at a price");
+            refused(",\"emaTrail\":1,\"emaLength\":9,\"atrTrail\":1,\"atrMult\":2", "emaTrail goes alone", "the EMA trail with the ATR trail");
+            refused(",\"emaTrail\":1,\"emaLength\":9,\"barTrail\":2,\"barTrailOffset\":1", "emaTrail is refused with trailAfter or barTrail", "the EMA trail with the bar trail");
+        });
+        // a made-up session of 2026-10-09 (the agent harness's day), a trade every 15 s from 18:00 the evening before to 09:59:45, about
+        // 25000: ChartBridge sees it from its open, so the session's bars and levels are its own; then plans through the agent channel
+        DateTime ep = new DateTime(1970, 1, 1);
+        double s0 = (new DateTime(2026, 10, 8, 18, 0, 0) - ep).TotalSeconds;
+        int sn = (int)((new DateTime(2026, 10, 9, 9, 59, 45) - new DateTime(2026, 10, 8, 18, 0, 0)).TotalSeconds / 15) + 1;
+        long[] sw = new long[sn]; double[] sp = new double[sn]; long[] sv = new long[sn];
+        for (int i = 0; i < sn; i++)
+        {
+            sw[i] = (long)Math.Round((s0 + 0.5 + 15 * i) * 1000);
+            sp[i] = 25000 + 0.25 * Math.Round(40 * Math.Sin(i / 37.0) + 12 * Math.Sin(i / 5.0) + (i > sn - 40 ? 0 : 0));
+            sv[i] = 1 + i % 3;
+        }
+        sp[sn - 1] = 25000;
+        Action session = () =>
+        {
+            Fresh();
+            typeof(ChartBridgeOrders).GetMethod("ClearStrategies", PS).Invoke(null, null);
+            ChartBridgeSwitches.Note("strategies", "on");
+            ChartBridgeOrders.RunStartEtForHarness = () => double.PositiveInfinity;
+            ChartBridgeOrders.NoteLast("MNQ", 25000, s0 - 7200, 1);   // the session before
+            for (int i = 0; i < sn; i++) ChartBridgeOrders.NoteLast("MNQ", sp[i], sw[i] / 1000.0, sv[i]);
+            Last2();
+        };
+        RefBarsT q1 = RefBars(sw, sp, sn, 1), q5 = RefBars(sw, sp, sn, 5);
+        long lastW = sw[sn - 1];
+        Part("0.9.2: the agent channel: each plan field placed as the strategy the order path runs, the legs at the fill the engine's", () =>
+        {
+            session();
+            Check(ChartBridgeOrders.EngSessionProven("MNQ", 1) && ChartBridgeOrders.EngSessionProven("MNQ", 5), "0.9.2: the made-up session's bars and levels are ChartBridge's own");
+            Func<string, int, Order> place = (extra, target) =>
+            {
+                session();
+                if (target == 0) P(RulesWith(",\"noTarget\":true"));
+                Order e = PlacedOn(sime, MxPlan(NewId(), 1, 8, target, extra));
+                Check(e != null && Regex.IsMatch(e.Name ?? "", " mx$"), "0.9.2: placed as an agent Order Strategy entry: " + AgentReject() + (e != null ? " " + e.Name : ""));
+                return e;
+            };
+            Func<Order, string> json = e =>
+            {
+                object m = typeof(ChartBridgeOrders).GetMethod("ManagedOf", PS).Invoke(null, new object[] { Tag(e) });
+                object s = m == null ? null : m.GetType().GetField("S").GetValue(m);
+                return s == null ? "" : (string)s.GetType().GetField("Json").GetValue(s);
+            };
+            // the whole target at the nearest level, E6: the prior day's five, every session level (left out); IB not known before 10:30
+            double vw = 0, vv = 0, onH = double.MinValue, onL = double.MaxValue;
+            for (int i = 0; i < sn; i++) { vw += sp[i] * sv[i]; vv += sv[i]; if ((sw[i] / 1000) % 86400 < 34200 || (sw[i] / 1000) % 86400 >= 64800) { onH = Math.Max(onH, sp[i]); onL = Math.Min(onL, sp[i]); } }
+            Dictionary<long, long> rws = new Dictionary<long, long>();
+            for (int i = 0; i < sn; i++) { long tod = (sw[i] / 1000) % 86400; if (tod >= 34200 && tod < 57600) { long r = (long)Math.Floor(sp[i] / 0.25 + 0.5), x; rws.TryGetValue(r, out x); rws[r] = x + sv[i]; } }
+            long mxv = rws.Values.Max(), rlo = rws.Keys.Min(), rhi = rws.Keys.Max();
+            double poc = rws.Where(x => x.Value == mxv).Select(x => x.Key).OrderBy(q => Math.Abs(2 * q - (rlo + rhi))).ThenBy(q => q).First() * 0.25;
+            double[] pri = { 25003.5, 24990, 25012, 25001, 24996 };
+            Order e1 = place(",\"targetLevels\":\"" + string.Join(";", pri.Select(x => x.ToString("R", CultureInfo.InvariantCulture))) + "\",\"targetMinR\":0,\"targetCapR\":2", 16);
+            if (e1 != null)
+            {
+                Check(json(e1).Contains("\"t1\":16,\"t1Share\":100,\"t1MinR\":0,\"t1CapR\":2,\"t1Prior\":\"25003.5;24990;25012;25001;24996\"") && !json(e1).Contains("t1Session"), "E6: the strategy: one target with the nearest level, every session level: " + json(e1));
+                Fill(e1, 1, 24999);
+                Order t = LegOf(sime, e1, "target", 1);
+                double want = RefPick(24999, 1, 2, pri.Concat(new[] { onH, onL, vw / vv, poc }), 0, 2);
+                Check(t != null && Math.Abs(t.LimitPrice - want) < 1e-9, "E6: the target at the fill the engine's (" + P2(want) + "): " + (t != null ? P2(t.LimitPrice) : "none"));
+                Settle(sime);
+            }
+            // a named level: a prior day's (targetSession ""), a session's (targetLevels "")
+            Order e2 = place(",\"targetLevels\":\"25012\",\"targetSession\":\"\",\"targetMinR\":0,\"targetCapR\":3", 16);
+            if (e2 != null)
+            {
+                Check(json(e2).Contains("\"t1Prior\":\"25012\",\"t1Session\":\"\""), "named: the prior day's level alone: " + json(e2));
+                Fill(e2, 1, 24999);
+                Order t = LegOf(sime, e2, "target", 1);
+                Check(t != null && Math.Abs(t.LimitPrice - RefPick(24999, 1, 2, new[] { 25012.0 }, 0, 3)) < 1e-9, "named: the prior day's level: " + (t != null ? P2(t.LimitPrice) : "none"));
+                Settle(sime);
+            }
+            Order e3 = place(",\"targetLevels\":\"\",\"targetSession\":\"ONH\",\"targetMinR\":0,\"targetCapR\":4", 16);
+            if (e3 != null)
+            {
+                Fill(e3, 1, 24999);
+                Order t = LegOf(sime, e3, "target", 1);
+                Check(t != null && Math.Abs(t.LimitPrice - RefPick(24999, 1, 2, new[] { onH }, 0, 4)) < 1e-9, "named: the overnight high alone (" + P2(onH) + "): " + (t != null ? P2(t.LimitPrice) : "none"));
+                Settle(sime);
+            }
+            // the middle band of 5 minute bars at the fill
+            Order e4 = place(",\"bandMidMinutes\":5", 16);
+            if (e4 != null)
+            {
+                Check(json(e4).Contains("\"t1\":16,\"t1Share\":100,\"t1Band\":5"), "band: the strategy: " + json(e4));
+                Fill(e4, 1, 24999);
+                int k = RefLast(q5.Ends, lastW);
+                double want = RefBand(24999, 1, RefMid(q5.Closes, k));
+                Order t = LegOf(sime, e4, "target", 1);
+                Check(double.IsNaN(want) ? t == null : t != null && Math.Abs(t.LimitPrice - want) < 1e-9, "band: the target at the fill the engine's (" + (double.IsNaN(want) ? "none" : P2(want)) + "): " + (t != null ? P2(t.LimitPrice) : "none"));
+                Settle(sime);
+            }
+            // the EMA trail, no target (the trader's No target rule on)
+            Order e5 = place(",\"emaTrailMinutes\":5,\"emaTrailLength\":9", 0);
+            if (e5 != null)
+            {
+                Check(json(e5).Contains("\"emaTrail\":5,\"emaLength\":9") && !json(e5).Contains("\"t1\""), "EMA trail: the strategy: " + json(e5));
+                Fill(e5, 1, 24999);
+                int k = RefLast(q5.Ends, lastW);
+                double want = RefTrailFirst(24999, 1, RefEma(q5.Closes, 9)[k]);
+                Order s = LegOf(sime, e5, "stop", 1);
+                Check(s != null && Math.Abs(s.StopPrice - want) < 1e-9 && LegOf(sime, e5, "target", 1) == null, "EMA trail: the first stop at the fill the engine's (" + P2(want) + "), no target: " + (s != null ? P2(s.StopPrice) : "none"));
+                Check(Last(page, "agentPlan").Contains("\"emaTrailMinutes\":5,\"emaTrailLength\":9") && FileText("agent-manrae.log").Contains("EMA trail 9 EMA of 5 minute bars"), "EMA trail: the plan's fields said back to the page and in the agent's log: " + Last(page, "agentPlan"));
+                Settle(sime);
+            }
+            // with the session's bars held: the conflicts the bars' own refusals do not reach first
+            session();
+            P(RulesWith(",\"noTarget\":true"));
+            int calls = sime.Calls.Count;
+            Action<int, int, string, string> no = (q, target, extra, has) => { A(MxPlan(NewId(), q, 8, target, extra)); Check(AgentReject().Contains(has) && sime.Calls.Count == calls, "0.9.2 (bars held): " + has + ": " + AgentReject()); };
+            no(1, 0, ",\"emaTrailMinutes\":1,\"emaTrailLength\":9,\"atrBarMinutes\":1,\"atrMult\":2", "the EMA trail goes alone");
+            no(1, 0, ",\"emaTrailMinutes\":1,\"emaTrailLength\":9,\"beTicks\":8", "the EMA trail goes alone");
+            no(1, 0, ",\"emaTrailMinutes\":1,\"emaTrailLength\":9,\"rangeTicks\":40,\"rangeBehind\":1,\"beTicks\":8", "the EMA trail goes alone");
+            no(1, 16, ",\"emaTrailMinutes\":1,\"emaTrailLength\":9", "the EMA trail has no target");
+            no(1, 0, ",\"emaTrailMinutes\":1,\"emaTrailLength\":9,\"stopPrice\":24990", "stopPrice and the EMA trail are refused together");
+            no(1, 0, ",\"emaTrailMinutes\":1,\"emaTrailLength\":9,\"bandMidMinutes\":1", "the middle band target needs targetTicks");
+            no(1, 0, ",\"targetLevels\":\"\",\"targetMinR\":0,\"targetCapR\":2", "the whole target at the nearest level needs targetTicks");
+            no(1, 0, ",\"bandMidMinutes\":1", "the middle band target needs targetTicks");
+            no(1, 16, ",\"bandMidMinutes\":1,\"targetLevels\":\"\",\"targetMinR\":0,\"targetCapR\":2", "bandMidMinutes and targetLevels are refused together");
+            no(1, 16, ",\"targetLevels\":\"\",\"targetMinR\":0,\"targetCapR\":2,\"stopPrice\":24990,\"targetR\":2", "targetR and the whole target at the nearest level are refused together");
+            no(1, 16, ",\"bandMidMinutes\":1,\"stopPrice\":24990,\"targetR\":2", "targetR and the middle band target are refused together");
+            no(2, 16, ",\"firstTicks\":8,\"firstQty\":1,\"bandMidMinutes\":1", "the middle band target goes on a plan without a split");
+            no(2, 16, ",\"firstTicks\":8,\"firstQty\":1,\"targetLevels\":\"\",\"targetMinR\":0,\"targetCapR\":2", "the whole target at the nearest level goes on a plan without a split");
+            no(2, 16, ",\"firstTicks\":8,\"firstQty\":1,\"firstLevels\":\"25010\",\"firstMinR\":0.5,\"firstCapR\":1.5,\"targetLevels\":\"\",\"targetMinR\":0,\"targetCapR\":2", "the whole target at the nearest level goes on a plan without a split");
+            no(1, 16, ",\"firstLevels\":\"25010\",\"firstMinR\":0.5,\"firstCapR\":1.5,\"targetLevels\":\"\",\"targetMinR\":0,\"targetCapR\":2", "goes on a split");
+            P(RulesWith(""));
+        });
+        Part("0.9.2: every plan refusal in plain words; the bars not held refused by name; a stop-limit and Order Strategies off", () =>
+        {
+            Fresh();
+            typeof(ChartBridgeOrders).GetMethod("ClearStrategies", PS).Invoke(null, null);   // no trade seen: no engine bars held
+            ChartBridgeSwitches.Note("strategies", "on");
+            Last2();
+            int calls = sime.Calls.Count;
+            Action<int, int, string, string, string> refused = (q, target, extra, has, what) => { A(MxPlan(NewId(), q, 8, target, extra)); Check(AgentReject().Contains(has) && sime.Calls.Count == calls, "0.9.2: " + what + ": " + AgentReject()); };
+            refused(1, 16, ",\"targetMinR\":0,\"targetCapR\":2", "targetLevels, targetMinR and targetCapR go together", "the nearest level without its levels");
+            refused(1, 16, ",\"targetSession\":\"ONH\"", "targetLevels, targetMinR and targetCapR go together", "targetSession alone");
+            refused(1, 16, ",\"targetLevels\":\"25010;x\",\"targetMinR\":0,\"targetCapR\":2", "targetLevels must be up to ten prices joined by ;", "a level that is not a price");
+            refused(1, 16, ",\"targetLevels\":\"\",\"targetSession\":\"ONH;PDH\",\"targetMinR\":0,\"targetCapR\":2", "targetSession must be names joined by ; from ONH, ONL, IBH, IBL, VWAP and dPOC", "a session level not one of the six");
+            refused(1, 16, ",\"targetLevels\":\"\",\"targetMinR\":101,\"targetCapR\":2", "targetMinR must be a number from 0 to 100 (R)", "a least over 100");
+            refused(1, 16, ",\"targetLevels\":\"\",\"targetMinR\":0,\"targetCapR\":0", "targetCapR must be a number above 0 and at most 100 (R)", "a cap of 0");
+            refused(1, 16, ",\"targetLevels\":\"25010\",\"targetMinR\":0,\"targetCapR\":2", "needs the session's own levels for MNQ (VWAP, the developing POC, the overnight and the initial balance)", "every session level, not held");
+            refused(1, 16, ",\"targetLevels\":\"\",\"targetSession\":\"IBH\",\"targetMinR\":0,\"targetCapR\":2", "needs the session's own levels for MNQ (IBH)", "a named session level, not held");
+            refused(1, 16, ",\"bandMidMinutes\":3", "bandMidMinutes must be 1 or 5", "a band of 3 minute bars");
+            refused(1, 16, ",\"bandMidMinutes\":0", "bandMidMinutes must be a whole number of 1 or more", "a band of 0");
+            refused(1, 16, ",\"bandMidMinutes\":1", "the middle band target needs the session's own 1 minute bars for MNQ", "the band's bars not held");
+            refused(1, 16, ",\"bandMidMinutes\":5", "the middle band target needs the session's own 5 minute bars for MNQ", "the band's 5 minute bars not held");
+            refused(1, 0, ",\"emaTrailMinutes\":1", "an entry with no target is not allowed", "the EMA trail with no target while the rules say no");
+            P(RulesWith(",\"noTarget\":true"));
+            refused(1, 0, ",\"emaTrailMinutes\":1", "emaTrailMinutes and emaTrailLength go together", "the EMA trail without its length");
+            refused(1, 0, ",\"emaTrailLength\":9", "emaTrailMinutes and emaTrailLength go together", "the EMA length alone");
+            refused(1, 0, ",\"emaTrailMinutes\":2,\"emaTrailLength\":9", "emaTrailMinutes must be 1 or 5", "an EMA trail on 2 minute bars");
+            refused(1, 0, ",\"emaTrailMinutes\":1,\"emaTrailLength\":1", "emaTrailLength must be a whole number of bars from 2 to 200", "an EMA of 1");
+            refused(1, 0, ",\"emaTrailMinutes\":1,\"emaTrailLength\":250", "emaTrailLength must be a whole number of bars from 2 to 200", "an EMA of 250");
+            refused(1, 0, ",\"emaTrailMinutes\":1,\"emaTrailLength\":9.5", "emaTrailLength must be a whole number of 1 or more", "an EMA length that is not whole");
+            refused(2, 0, ",\"emaTrailMinutes\":1,\"emaTrailLength\":9,\"firstTicks\":8,\"firstQty\":1", "split", "the EMA trail on a split");
+            refused(1, 0, ",\"emaTrailMinutes\":5,\"emaTrailLength\":9", "the EMA trail needs the session's own 5 minute bars for MNQ", "the EMA trail's bars not held");
+            P(RulesWith(""));
+            A(MxPlan(NewId(), 1, 8, 16, ",\"limitPrice\":25002,\"targetLevels\":\"\",\"targetSession\":\"\",\"targetMinR\":0,\"targetCapR\":2", "stopLimit", "25001"));
+            Check(AgentReject().Contains("stop-limit") && sime.Calls.Count == calls, "0.9.2: a stop-limit plan with the nearest level: " + AgentReject());
+            ChartBridgeSwitches.Note("strategies", "off");
+            refused(1, 16, ",\"targetLevels\":\"\",\"targetSession\":\"\",\"targetMinR\":0,\"targetCapR\":2", "managed exits need Order Strategies on", "Order Strategies off");
+            ChartBridgeSwitches.Note("strategies", "on");
+            double tickWas = mnq.MasterInstrument.TickSize;
+            mnq.MasterInstrument.TickSize = 0.5;
+            try { refused(1, 16, ",\"bandMidMinutes\":1", "go on a root with a 0.25 tick only", "a tick that is not 0.25"); }
+            finally { mnq.MasterInstrument.TickSize = tickWas; }
+        });
+        // the review of 0.9.2: the trade that finishes the fill's own bar comes before the execution reaches ChartBridge (the legs
+        // are placed after it). As run, but trade fill + 1 (it finishes the fill's bar) is seen between the entry and its fill, the
+        // execution's own time the fill's trade's; the stop moves recorded from trade fill + 2.
+        Func<int, int, string, double, List<string>> runLate = (fill, end, strat, price) =>
+        {
+            List<string> got = new List<string>();
+            long now = 0;
+            NinjaTrader.Core.GeneralOptionsClass.Zone = ChartBridgeTime.Eastern;
+            ChartBridgeServer.ClockForHarness = () => new DateTime(1970, 1, 1).AddMilliseconds(now);
+            ChartBridgeOrders.StrategyClock = () => now;
+            ChartBridgeOrders.StrategyInline = true;
+            now = wall[0] - 7200000;
+            ChartBridgeOrders.NoteLast("MNQ", px[0], now / 1000.0, 1);
+            for (int j = 0; j <= fill; j++) { now = wall[j]; ChartBridgeOrders.NoteLast("MNQ", px[j], wall[j] / 1000.0, vol[j]); }
+            bool buy = strat.StartsWith("buy");
+            Order e;
+            string why = ChartBridgeOrders.PlaceAgentEntry("manrae", "{\"type\":\"order\",\"account\":\"SIM-E\",\"root\":\"MNQ\",\"side\":\"" + (buy ? "buy" : "sell") + "\",\"kind\":\"limit\",\"qty\":1,\"price\":" +
+                                                           px[fill].ToString("0.##", CultureInfo.InvariantCulture) + ",\"strategy\":{" + strat.Substring(strat.IndexOf(' ') + 1) + "}}", out e);
+            if (e == null) { got.Add("not placed: " + why); return got; }
+            now = wall[fill + 1];
+            ChartBridgeOrders.NoteLast("MNQ", px[fill + 1], wall[fill + 1] / 1000.0, vol[fill + 1]);   // finishes the fill's bar, before the execution
+            FieldInfo fu = typeof(ChartBridgeServer).GetField("execUtcMs", PS), fs = typeof(ChartBridgeServer).GetField("execUtcSet", PS);
+            DateTime utc = TimeZoneInfo.ConvertTimeToUtc(new DateTime(1970, 1, 1).AddMilliseconds(wall[fill]), ChartBridgeTime.Eastern);
+            fu.SetValue(null, (utc - new DateTime(1970, 1, 1)).TotalMilliseconds); fs.SetValue(null, true);
+            try { Fill(e, 1, price); } finally { fs.SetValue(null, false); }
+            Order sl = LegOf(sime, e, "stop", 1);
+            if (sl == null) { got.Add("no stop leg"); return got; }
+            Action<string, Order> prev = sime.OnCall;
+            sime.OnCall = (kind, o) => { if (kind == "change" && o.Name != null && o.Name.Contains(" stop ")) { o.StopPrice = o.StopPriceChanged; o.OrderState = OrderState.Working; Update(o); } else if (prev != null) prev(kind, o); };
+            try
+            {
+                for (int j = fill + 2; j < end; j++)
+                {
+                    now = wall[j];
+                    int k0 = sime.Calls.Count;
+                    ChartBridgeOrders.NoteLast("MNQ", px[j], wall[j] / 1000.0, vol[j]);
+                    foreach (string call in sime.Calls.Skip(k0))
+                    {
+                        Match mm = Regex.Match(call, "^change " + Regex.Escape(sl.Name) + " L[^ ]* S([0-9.]+) ");
+                        if (mm.Success) got.Add(j + ":" + Dn(mm.Groups[1].Value).ToString("0.##", CultureInfo.InvariantCulture));
+                    }
+                }
+            }
+            finally { sime.OnCall = prev; }
+            return got;
+        };
+        Part("0.9.2 (the review): the fill's own bar finished before its execution came: the EMA and ATR trails still take that bar's move, by the same rules", () =>
+        {
+            Func<int, bool> barEnds = j => b1.BarOf[j + 1] != b1.BarOf[j] && b1.BarOf[j + 2] == b1.BarOf[j + 1];   // trade j + 1 finishes j's bar, j + 2 finishes none
+            double[] e9 = RefEma(b1.Closes, 9);
+            int emaDone = 0, atrDone = 0;
+            foreach (int sg in new[] { 1, -1 })
+            {
+                // the EMA trail: the model's first move at fill + 1 (the fill's bar), late it goes at fill + 2, then the same
+                for (int j = 3000; j < n - 900 && emaDone < (sg > 0 ? 2 : 3); j++)
+                {
+                    if (!barEnds(j)) continue;
+                    int k0 = RefLast(b1.Ends, wall[j]), lo, cl;
+                    double first = RefTrailFirst(px[j], sg, k0 < 0 ? double.NaN : e9[k0]);
+                    List<string> normal = ModelEma(wall, px, j, j + 800, sg, b1, e9, first, out lo, out cl);
+                    if (normal.Count < 2 || normal[0].Split(':')[0] != (j + 1).ToString(CultureInfo.InvariantCulture)) continue;
+                    List<string> want = ModelEma(wall, px, j, j + 800, sg, b1, e9, first, out lo, out cl, j + 2);
+                    if (want.Count == 0 || want[0].Split(':')[0] != (j + 2).ToString(CultureInfo.InvariantCulture)) continue;
+                    fresh();
+                    List<string> got = runLate(j, j + 800, (sg > 0 ? "buy" : "sell") + " \"name\":\"agent manrae\",\"stop\":8,\"emaTrail\":1,\"emaLength\":9", px[j]);
+                    Check(string.Join(";", got) == string.Join(";", want), "EMA trail " + (sg > 0 ? "long" : "short") + " at trade " + j + ", the fill's bar finished by trade " + (j + 1) + " before the execution: that bar's move (" + normal[0] + ") goes at the next trade, then the same: got " + string.Join(";", got) + ", want " + string.Join(";", want));
+                    Settle(sime);
+                    emaDone++;
+                }
+                // the ATR trail (1 minute, x 2, its stop 20 points away): ChartBridge's own moves with the bar seen first, then late
+                for (int j = 3001; j < n - 900 && atrDone < (sg > 0 ? 2 : 3); j += 1)
+                {
+                    if (!barEnds(j)) continue;
+                    string stopAt = (px[j] - sg * 20).ToString("0.##", CultureInfo.InvariantCulture);
+                    string strat = (sg > 0 ? "buy" : "sell") + " \"name\":\"agent manrae\",\"stop\":80,\"stopAt\":" + stopAt + ",\"t1\":300,\"t1Share\":100,\"atrTrail\":1,\"atrMult\":2";
+                    fresh();
+                    List<string> normal = run(j, j + 800, strat, 1, px[j], null, null, 1);
+                    Settle(sime);
+                    if (normal.Count < 2 || normal[0].Split(':')[0] != (j + 1).ToString(CultureInfo.InvariantCulture) || wall[int.Parse(normal[1].Split(':')[0], CultureInfo.InvariantCulture)] - wall[j + 2] < 1000) { j += 200; continue; }
+                    string price0 = normal[0].Split(':')[1];
+                    if (sg > 0 ? !(Dn(price0) < px[j + 2]) : !(Dn(price0) > px[j + 2])) { j += 200; continue; }
+                    List<string> want = new List<string> { (j + 2) + ":" + price0 };
+                    want.AddRange(normal.Skip(1));
+                    fresh();
+                    List<string> got = runLate(j, j + 800, strat, px[j]);
+                    Check(string.Join(";", got) == string.Join(";", want), "ATR trail " + (sg > 0 ? "long" : "short") + " at trade " + j + ", the fill's bar finished by trade " + (j + 1) + " before the execution: that bar's move (" + normal[0] + ") goes at the next trade, then the same: got " + string.Join(";", got) + ", want " + string.Join(";", want));
+                    Settle(sime);
+                    atrDone++;
+                }
+            }
+            Check(emaDone == 3 && atrDone == 3, "the review: the cases ran: EMA " + emaDone + " of 3, ATR " + atrDone + " of 3");
+            ChartBridgeOrders.StrategyInline = false;
+        });
+        Part("0.9.2: the EMA trail through a feed drop: its stop kept, the bars rebuilt from NinjaTrader's history and checked, the bars it missed caught up, then the same moves", () =>
+        {
+            int fill = 13592, end = 16500, a = 14100, bb = 14600;   // a short whose moves at 14148 and 14549 fall in the drop
+            string strat = "sell \"name\":\"agent manrae\",\"stop\":8,\"emaTrail\":1,\"emaLength\":9";
+            fresh();
+            List<string> want = run(fill, end, strat, 1, px[fill], null, null, 1);
+            Settle(sime);
+            fresh();
+            ChartBridgeOrders.EngHistory = historyOf(false, false);
+            List<string> got = run(fill, end, strat, 1, px[fill], j => { if (j == a) ChartBridgeOrders.BarTrailFeedDropped("MNQ"); return j < a || j >= bb; }, null, 1);
+            bool rebuilt = ChartBridgeOrders.EngSessionProven("MNQ", 1);
+            Settle(sime);
+            Func<List<string>, int, List<string>> from = (xs, j0) => xs.Where(x => int.Parse(x.Split(':')[0], CultureInfo.InvariantCulture) >= j0).ToList();
+            List<string> gotAfter = from(got, bb);
+            Check(rebuilt && Logged("the bars its EMA trail reads are lost"), "EMA trail: the lost bars said, then rebuilt from NinjaTrader's history");
+            // the rebuild holds once NinjaTrader's history reaches 60 s past the first live trade after the drop: its catch-up then
+            // replays every bar missed until then (some after the feed came back) and sends one move, to the stop the last of them put
+            int r = gotAfter.Count == 0 ? int.MaxValue : int.Parse(gotAfter[0].Split(':')[0], CultureInfo.InvariantCulture);
+            Func<string, int> at = x => int.Parse(x.Split(':')[0], CultureInfo.InvariantCulture);
+            List<string> missed = want.Where(x => at(x) >= a && at(x) <= r).ToList();
+            string caught = missed.Count == 0 ? null : missed.Last().Split(':')[1];
+            Check(missed.Count >= 2 && gotAfter.Count > 0 && gotAfter[0].Split(':')[1] == caught && string.Join(";", got.Where(x => at(x) > r)) == string.Join(";", want.Where(x => at(x) > r)) &&
+                  got.Where(x => at(x) < a).SequenceEqual(want.Where(x => at(x) < a)) && !got.Any(x => at(x) >= a && at(x) < r),
+                  "EMA trail: the same moves before the drop, none while the bars are lost; once rebuilt, the catch-up's one move to where the " + missed.Count + " bars it missed put the stop (" + caught + "), then the same moves (got " + string.Join(";", got) + ", want " + string.Join(";", want) + ")");
+            ChartBridgeOrders.StrategyInline = false;
+            ChartBridgeOrders.EngHistory = null;
+        });
+        piecesFiveRestart = () => Part("0.9.2: after a restart: the EMA trail, the middle band and the whole target at the nearest level read back from managed.txt and resumed", () =>
+        {
+            foreach (string strat in new[] { "buy \"name\":\"agent manrae\",\"stop\":8,\"emaTrail\":1,\"emaLength\":9", "buy \"name\":\"agent manrae\",\"stop\":20,\"t1\":40,\"t1Share\":100,\"t1Band\":1",
+                                             "sell \"name\":\"agent manrae\",\"stop\":24,\"t1\":40,\"t1Share\":100,\"t1MinR\":0,\"t1CapR\":2,\"t1Prior\":\"19872;19838\",\"t1Session\":\"ONL;VWAP\"" })
+            {
+                fresh();
+                int fill = 30001;
+                run(fill, fill + 3, strat, 1, px[fill], null, null, 1);
+                Order e = sime.Orders.Last(o => ChartBridgeAgents.IsEntryName(o.Name));
+                string tag = Tag(e);
+                bool hadTarget = LegOf(sime, e, "target", 1) != null;
+                Dictionary<Account, double> since = new Dictionary<Account, double>((Dictionary<Account, double>)typeof(ChartBridgeOrders).GetField("ConnectedSince", PS).GetValue(null));
+                ChartBridgeOrders.Clear();
+                foreach (KeyValuePair<Account, double> kv in since) ((Dictionary<Account, double>)typeof(ChartBridgeOrders).GetField("ConnectedSince", PS).GetValue(null))[kv.Key] = kv.Value;
+                ChartBridgeOrders.LoadPlansNow();
+                ChartBridgeOrders.NoteLast("MNQ", px[fill + 3], wall[fill + 3] / 1000.0, vol[fill + 3]);
+                ChartBridgeOrders.CheckLegs(wall[fill + 3]);
+                object m = typeof(ChartBridgeOrders).GetMethod("ManagedOf", PS).Invoke(null, new object[] { tag });
+                object s = m == null ? null : m.GetType().GetField("S").GetValue(m);
+                bool noMoves = m != null && (bool)m.GetType().GetField("NoMoves").GetValue(m);
+                string j = s == null ? "" : (string)s.GetType().GetField("Json").GetValue(s);
+                string key = strat.Contains("emaTrail") ? "\"emaTrail\":1,\"emaLength\":9" : strat.Contains("t1Band") ? "\"t1Band\":1" : "\"t1Session\":\"ONL;VWAP\"";
+                Check(m != null && !noMoves && j.Contains(key) && (strat.Contains("emaTrail") || hadTarget), "0.9.2: " + key + " read back after a restart, resumed (its target leg matched, never a mismatch): " + j + (m == null ? " (not read back)" : ""));
                 Settle(sime);
             }
             ChartBridgeOrders.StrategyInline = false;

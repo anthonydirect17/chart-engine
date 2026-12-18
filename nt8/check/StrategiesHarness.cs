@@ -320,6 +320,10 @@ public static class StrategiesHarness
             new[] { "\"name\":\"S\",\"stop\":8,\"barTrail\":2,\"barTrailOffset\":1,\"barTrailStart\":2001", "barTrailStart must be a whole number of ticks from 0 to 2000" },
             new[] { "\"name\":\"S\",\"stop\":8,\"barTrail\":2,\"barTrailOffset\":1,\"barTrailStart\":null", "barTrailStart must be a whole number of ticks from 0 to 2000" },
             new[] { "\"name\":\"S\",\"stop\":8,\"stop\":9", "strategy has a key twice" },
+            // 0.9.2: the three new exits are an agent's plan only (as 0.7.0's)
+            new[] { "\"name\":\"S\",\"stop\":8,\"emaTrail\":1,\"emaLength\":9", "go on an agent's plan only" },
+            new[] { "\"name\":\"S\",\"stop\":8,\"t1\":8,\"t1Share\":100,\"t1Band\":1", "go on an agent's plan only" },
+            new[] { "\"name\":\"S\",\"stop\":8,\"t1\":8,\"t1Share\":100,\"t1MinR\":0,\"t1CapR\":2,\"t1Prior\":\"\",\"t1Session\":\"\"", "go on an agent's plan only" },
         };
         foreach (string[] r in bad)
         {
