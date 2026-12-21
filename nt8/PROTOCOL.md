@@ -1672,8 +1672,7 @@ what it says of NQ holds for every root captured.
     `rawGuard.note` says so. A PC with no archive yet sets `rawGuard = off` until it has one. A `rawArchive` that is not a full
     path, or is the ticks folder or inside it, is not used (held).
   - **`rawGuard = off`:** 0.9.2's deletes and Output words, no receipt asked, no ledger written. Still different from 0.9.2:
-    `/diag` `tickFile.rawGuard` (it says off), a batch the disk refuses counted in `droppedDisk` (and `lastError`), and a day file
-    whose key is not registered said with its key rather than its file base.
+    `/diag` `tickFile.rawGuard` (it says off), and a batch the disk refuses counted in `droppedDisk` (and `lastError`).
   - Not guarded, as before: `.day.last` (a copy of a part The Desk stored), `.day.sent`, `.day.asked`, a day file The Desk
     answered stored, and a day's earlier set replaced by a newer set of the same day (`FinishDay`, `SetAside`).
   - **`ticks/tickledger.txt`** (the capture-quality design's ledger, its section 4.1; with the guard on only): append only, never deleted or cut by

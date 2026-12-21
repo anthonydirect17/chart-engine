@@ -21,7 +21,7 @@ order path's included, is the 0.9.2 file byte for byte (`test/nt8-record.test.js
    **A PC with no archive yet (WORK today) sets `rawGuard = off` in its config.txt before its F5**, so it never holds every
    delete by surprise. `rawGuard = off` keeps 0.9.2's deletes and Output words and writes no ledger. What still differs from
    0.9.2 with it off: `/diag` gains `tickFile.rawGuard` (saying it is off); a batch the disk refuses is counted in `droppedDisk`
-   (it was lost unseen); a day file whose key is not registered is said with its key, not its file base.
+   (it was lost unseen); the sender's start deletes the guard's own check markers of a run cut short (none exist with it off).
 4. **The archive's identity** (the independent review, B1): an archive that is the ticks folder under another name (a link, a
    junction, subst, a mapped drive, a local share, a short name), inside it, or holding it, is refused. ChartBridge writes a
    marker in each folder (`tickguard.<id>.probe`) and looks for it in the other, then deletes both, at every check and again
