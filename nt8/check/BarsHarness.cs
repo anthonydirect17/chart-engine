@@ -133,6 +133,7 @@ public static partial class BarsHarness
             TicksMorningSwitch(dir);     // 0.8.0: tickFileMorning = off: no weekday morning catch-up; the evening window and the weekend stay
             TicksOtherLane(dir);         // 0.8.0 review D7: the other roots' own queue, budget and drops; their refused or old files pruned; NQ never
             TicksRawGuard(dir);          // 0.9.3 (Directive 005 T1.7): no file that holds trades deleted without a checked archive copy, on every path
+            TicksRawGuardPaths(dir);     // 0.9.3, the review's fixes: an alias of the ticks folder never the archive, the archive once a minute, the packed ask, the refused day, the start line, a refused write counted
         }
         catch (Exception ex) { Check(false, "bars harness threw: " + ex); }
         finally

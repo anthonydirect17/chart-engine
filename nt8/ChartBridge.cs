@@ -138,9 +138,9 @@ namespace NinjaTrader.NinjaScript.AddOns
         //                                  NQ's files never give up their room to them; see ChartBridgeTicks.cs)
         //   tickFileQuotes = on           (0.8.0: the bid and ask in the tick file's chunks and day parts, cols u,p,v,s,b,a; OFF by
         //                                  default: 0.7.x's four columns. On only once The Desk and the caretaker read the six)
-        //   rawArchive = <full path>      (0.9.3: the folder holding this PC's archive copies of the tick files; before any raw,
-        //   rawGuard = off                 state or day file is deleted, a copy there of the same size and sha256 is checked; not set:
-        //   rawHeldMaxMB, rawMinFreeMB     none is deleted. rawGuard = off is 0.9.2's deletes; the two numbers raise alerts only)
+        //   rawArchive = <full path>      (0.9.3: this PC's archive folder of the tick files; no raw, state or day file is deleted
+        //                                  until a copy there of the same size and sha256 is checked; not set: none is deleted.
+        //                                  rawGuard = off: 0.9.2's deletes. rawHeldMaxMB, rawMinFreeMB: alerts only. ChartBridgeTicks.cs)
         //   heartbeatFile = off           (0.8.0: the heartbeat file a watcher on this PC reads, written every 60 s while ChartBridge
         //                                  runs; default ChartBridge\heartbeat.json in this folder; a full path moves it; see
         //                                  ChartBridgeHeartbeat below)

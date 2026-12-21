@@ -8,8 +8,8 @@ holds trades with no other copy it made itself (`.raw`, `.state`, a waiting `.da
 `.day.jsonl.unstored`) until the folder `rawArchive` names holds a copy of it of the same size and sha256, read by ChartBridge
 itself at that moment. It is BUILT, NOT INSTALLED, built on 0.9.2 (itself staged, not yet compiled on every PC); it goes to an
 independent review (deletion logic) and then to its install card (by hand on each trading PC while flat, outside market hours).
-Only `ChartBridgeTicks.cs` changes, and `ChartBridge.cs`'s version line and three comment lines; the order path is the 0.9.2 file
-byte for byte (`test/nt8-record.test.js`). The page is unchanged: `live/COMPAT.json` `minChartBridge` stays 0.6.2.
+Only `ChartBridgeTicks.cs` changes, and `ChartBridge.cs`'s version line and three comment lines; every other add-on file, the
+order path's included, is the 0.9.2 file byte for byte (`test/nt8-record.test.js`). The page is unchanged: `live/COMPAT.json` `minChartBridge` stays 0.6.2.
 
 1. **Every delete path guarded:** the raw deleted once packed, the files left of a packed day, the prune of another root's day
    older than 14 days or refused by The Desk. Without a receipt for each such file, nothing of that session and contract is
@@ -17,13 +17,22 @@ byte for byte (`test/nt8-record.test.js`). The page is unchanged: `live/COMPAT.j
    tried again at each look at the folder. A file that changes between its check and the delete is not deleted.
 2. **The disk:** held files never count against `tickFileMaxMB` (the capture never loses a trade to the guard); over
    `rawHeldMaxMB` (2048) of held files, or under `rawMinFreeMB` (20480) free, an alert, and still nothing is deleted.
-3. **Not set:** with no `rawArchive` line, nothing that holds trades is deleted. `rawGuard = off` is 0.9.2's deletes exactly.
-4. **`ticks/tickledger.txt`**, the capture-quality design's append-only ledger (its section 4.1), starts here with the events of
+3. **Not set:** with no `rawArchive` line, nothing that holds trades is deleted, and one Output line at the start says so.
+   **A PC with no archive yet (WORK today) sets `rawGuard = off` in its config.txt before its F5**, so it never holds every
+   delete by surprise. `rawGuard = off` keeps 0.9.2's deletes and Output words and writes no ledger. What still differs from
+   0.9.2 with it off: `/diag` gains `tickFile.rawGuard` (saying it is off); a batch the disk refuses is counted in `droppedDisk`
+   (it was lost unseen); a day file whose key is not registered is said with its key, not its file base.
+4. **The archive's identity** (the independent review, B1): an archive that is the ticks folder under another name (a link, a
+   junction, subst, a mapped drive, a local share, a short name), inside it, or holding it, is refused. ChartBridge writes a
+   marker in each folder (`tickguard.<id>.probe`) and looks for it in the other, then deletes both. The archive is looked at at
+   most once a minute, so a share that does not answer costs one wait a minute.
+5. **`ticks/tickledger.txt`**, the capture-quality design's append-only ledger (its section 4.1), starts here with the events of
    this release only (`held`, `raw-deleted`, `pruned`, `held-gone`, `alert`, `alert-over`); its other lines come with that design's
    release.
 
-The cases written before 0.9.3 run with `rawGuard = off` and pass unchanged (0.9.2's behaviour); `check/TicksHarness.cs`
-`TicksRawGuard` runs the guard on every path (`npm run check:orders`).
+The cases written before 0.9.3 run with `rawGuard = off` and pass unchanged; `check/TicksHarness.cs` `TicksRawGuard` and
+`TicksRawGuardPaths` run the guard on every path (`npm run check:orders`), the review's cases included (a linked archive, the
+packed ask, a refused day's immediate prune, a held day's waiting day file).
 
 ## ChartBridge 0.9.2 (2026-12-18): three more of the engine's exits, built, not installed
 

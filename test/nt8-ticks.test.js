@@ -300,6 +300,7 @@ test('tick file (0.9.3, Directive 005 T1.7): the raw guard: every File.Delete of
     DayTaken: 5,        // .day.sent after a try; .day.last put in place; the .day.jsonl and its .day.sent once The Desk answered stored
     DeleteFiles: 1,     // the raw, .day.last, .day.asked and the state: GUARDED (the raw and the state)
     PruneOthers: 1,     // every file of another root's old or refused day: GUARDED (raw, state, day, refused, unstored)
+    ProbeArchive: 2,    // its own two check markers (tickguard.<guid>.probe, never a tick file's name), deleted at once
   }, 'the deletes and moves of the ticks folder, by method');
   assert.doesNotMatch(raw, /Directory\.Delete\(/);
   const ticks2 = strip(raw);
@@ -313,9 +314,15 @@ test('tick file (0.9.3, Directive 005 T1.7): the raw guard: every File.Delete of
   assert.match(ticks2, /GuardedEnds = \{ "\.raw", "\.state", "\.day\.jsonl", "\.day\.jsonl\.refused", "\.day\.jsonl\.unstored" \};/, 'the files that need a receipt');
   // the receipt: the archive's file named as the file, or as it plus "." and 8 hex digits; never .part or .sha256; never the file itself
   const nr = between(ticks2, 'private static string NoReceipt(', 'private static string Guard(');
+  // the review's B1: the archive's identity is probed both ways before any receipt is read
+  const probe = between(ticks2, 'private static string ProbeArchive(', 'private static bool SeenUnder(');
+  assert.match(probe, /if \(SeenUnder\(set, inTicks\) \|\| SeenUnder\(Folder, inArch\)\)/);
+  assert.match(ticks2, /public const string ProbePrefix = "tickguard\.";/);
+  assert.match(ticks2, /return Directory\.GetFiles\(folder, name, SearchOption\.AllDirectories\)\.Length > 0;/);
   assert.match(nr, /cn != name && !\(cn\.Length == name\.Length \+ 9 && cn\[name\.Length\] == '\.' && Hex8\(/);
   assert.match(nr, /string\.Equals\(Path\.GetFullPath\(c\), Path\.GetFullPath\(path\), StringComparison\.OrdinalIgnoreCase\)\) continue;/);
-  assert.match(nr, /if \(Sha256Hex\(c\.FullName\) == sha\) \{ why = null; break; \}/, 'the archive copy hashed by ChartBridge itself');
+  assert.match(nr, /if \(Sha256Hex\(c\.FullName\) == sha\)/, 'the archive copy hashed by ChartBridge itself');
+  assert.match(nr, /if \(why != null\) Verdicts\[path\] = new Verdict \{ Sig = sig, Why = why \}; else Verdicts\.Remove\(path\);/, 'only a refusal is kept (N2)');
   assert.match(ticks2, /it is the ticks folder or inside it \(a file would be its own receipt\)/);
   // rawArchive not set: nothing that holds trades is deleted; rawGuard = off: no receipt asked
   assert.match(ticks2, /if \(set == null\) \{ archiveSeen = "not set"; return "no-archive: /);

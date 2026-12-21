@@ -784,7 +784,7 @@ test('0.9.3: the raw guard: only ChartBridgeTicks.cs changes (and ChartBridge.cs
   const vNow = /public const string Version = "0\.9\.3";   \/\/ 0\.9\.3 \(Infrastructure Directive 005 T1\.7[^\n]*?no order path change\. 0\.9\.2 \(/.exec(cb);
   assert.ok(vNow, 'the 0.9.3 version line, its note before 0.9.2\'s');
   cb = cb.replace(vNow[0], 'public const string Version = "0.9.2";   // 0.9.2 (');
-  const cfg = /        \/\/   rawArchive = <full path>[^\n]*\n        \/\/   rawGuard = off[^\n]*\n        \/\/   rawHeldMaxMB, rawMinFreeMB[^\n]*\n/.exec(cb);
+  const cfg = /        \/\/   rawArchive = <full path>[^\n]*\n(        \/\/                                  [^\n]*\n){2}/.exec(cb);
   assert.ok(cfg, 'the three config comment lines');
   assert.strictEqual(sha(cb.replace(cfg[0], '')), '55976ed59ba72c3420435c6ca45ef03fa5d731450f9c5da34230c5f8caac762b', 'ChartBridge.cs is the 0.9.2 file but those lines');
   // the ticks file: the guard is on every delete of a file that holds trades, and it never orders

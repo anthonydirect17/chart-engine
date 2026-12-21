@@ -515,6 +515,7 @@ public static partial class BarsHarness
     static void TicksRawGuard(string dir)
     {
         lock (NinjaTrader.Code.Output.Lines) outAt = NinjaTrader.Code.Output.Lines.Count;   // the Output window's lines from here on (earlier cases said the same keys with rawGuard = off)
+        ChartBridgeTicks.ArchiveCheckEveryMs = 0;   // the archive looked at afresh at each look here (its once-a-minute cache: TicksRawGuardPaths)
         // 1. the settings: on by default; off and on; any other value leaves it on; the numbers' floors; the archive line's checks
         ChartBridgeTicks.ResetConfig();
         Check(ChartBridgeTicks.GuardOn && ChartBridgeTicks.HeldMaxBytes == 2048L * 1048576 && ChartBridgeTicks.MinFreeBytes == 20480L * 1048576, "raw guard: on by default, 2048 MB held cap, 20480 MB free floor");
@@ -587,8 +588,8 @@ public static partial class BarsHarness
             TickScan();
             string hashed = GuardNum("hashed");
             TickScan();
-            Check(File.Exists(raw) && File.Exists(state) && Guard().Contains("the archive's copy of the state file has the same size but another sha256") && GuardNum("hashed") == hashed,
-                  "raw guard: a copy of the same size and another sha256 is refused; looked at again with nothing changed, nothing is read again (" + hashed + " reads)");
+            Check(File.Exists(raw) && File.Exists(state) && Guard().Contains("the archive's copy of the state file has the same size but another sha256") && long.Parse(GuardNum("hashed")) == long.Parse(hashed) + 2,
+                  "raw guard: a copy of the same size and another sha256 is refused; looked at again with nothing changed, the refusal is not read again, only the raw's receipt is (a receipt is always read in full, the review's N2): " + hashed + " then " + GuardNum("hashed") + " reads");
             // a copy changed between the check and the delete: not deleted
             ArchiveCopy(state, arch, true);
             ChartBridgeTicks.GuardStepForHarness = () => File.AppendAllText(raw, "1,1,1,1,2,,\n");
@@ -688,12 +689,248 @@ public static partial class BarsHarness
             // rawGuard = off: 0.9.2's prune, said as without a receipt
             make("2026-09-19", "ES 12-26");
             ChartBridgeTicks.ReadConfig("rawGuard", "off");
+            int ledgerWas = LedgerLines(dir).Length;
             Check(ChartBridgeTicks.PruneOthers() == 1 && !Directory.GetFiles(td, "2026-09-19_ES_*").Any() && GuardNum("withoutReceipt") == "1" &&
-                  LedgerLines(dir).Last().StartsWith("2026-09-19 ES 12-26\tpruned\told\trawBytes=24\treceipt=none\t") &&
+                  LedgerLines(dir).Length == ledgerWas &&
                   Guard().Contains("\"on\":false,\"archive\":\"not asked (rawGuard = off)\"") && Guard().Contains("rawGuard = off: the raw, state and day files are deleted without an archive receipt (0.9.2's behaviour)") &&
-                  LoggedNew("the tick file for 2026-09-19 ES 12-26: its files are deleted (its session is 17 days old (an other root keeps 14)): a root other than NQ keeps no day The Desk refused and nothing older than 14 days, so it never takes NQ's room (rawGuard = off: without an archive receipt)"),
-                  "raw guard: rawGuard = off: pruned with no receipt asked (0.9.2), and said so: " + Guard() + " | " + string.Join(" | ", LedgerLines(dir)));
+                  LoggedNew("the tick file for 2026-09-19_ES_12-26: its files are deleted (its session is 17 days old (an other root keeps 14)): a root other than NQ keeps no day The Desk refused and nothing older than 14 days, so it never takes NQ's room") &&
+                  !LoggedNew("the tick file for 2026-09-19_ES_12-26: its files are deleted (its session is 17 days old (an other root keeps 14)): a root other than NQ keeps no day The Desk refused and nothing older than 14 days, so it never takes NQ's room ("),
+                  "raw guard: rawGuard = off: pruned with no receipt asked, 0.9.2's Output words, no ledger line (0.9.2 had none); /diag says off: " + Guard() + " | " + string.Join(" | ", LedgerLines(dir)));
             Check(Directory.GetFiles(arch).Length > 0 && File.Exists(Path.Combine(td, "tickledger.txt")), "raw guard: the archive and the ledger are never deleted by ChartBridge");
+        }
+        finally { ChartBridgeTicks.ResetConfig(); typeof(ChartBridgeTicks).GetField("capturing", BindingFlags.NonPublic | BindingFlags.Static).SetValue(null, false); }
+    }
+
+    // A directory link (a symlink on Linux and macOS, a junction on Windows): true when made.
+    static bool LinkDir(string link, string target)
+    {
+        try
+        {
+            System.Diagnostics.ProcessStartInfo p = Path.DirectorySeparatorChar == '\\'
+                ? new System.Diagnostics.ProcessStartInfo("cmd", "/c mklink /J \"" + link + "\" \"" + target + "\"")
+                : new System.Diagnostics.ProcessStartInfo("ln", "-s \"" + target + "\" \"" + link + "\"");
+            p.UseShellExecute = false; p.RedirectStandardOutput = true; p.RedirectStandardError = true;
+            using (var pr = System.Diagnostics.Process.Start(p)) { pr.WaitForExit(10000); }
+            return Directory.Exists(link);
+        }
+        catch (Exception) { return false; }
+    }
+    static void MakeEs(string td, string session, bool dayWaiting)
+    {
+        Directory.CreateDirectory(td);
+        string b = Path.Combine(td, session + "_ES_12-26");
+        File.WriteAllText(b + ".raw", "1,1,1,1,2,,\n2,1,1,1,2,,\n");
+        File.WriteAllLines(b + ".state", new[] { "run abcdefabcdef", "tick 0.25", "contract ES 12-26", "session " + session });
+        if (dayWaiting) File.WriteAllText(b + ".day.jsonl", "{\"made\":\"up\"}\n");
+    }
+
+    // 0.9.3, the independent review's fixes: B1 (an alias of the ticks folder is never the archive), S1 (the archive looked at once a
+    // minute), S2 (a base held while the folder is read is not "gone"), S3 (the guard on the packed ask, the refused day's immediate
+    // prune and a held day's waiting day file), S4 (the start line; a batch the disk refuses is counted), N4.
+    static void TicksRawGuardPaths(string dir)
+    {
+        string td = TicksDir(dir), root = Path.Combine(dir, "archive2"), arch = Path.Combine(root, "real");
+        int everyWas = ChartBridgeTicks.ArchiveCheckEveryMs;
+        ChartBridgeBars.UtcNow = () => EtToUtc(W(2026, 10, 6, 10, 0));
+        TickFresh(dir);
+        ChartBridgeTicks.ReadConfig("rawGuard", "on");
+        ChartBridgeTicks.ArchiveCheckEveryMs = 0;
+        if (Directory.Exists(root)) { foreach (string l in Directory.GetDirectories(root)) if ((new DirectoryInfo(l).Attributes & FileAttributes.ReparsePoint) != 0) Directory.Delete(l); Directory.Delete(root, true); }
+        Directory.CreateDirectory(arch);
+        try
+        {
+            // B1: a link to the ticks folder named as the archive passes the path check but never gives a receipt
+            MakeEs(td, "2026-09-21", false);
+            foreach (string f in Directory.GetFiles(td, "2026-09-21_ES_*")) ArchiveCopy(f, arch, false);
+            string alias = Path.Combine(root, "alias");
+            if (LinkDir(alias, td))
+            {
+                ChartBridgeTicks.ReadConfig("rawArchive", alias);
+                Check(ChartBridgeTicks.ArchiveProblem(alias) == null, "raw guard B1: the link passes the path check (it names another folder)");
+                Check(ChartBridgeTicks.PruneOthers() == 0 && File.Exists(Path.Combine(td, "2026-09-21_ES_12-26.raw")) && File.Exists(Path.Combine(td, "2026-09-21_ES_12-26.state")) &&
+                      Guard().Contains("it is the ticks folder under another name, inside it, or holds it") && Guard().Contains("\"archive\":\"not usable\"") &&
+                      !Directory.GetFiles(td, "tickguard.*").Any() && !Directory.GetFiles(arch, "tickguard.*").Any(),
+                      "raw guard B1: rawArchive a link to the ticks folder: the check marker is seen there, so nothing is deleted (each file would be its own receipt); both markers removed: " + Guard());
+                // a link to the real archive inside the ticks folder: the archive is reachable from inside the ticks folder: refused too
+                string inside = Path.Combine(td, "linked-archive");
+                if (LinkDir(inside, arch))
+                {
+                    ChartBridgeTicks.ReadConfig("rawArchive", arch);
+                    Check(ChartBridgeTicks.PruneOthers() == 0 && File.Exists(Path.Combine(td, "2026-09-21_ES_12-26.raw")) && Guard().Contains("it is the ticks folder under another name, inside it, or holds it"),
+                          "raw guard B1: the archive seen inside the ticks folder (a link there): refused, nothing deleted");
+                    Directory.Delete(inside);
+                }
+                else Console.WriteLine("skip raw guard B1: no directory link could be made inside the ticks folder here");
+                Directory.Delete(alias);
+            }
+            else Console.WriteLine("skip raw guard B1: no directory link could be made here (the archive-as-the-ticks-folder case is still checked by path and by the folder holding it)");
+            // the archive a real subfolder of the ticks folder (the path check), and the folder that holds the ticks folder (the probe)
+            ChartBridgeTicks.ReadConfig("rawArchive", Path.Combine(td, "sub"));
+            Directory.CreateDirectory(Path.Combine(td, "sub"));
+            Check(ChartBridgeTicks.PruneOthers() == 0 && File.Exists(Path.Combine(td, "2026-09-21_ES_12-26.raw")) && Guard().Contains("it is the ticks folder or inside it"),
+                  "raw guard B1: the archive a subfolder of the ticks folder: refused, nothing deleted");
+            Directory.Delete(Path.Combine(td, "sub"));
+            ChartBridgeTicks.ReadConfig("rawArchive", Path.GetDirectoryName(td));
+            Check(ChartBridgeTicks.ArchiveProblem(Path.GetDirectoryName(td)) == null && ChartBridgeTicks.PruneOthers() == 0 && File.Exists(Path.Combine(td, "2026-09-21_ES_12-26.raw")) &&
+                  Guard().Contains("it is the ticks folder under another name, inside it, or holds it") && !Directory.GetFiles(Path.GetDirectoryName(td), "tickguard.*").Any(),
+                  "raw guard B1: the folder that holds the ticks folder: the marker is seen below it: refused, nothing deleted, the marker removed");
+            ChartBridgeTicks.ReadConfig("rawArchive", arch);
+            Check(ChartBridgeTicks.PruneOthers() == 1 && !Directory.GetFiles(td, "2026-09-21_ES_*").Any(), "raw guard B1: the real archive: released");
+
+            // S1: the archive looked at once a minute: two held days, two looks: one probe; a minute later: one more
+            ChartBridgeTicks.ArchiveCheckEveryMs = 60000;
+            ChartBridgeTicks.ReadConfig("rawArchive", Path.Combine(root, "offline"));
+            MakeEs(td, "2026-09-20", false); MakeEs(td, "2026-09-19", false);
+            long p0 = long.Parse(GuardNum("probes"));
+            ChartBridgeTicks.PruneOthers(); ChartBridgeTicks.PruneOthers();
+            Check(long.Parse(GuardNum("probes")) == p0 + 1 && GuardNum("held") == "2" && Guard().Contains("\"archive\":\"set, not reached\""),
+                  "raw guard S1: an archive not reached is looked at once for every key of a look and every look of the minute (one probe for two days, two looks): " + GuardNum("probes"));
+            ChartBridgeBars.UtcNow = () => EtToUtc(W(2026, 10, 6, 10, 1)).AddSeconds(1);
+            ChartBridgeTicks.PruneOthers();
+            Check(long.Parse(GuardNum("probes")) == p0 + 2, "raw guard S1: a minute later it is looked at again");
+            ChartBridgeTicks.ReadConfig("rawArchive", arch);
+            ChartBridgeTicks.PruneOthers();
+            Check(long.Parse(GuardNum("probes")) == p0 + 3 && GuardNum("held") == "2", "raw guard S1: a new rawArchive line is looked at at once (no copies yet: still held)");
+            ChartBridgeTicks.ArchiveCheckEveryMs = 0;
+            ChartBridgeBars.UtcNow = () => EtToUtc(W(2026, 10, 6, 10, 0));
+            foreach (string f in Directory.GetFiles(td, "2026-09-*_ES_*")) ArchiveCopy(f, arch, false);
+            Check(ChartBridgeTicks.PruneOthers() == 2 && GuardNum("held") == "0", "raw guard S1: both released with their copies");
+
+            // S3 (c) and N1: a held old day with a waiting day file: the day file is the prune's, never sent; released with its copy
+            MakeEs(td, "2026-09-18", true);
+            ChartBridgeTicks.ReadConfig("rawArchive", null);
+            ChartBridgeTicks.ReadConfig("rawArchive", "");
+            Check(ChartBridgeTicks.PruneOthers() == 0 && GuardNum("held") == "1", "raw guard S3: the old day with a waiting day file held (no archive set)");
+            Desk desk0 = new Desk();
+            string url0 = ChartBridgeConfig.DeskUrl;
+            ChartBridgeConfig.DeskUrl = desk0.Url;
+            try
+            {
+                ChartBridgeBars.UtcNow = () => EtToUtc(W(2026, 10, 6, 17, 6));
+                int sent0 = ChartBridgeTicks.SendDays(null);
+                Check(sent0 == 0 && desk0.AllTicks().Count == 0 && File.Exists(Path.Combine(td, "2026-09-18_ES_12-26.day.jsonl")),
+                      "raw guard N1: the waiting day file of a held day is never sent (the day is the prune's)");
+            }
+            finally { desk0.Stop(); ChartBridgeConfig.DeskUrl = url0; ChartBridgeBars.UtcNow = () => EtToUtc(W(2026, 10, 6, 10, 0)); }
+            ChartBridgeTicks.ReadConfig("rawArchive", arch);
+            foreach (string f in Directory.GetFiles(td, "2026-09-18_ES_*").Where(f => !f.EndsWith(".day.jsonl"))) ArchiveCopy(f, arch, false);
+            Check(ChartBridgeTicks.PruneOthers() == 0 && Guard().Contains("the day file has no copy of the same size in the archive folder"), "raw guard S3: the waiting day file needs its own copy");
+            ArchiveCopy(Path.Combine(td, "2026-09-18_ES_12-26.day.jsonl"), arch, false);
+            Check(ChartBridgeTicks.PruneOthers() == 1 && !Directory.GetFiles(td, "2026-09-18_ES_*").Any(), "raw guard S3: released with every copy");
+            // N1: an unregistered day file's key is its own key, never the file base
+            Check((string)typeof(ChartBridgeTicks).GetMethod("DayKeyOf", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new object[] { Path.Combine(td, "2026-09-17_ES_12-26.day.jsonl") }) == "2026-09-17 ES 12-26",
+                  "raw guard N1: a day file not registered gets its key (2026-09-17 ES 12-26), not its file base");
+
+            // S2: a base held while the folder was being read is not taken for gone
+            var held = (System.Collections.IDictionary)typeof(ChartBridgeTicks).GetField("HeldBases", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+            Type hdType = typeof(ChartBridgeTicks).GetNestedType("HeldDay", BindingFlags.NonPublic);
+            object hd = Activator.CreateInstance(hdType); hdType.GetField("Key").SetValue(hd, "2026-09-16 ES 12-26"); hdType.GetField("Word").SetValue(hd, "no-archive");
+            var gac = typeof(ChartBridgeTicks).GetMethod("GuardAfterCount", BindingFlags.NonPublic | BindingFlags.Static);
+            lock (held) held["2026-09-16_ES_12-26"] = hd;   // held after the folder was read: not in that read's snapshot
+            gac.Invoke(null, new object[] { new HashSet<string>(), new HashSet<string>(), true });
+            Check(held.Contains("2026-09-16_ES_12-26") && !LedgerLines(dir).Any(l => l.StartsWith("2026-09-16 ES 12-26\theld-gone")),
+                  "raw guard S2: a day held after the folder was read is not taken for gone by that read");
+            gac.Invoke(null, new object[] { new HashSet<string> { "2026-09-16_ES_12-26" }, new HashSet<string>(), true });
+            Check(!held.Contains("2026-09-16_ES_12-26") && LedgerLines(dir).Any(l => l.StartsWith("2026-09-16 ES 12-26\theld-gone")), "raw guard S2: held when read and no file left: gone");
+        }
+        finally { ChartBridgeTicks.ArchiveCheckEveryMs = everyWas; ChartBridgeTicks.ResetConfig(); typeof(ChartBridgeTicks).GetField("capturing", BindingFlags.NonPublic | BindingFlags.Static).SetValue(null, false); }
+
+        // S3 (a): the packed ask: DeleteRaw held with no copy, released once the copies are there (the next look)
+        ChartBridgeBars.UtcNow = () => EtToUtc(W(2026, 10, 9, 16, 30));   // Friday
+        TickFresh(dir);
+        ChartBridgeTicks.ReadConfig("rawGuard", "on");
+        ChartBridgeTicks.ArchiveCheckEveryMs = 0;
+        ChartBridgeTicks.ReadConfig("rawArchive", arch);
+        typeof(ChartBridgeTicks).GetMethod("LoadDays", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, null);
+        Desk desk = new Desk();
+        string urlWas = ChartBridgeConfig.DeskUrl;
+        ChartBridgeConfig.DeskUrl = desk.Url;
+        try
+        {
+            for (int i = 0; i < 4; i++) Feed(W(2026, 10, 6, 9, 30).AddSeconds(i), 25000 + i * 0.25, 1);
+            ChartBridgeTicks.WriteOnce();
+            TickScan();
+            string k6 = "2026-10-06 NQ 12-26", raw6 = Path.Combine(td, "2026-10-06_NQ_12-26.raw"), state6 = Path.Combine(td, "2026-10-06_NQ_12-26.state");
+            desk.AnswerTicks = body => "{\"ok\":true,\"stored\":true,\"packed\":false}";
+            ChartBridgeTicks.FinishDay(k6, HistOf(ChartBridgeTicks.ReadAllLive(k6)));
+            ChartBridgeTicks.SendDays(null);
+            Check(File.Exists(ChartBridgeTicks.LastPartFile(k6)) && File.Exists(raw6), "raw guard S3: stored, not packed: the last part kept");
+            desk.AnswerTicks = body => "{\"ok\":true,\"duplicate\":true,\"stored\":true,\"packed\":true}";
+            ChartBridgeBars.UtcNow = () => EtToUtc(W(2026, 10, 12, 8, 20));   // Monday morning window
+            int asked = ChartBridgeTicks.AskPacked(null);
+            Check(asked == 1 && File.Exists(raw6) && File.Exists(state6) && Lines(dir, "ticks/tickdays.txt").Contains(k6 + "\texact\t1\t1\t2") &&
+                  LoggedNew("the tick file for " + k6 + ": kept, not deleted (The Desk stored and packed it): the raw file has no copy of the same size in the archive folder"),
+                  "raw guard S3: the packed ask answers packed with no copy in the archive: tickdays.txt packed, the raw and the state kept and said");
+            Check(ChartBridgeTicks.AskPacked(null) == 0, "raw guard S3: a packed day is never asked again (the look at the folder tries the delete)");
+            ArchiveCopy(raw6, arch, false); ArchiveCopy(state6, arch, false);
+            TickScan();
+            Check(!File.Exists(raw6) && !File.Exists(state6) && !File.Exists(ChartBridgeTicks.LastPartFile(k6)) && LedgerLines(dir).Last().StartsWith(k6 + "\traw-deleted\t"),
+                  "raw guard S3: the copies there: released at the next look, raw-deleted in the ledger");
+            // N4: a packed day's files left with nothing that holds trades (its .day.last only): deleted, no raw-deleted line
+            File.WriteAllLines(Path.Combine(td, "2026-10-05_NQ_12-26.state"), new[] { "run abcdefabcdef", "tick 0.25", "contract NQ 12-26", "session 2026-10-05" });
+            int ledgerN = LedgerLines(dir).Length;
+            string why = (string)typeof(ChartBridgeTicks).GetMethod("DeleteFiles", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new object[] { "2026-10-05 NQ 12-26", false });
+            Check(why != null && File.Exists(Path.Combine(td, "2026-10-05_NQ_12-26.state")), "raw guard N4: a state alone still needs its copy: " + why);
+            ArchiveCopy(Path.Combine(td, "2026-10-05_NQ_12-26.state"), arch, false);
+            File.WriteAllText(ChartBridgeTicks.LastPartFile("2026-10-04 NQ 12-26"), "{}");
+            ledgerN = LedgerLines(dir).Length;
+            why = (string)typeof(ChartBridgeTicks).GetMethod("DeleteFiles", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new object[] { "2026-10-04 NQ 12-26", false });
+            Check(why == null && !File.Exists(ChartBridgeTicks.LastPartFile("2026-10-04 NQ 12-26")) && LedgerLines(dir).Length == ledgerN,
+                  "raw guard N4: only a .day.last left: deleted (no receipt needed), and no raw-deleted ledger line");
+        }
+        finally { desk.Stop(); ChartBridgeConfig.DeskUrl = urlWas; ChartBridgeTicks.ArchiveCheckEveryMs = everyWas; ChartBridgeTicks.ResetConfig(); typeof(ChartBridgeTicks).GetField("capturing", BindingFlags.NonPublic | BindingFlags.Static).SetValue(null, false); }
+
+        // S3 (b): a refused ES day: set aside, the immediate prune held (no copy), released once copied
+        DateTime now = EtToUtc(W(2026, 10, 6, 17, 6));
+        ChartBridgeBars.UtcNow = () => now;
+        TickFresh(dir);
+        ChartBridgeTicks.ReadConfig("rawGuard", "on");
+        ChartBridgeTicks.ArchiveCheckEveryMs = 0;
+        ChartBridgeTicks.ReadConfig("rawArchive", arch);
+        Desk desk2 = new Desk();
+        ChartBridgeConfig.DeskUrl = desk2.Url;
+        try
+        {
+            ChartBridgeTicks.ReadConfig("tickFileRoots", "NQ, ES");
+            FeedRoot("ES", "ES 12-26", W(2026, 10, 6, 9, 30), 6000, 1, 1, ChartBridgeSides.BidAsk, double.NaN, double.NaN);
+            ChartBridgeTicks.WriteOnce();
+            string k = "2026-10-06 ES 12-26";
+            TickDayBuild h = new TickDayBuild(); h.Ticks.AddRange(ChartBridgeTicks.ReadAllLive(k));
+            ChartBridgeTicks.FinishDay(k, h);
+            desk2.StatusTicks = body => 400;
+            ChartBridgeTicks.SendDays(null);
+            string b = Path.Combine(td, "2026-10-06_ES_12-26");
+            Check(File.Exists(b + ".raw") && File.Exists(b + ".state") && File.Exists(b + ".day.jsonl.refused") && GuardNum("held") == "1" &&
+                  LoggedNew("the tick file for " + k + ": kept, not deleted (The Desk refused its day): the raw file has no copy of the same size in the archive folder"),
+                  "raw guard S3: a refused ES day is set aside and its immediate prune held: nothing deleted, said");
+            foreach (string f in Directory.GetFiles(td, "2026-10-06_ES_*").Where(ChartBridgeTicks.Guarded)) ArchiveCopy(f, arch, true);
+            Check(ChartBridgeTicks.PruneOthers() == 1 && !Directory.GetFiles(td, "2026-10-06_ES_*").Any(), "raw guard S3: the refused day released once its raw, state and refused day file are copied");
+        }
+        finally { desk2.Stop(); ChartBridgeConfig.DeskUrl = urlWas; ChartBridgeTicks.ArchiveCheckEveryMs = everyWas; ChartBridgeTicks.ResetConfig(); typeof(ChartBridgeTicks).GetField("capturing", BindingFlags.NonPublic | BindingFlags.Static).SetValue(null, false); }
+
+        // S4: the start line when on with no archive; none when off or when set
+        lock (NinjaTrader.Code.Output.Lines) outAt = NinjaTrader.Code.Output.Lines.Count;
+        ChartBridgeTicks.Stop(); ChartBridgeTicks.ResetConfig();
+        ChartBridgeTicks.Start(); ChartBridgeTicks.Stop();
+        Check(LoggedNew("the tick file: rawGuard is on and rawArchive is not set: holding every delete (no archive set)"), "raw guard S4: on with no archive: one Output line at the start");
+        lock (NinjaTrader.Code.Output.Lines) outAt = NinjaTrader.Code.Output.Lines.Count;
+        ChartBridgeTicks.ReadConfig("rawGuard", "off"); ChartBridgeTicks.Start(); ChartBridgeTicks.Stop();
+        ChartBridgeTicks.ReadConfig("rawGuard", "on"); ChartBridgeTicks.ReadConfig("rawArchive", arch); ChartBridgeTicks.Start(); ChartBridgeTicks.Stop();
+        Check(!LoggedNew("rawGuard is on and rawArchive is not set"), "raw guard S4: no such line when off, or when rawArchive is set");
+        ChartBridgeTicks.ResetConfig();
+
+        // S4: a batch the disk refuses is counted as dropped (droppedDisk), never lost unseen
+        ChartBridgeBars.UtcNow = () => EtToUtc(W(2026, 10, 5, 17, 30));
+        TickFresh(dir);
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(td, "2026-10-06_NQ_12-26.raw"));   // the raw's name taken by a folder: the write fails
+            long dd0 = long.Parse(DiagNum("droppedDisk"));
+            for (int i = 0; i < 3; i++) Feed(W(2026, 10, 6, 9, 30).AddSeconds(i), 25000, 1);
+            int wrote = ChartBridgeTicks.WriteOnce();
+            Check(wrote == 0 && long.Parse(DiagNum("droppedDisk")) == dd0 + 3 && TickDiag().Contains("the tick file could not be written (") && TickDiag().Contains("3 trades not written"),
+                  "raw guard S4: a batch the disk refuses is counted in droppedDisk and said: " + DiagNum("droppedDisk"));
+            Directory.Delete(Path.Combine(td, "2026-10-06_NQ_12-26.raw"));
         }
         finally { ChartBridgeTicks.ResetConfig(); typeof(ChartBridgeTicks).GetField("capturing", BindingFlags.NonPublic | BindingFlags.Static).SetValue(null, false); }
     }
