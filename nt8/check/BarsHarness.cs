@@ -132,6 +132,8 @@ public static partial class BarsHarness
             TicksPullPerContract(dir);   // 0.8.0: each contract's final pull, one after another through the gate
             TicksMorningSwitch(dir);     // 0.8.0: tickFileMorning = off: no weekday morning catch-up; the evening window and the weekend stay
             TicksOtherLane(dir);         // 0.8.0 review D7: the other roots' own queue, budget and drops; their refused or old files pruned; NQ never
+            TicksRawGuard(dir);          // 0.9.3 (Directive 005 T1.7): no file that holds trades deleted without a checked archive copy, on every path
+            TicksRawGuardPaths(dir);     // 0.9.3, the review's fixes: an alias of the ticks folder never the archive, the archive once a minute, the packed ask, the refused day, the start line, a refused write counted
         }
         catch (Exception ex) { Check(false, "bars harness threw: " + ex); }
         finally
@@ -1612,6 +1614,9 @@ public static partial class BarsHarness
     {
         ChartBridgeTicks.Stop();
         ChartBridgeTicks.ResetConfig();
+        // 0.9.3: the cases written before the raw guard run with rawGuard = off, 0.9.2's deletes, so they also prove the switch is
+        // 0.9.2's behaviour; the guard's own cases (check/TicksHarness.cs TicksRawGuard) turn it on
+        ChartBridgeTicks.ReadConfig("rawGuard", "off");
         if (Directory.Exists(TicksDir(dir))) Directory.Delete(TicksDir(dir), true);
         ChartBridgeBars.ReadConfig("bars", "on");
         ChartBridgeBars.ReadConfig("pc", "WORK");

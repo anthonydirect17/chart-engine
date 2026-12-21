@@ -279,3 +279,65 @@ test('tick file (0.8.0 review D7): ES never costs NQ data: the other roots\' own
   assert.match(between(ticks, 'private static void SenderLoop(', '// ----'), /ScanFolder\(\); PruneOthers\(\); CutOnce\(gen\);/);
   assert.match(read('nt8', 'check', 'BarsHarness.cs'), /TicksOtherLane\(dir\);/);
 });
+
+test('tick file (0.9.3, Directive 005 T1.7): the raw guard: every File.Delete of the tick file is listed here with what it deletes; each one of a file that holds trades with no other copy asks the archive for a receipt first', () => {
+  const raw = read('nt8', 'ChartBridgeTicks.cs');
+  // each method that deletes or moves a file of the ticks folder, and how many such calls it has (a new one fails this test on purpose:
+  // it must be listed in the PR and here, guarded or said why not)
+  const where = {};
+  let fn = null;
+  for (const line of raw.split('\n')) {
+    const m = /^        (?:public |private )?static [^=(]*? (\w+)\(/.exec(line);
+    if (m) fn = m[1];
+    const n = (line.match(/File\.(Delete|Move|Replace)\(/g) || []).length;
+    if (n) where[fn] = (where[fn] || 0) + n;
+  }
+  assert.deepStrictEqual(where, {
+    SaveRule: 2,        // tickrule.txt put in place whole (File.Replace or the first File.Move): a record, not trades
+    SaveDays: 2,        // tickdays.txt the same
+    FinishDay: 3,       // the new .day.jsonl put in place; the day's earlier set (.day.sent, .refused, .unstored) replaced by this newer set of the same day
+    SetAside: 3,        // a day file moved aside (.refused, .unstored), an older set of the same day under that name first; its .day.sent
+    DayTaken: 5,        // .day.sent after a try; .day.last put in place; the .day.jsonl and its .day.sent once The Desk answered stored
+    DeleteFiles: 1,     // the raw, .day.last, .day.asked and the state: GUARDED (the raw and the state)
+    PruneOthers: 1,     // every file of another root's old or refused day: GUARDED (raw, state, day, refused, unstored)
+    ProbeArchive: 2,    // its own two check markers (tickguard.<guid>.probe, never a tick file's name), deleted at once
+    CleanProbes: 1,     // at the sender's start: its own markers of a run cut short, over an hour old, by their exact name form only
+  }, 'the deletes and moves of the ticks folder, by method');
+  assert.doesNotMatch(raw, /Directory\.Delete\(/);
+  const ticks2 = strip(raw);
+  const del = between(ticks2, 'private static string DeleteFiles(', '// On the sender thread. Returns how many days were asked.');
+  assert.ok(del.indexOf('Guard(new[] { raw, state }, checkedAs)') >= 0 && del.indexOf('Guard(') < del.indexOf('File.Delete(f)'), 'DeleteFiles: the receipts before any delete');
+  assert.ok(del.indexOf('held = ChangedSinceChecked(new[] { raw, state }, checkedAs)') < del.indexOf('File.Delete(f)'), 'DeleteFiles: each still as checked, inside the lock');
+  assert.match(del, /if \(held == null\)\s*\{\s*try \{ foreach \(string f in new\[\] \{ raw, LastPartFile\(key\), AskedFile\(key\), state \}\)/, 'DeleteFiles: nothing deleted while held');
+  const prune = between(ticks2, 'public static int PruneOthers()', 'private static string PruneWhy(');
+  assert.ok(prune.indexOf('string held = Guard(mine, checkedAs);') >= 0 && prune.indexOf('Guard(mine') < prune.indexOf('File.Delete(f)'), 'PruneOthers: the receipts before any delete');
+  assert.match(prune, /if \(held == null\)\s*foreach \(string f in mine\)/, 'PruneOthers: nothing deleted while held');
+  assert.match(ticks2, /GuardedEnds = \{ "\.raw", "\.state", "\.day\.jsonl", "\.day\.jsonl\.refused", "\.day\.jsonl\.unstored" \};/, 'the files that need a receipt');
+  // the receipt: the archive's file named as the file, or as it plus "." and 8 hex digits; never .part or .sha256; never the file itself
+  const nr = between(ticks2, 'private static string NoReceipt(', 'private static string Guard(');
+  // the review's B1: the archive's identity is probed both ways before any receipt is read
+  const probe = between(ticks2, 'private static string ProbeArchive(', 'private static bool SeenUnder(');
+  assert.match(probe, /if \(SeenUnder\(set, inTicks\) \|\| SeenUnder\(Folder, inArch\)\)/);
+  assert.match(ticks2, /public const string ProbePrefix = "tickguard\.";/);
+  assert.match(ticks2, /return Directory\.GetFiles\(folder, name, SearchOption\.AllDirectories\)\.Length > 0;/);
+  assert.match(nr, /cn != name && !\(cn\.Length == name\.Length \+ 9 && cn\[name\.Length\] == '\.' && Hex8\(/);
+  assert.match(nr, /string\.Equals\(Path\.GetFullPath\(c\), Path\.GetFullPath\(path\), StringComparison\.OrdinalIgnoreCase\)\) continue;/);
+  assert.match(nr, /if \(Sha256Hex\(c\.FullName\) == sha\)/, 'the archive copy hashed by ChartBridge itself');
+  assert.match(nr, /if \(why != null\) Verdicts\[path\] = new Verdict \{ Sig = sig, Why = why \}; else Verdicts\.Remove\(path\);/, 'only a refusal is kept (N2)');
+  const g = between(ticks2, 'private static string Guard(', 'private static string ChangedSinceChecked(');
+  assert.ok(g.indexOf('NoReceipt(f, arch, true,') < g.indexOf('NoReceipt(f, arch, false,'), 'the cheap answers before any hash (R2)');
+  assert.ok(g.indexOf('again = ProbeArchive(arch);') > g.indexOf('NoReceipt(f, arch, false,'), 'the identity looked at again right before a delete is allowed (R1)');
+  assert.match(ticks2, /if \(archiveFor == set && archiveWhy != null && /, 'only a refusal kept for the minute (R1)');
+  assert.match(ticks2, /new Regex\("\^tickguard\\\\\.\[0-9a-f\]\{32\}\\\\\.probe\$"\)/, 'the markers cleaned by their exact name form');
+  assert.match(ticks2, /it is the ticks folder or inside it \(a file would be its own receipt\)/);
+  // rawArchive not set: nothing that holds trades is deleted; rawGuard = off: no receipt asked
+  assert.match(ticks2, /if \(set == null\) \{ archiveSeen = "not set"; return "no-archive: /);
+  assert.match(between(ticks2, 'private static string Guard(', 'private static string ChangedSinceChecked('), /if \(guardOff\) return null;/);
+  // held files never against the capture's budget; the alerts never delete
+  assert.match(ticks2, /if \(bs != null && hb\.Contains\(bs\)\) \{ held \+= len; seen\.Add\(bs\); continue; \}/);
+  assert.doesNotMatch(between(ticks2, 'private static void GuardAfterCount(', 'private static string GuardDiagJson('), /File\.Delete|File\.Move/);
+  // the ledger: append only, never deleted; never the archive's path on /diag
+  assert.match(ticks2, /public const string LedgerName = "tickledger\.txt";/);
+  assert.doesNotMatch(between(ticks2, 'private static string GuardDiagJson(', 'private static void ResetGuardRun('), /Str\(archiveSet|Str\(arch\b|Str\(set\b/);
+  assert.match(read('nt8', 'check', 'BarsHarness.cs'), /TicksRawGuard\(dir\);/);
+});
