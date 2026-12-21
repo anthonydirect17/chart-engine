@@ -301,6 +301,7 @@ test('tick file (0.9.3, Directive 005 T1.7): the raw guard: every File.Delete of
     DeleteFiles: 1,     // the raw, .day.last, .day.asked and the state: GUARDED (the raw and the state)
     PruneOthers: 1,     // every file of another root's old or refused day: GUARDED (raw, state, day, refused, unstored)
     ProbeArchive: 2,    // its own two check markers (tickguard.<guid>.probe, never a tick file's name), deleted at once
+    CleanProbes: 1,     // at the sender's start: its own markers of a run cut short, over an hour old, by their exact name form only
   }, 'the deletes and moves of the ticks folder, by method');
   assert.doesNotMatch(raw, /Directory\.Delete\(/);
   const ticks2 = strip(raw);
@@ -323,6 +324,11 @@ test('tick file (0.9.3, Directive 005 T1.7): the raw guard: every File.Delete of
   assert.match(nr, /string\.Equals\(Path\.GetFullPath\(c\), Path\.GetFullPath\(path\), StringComparison\.OrdinalIgnoreCase\)\) continue;/);
   assert.match(nr, /if \(Sha256Hex\(c\.FullName\) == sha\)/, 'the archive copy hashed by ChartBridge itself');
   assert.match(nr, /if \(why != null\) Verdicts\[path\] = new Verdict \{ Sig = sig, Why = why \}; else Verdicts\.Remove\(path\);/, 'only a refusal is kept (N2)');
+  const g = between(ticks2, 'private static string Guard(', 'private static string ChangedSinceChecked(');
+  assert.ok(g.indexOf('NoReceipt(f, arch, true,') < g.indexOf('NoReceipt(f, arch, false,'), 'the cheap answers before any hash (R2)');
+  assert.ok(g.indexOf('again = ProbeArchive(arch);') > g.indexOf('NoReceipt(f, arch, false,'), 'the identity looked at again right before a delete is allowed (R1)');
+  assert.match(ticks2, /if \(archiveFor == set && archiveWhy != null && /, 'only a refusal kept for the minute (R1)');
+  assert.match(ticks2, /new Regex\("\^tickguard\\\\\.\[0-9a-f\]\{32\}\\\\\.probe\$"\)/, 'the markers cleaned by their exact name form');
   assert.match(ticks2, /it is the ticks folder or inside it \(a file would be its own receipt\)/);
   // rawArchive not set: nothing that holds trades is deleted; rawGuard = off: no receipt asked
   assert.match(ticks2, /if \(set == null\) \{ archiveSeen = "not set"; return "no-archive: /);

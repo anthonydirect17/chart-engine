@@ -588,8 +588,8 @@ public static partial class BarsHarness
             TickScan();
             string hashed = GuardNum("hashed");
             TickScan();
-            Check(File.Exists(raw) && File.Exists(state) && Guard().Contains("the archive's copy of the state file has the same size but another sha256") && long.Parse(GuardNum("hashed")) == long.Parse(hashed) + 2,
-                  "raw guard: a copy of the same size and another sha256 is refused; looked at again with nothing changed, the refusal is not read again, only the raw's receipt is (a receipt is always read in full, the review's N2): " + hashed + " then " + GuardNum("hashed") + " reads");
+            Check(File.Exists(raw) && File.Exists(state) && Guard().Contains("the archive's copy of the state file has the same size but another sha256") && GuardNum("hashed") == hashed,
+                  "raw guard: a copy of the same size and another sha256 is refused; looked at again with nothing changed, nothing is read again (the re-review's R2: the remembered refusal answers before any file is hashed): " + hashed + " then " + GuardNum("hashed") + " reads");
             // a copy changed between the check and the delete: not deleted
             ArchiveCopy(state, arch, true);
             ChartBridgeTicks.GuardStepForHarness = () => File.AppendAllText(raw, "1,1,1,1,2,,\n");
@@ -790,11 +790,58 @@ public static partial class BarsHarness
             Check(long.Parse(GuardNum("probes")) == p0 + 2, "raw guard S1: a minute later it is looked at again");
             ChartBridgeTicks.ReadConfig("rawArchive", arch);
             ChartBridgeTicks.PruneOthers();
-            Check(long.Parse(GuardNum("probes")) == p0 + 3 && GuardNum("held") == "2", "raw guard S1: a new rawArchive line is looked at at once (no copies yet: still held)");
+            Check(long.Parse(GuardNum("probes")) == p0 + 4 && GuardNum("held") == "2", "raw guard S1 and R1: a new rawArchive line is looked at at once, and a usable archive is never taken from memory (one look each day; no copies yet: still held): " + GuardNum("probes"));
             ChartBridgeTicks.ArchiveCheckEveryMs = 0;
             ChartBridgeBars.UtcNow = () => EtToUtc(W(2026, 10, 6, 10, 0));
             foreach (string f in Directory.GetFiles(td, "2026-09-*_ES_*")) ArchiveCopy(f, arch, false);
             Check(ChartBridgeTicks.PruneOthers() == 2 && GuardNum("held") == "0", "raw guard S1: both released with their copies");
+
+            // R1: an archive found usable, then re-pointed at the ticks folder inside the minute: never trusted from memory, kept
+            ChartBridgeTicks.ArchiveCheckEveryMs = 60000;
+            string swap = Path.Combine(root, "swap"), swapReal = Path.Combine(root, "swap-real");
+            Directory.CreateDirectory(swap);
+            MakeEs(td, "2026-09-15", false);
+            ChartBridgeTicks.ReadConfig("rawArchive", swap);
+            Check(ChartBridgeTicks.PruneOthers() == 0 && Guard().Contains("\"2026-09-15 ES 12-26\":{\"kind\":\"prune\"") && Guard().Contains("no copy of the same size"), "raw guard R1: the archive usable, no copy yet: held");
+            Directory.Move(swap, swapReal);
+            if (LinkDir(swap, td))
+            {
+                Check(ChartBridgeTicks.PruneOthers() == 0 && File.Exists(Path.Combine(td, "2026-09-15_ES_12-26.raw")) && File.Exists(Path.Combine(td, "2026-09-15_ES_12-26.state")) &&
+                      Guard().Contains("it is the ticks folder under another name, inside it, or holds it"),
+                      "raw guard R1: the same archive line re-pointed at the ticks folder inside the minute: looked at again, refused, the files kept: " + Guard());
+                Directory.Delete(swap);
+                // and re-pointed while the receipts are being read: the last look before the delete refuses it
+                Directory.Move(swapReal, swap);
+                foreach (string f in Directory.GetFiles(td, "2026-09-15_ES_*")) ArchiveCopy(f, swap, false);
+                ChartBridgeTicks.ReadConfig("rawArchive", swap);   // the refusal of a minute ago forgotten: this look reads the receipts
+                long h0 = long.Parse(GuardNum("hashed"));
+                ChartBridgeTicks.GuardHashedForHarness = () => { Directory.Move(swap, swapReal); LinkDir(swap, td); };
+                try { Check(ChartBridgeTicks.PruneOthers() == 0 && File.Exists(Path.Combine(td, "2026-09-15_ES_12-26.raw")) && Guard().Contains("it is the ticks folder under another name"),
+                            "raw guard R1: re-pointed after the receipts were read: the identity is looked at again right before the delete, refused, the files kept: " + GuardNum("hashed") + " reads"); }
+                finally { ChartBridgeTicks.GuardHashedForHarness = null; }
+                Check(long.Parse(GuardNum("hashed")) > h0, "raw guard R1: that look did read the receipts (the last identity look came after them)");
+                Directory.Delete(swap);
+            }
+            else Console.WriteLine("skip raw guard R1: no directory link could be made here");
+            if (!Directory.Exists(swap)) Directory.Move(swapReal, swap);
+            ChartBridgeTicks.ReadConfig("rawArchive", swap);
+            foreach (string f in Directory.GetFiles(td, "2026-09-15_ES_*")) ArchiveCopy(f, swap, false);
+            Check(ChartBridgeTicks.PruneOthers() == 1 && !Directory.GetFiles(td, "2026-09-15_ES_*").Any(), "raw guard R1: back to the real archive: released");
+            ChartBridgeTicks.ArchiveCheckEveryMs = 0;
+            // the markers of a run cut short (older than an hour) are deleted at the sender's start, in the ticks folder and the
+            // archive's top; a recent one, and any other name, stay
+            DateTime hNow = ChartBridgeBars.UtcNow();
+            string g = new string('a', 32), g2 = new string('b', 32);
+            File.WriteAllText(Path.Combine(td, "tickguard." + g + ".probe"), "x"); File.SetLastWriteTimeUtc(Path.Combine(td, "tickguard." + g + ".probe"), hNow.AddHours(-2));
+            File.WriteAllText(Path.Combine(swap, "tickguard." + g + ".probe"), "x"); File.SetLastWriteTimeUtc(Path.Combine(swap, "tickguard." + g + ".probe"), hNow.AddHours(-2));
+            File.WriteAllText(Path.Combine(td, "tickguard." + g2 + ".probe"), "x"); File.SetLastWriteTimeUtc(Path.Combine(td, "tickguard." + g2 + ".probe"), hNow.AddMinutes(-10));
+            File.WriteAllText(Path.Combine(td, "tickguard.old.probe"), "x"); File.SetLastWriteTimeUtc(Path.Combine(td, "tickguard.old.probe"), hNow.AddHours(-2));
+            int cleaned = (int)typeof(ChartBridgeTicks).GetMethod("CleanProbes", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, null);
+            Check(cleaned == 2 && !File.Exists(Path.Combine(td, "tickguard." + g + ".probe")) && !File.Exists(Path.Combine(swap, "tickguard." + g + ".probe")) &&
+                  File.Exists(Path.Combine(td, "tickguard." + g2 + ".probe")) && File.Exists(Path.Combine(td, "tickguard.old.probe")),
+                  "raw guard: check markers older than an hour are deleted at the start (ticks folder and archive); a recent one and any other name stay");
+            File.Delete(Path.Combine(td, "tickguard." + g2 + ".probe")); File.Delete(Path.Combine(td, "tickguard.old.probe"));
+            ChartBridgeTicks.ReadConfig("rawArchive", arch);
 
             // S3 (c) and N1: a held old day with a waiting day file: the day file is the prune's, never sent; released with its copy
             MakeEs(td, "2026-09-18", true);

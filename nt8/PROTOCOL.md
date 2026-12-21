@@ -1646,14 +1646,18 @@ what it says of NQ holds for every root captured.
   file, never the file itself). The paths: the raw deleted once packed (`DeleteFiles` from `DayTaken` and `AskPacked`), the files
   left of a packed day (`ScanFolder`), and the prune of another root's old or refused day (`PruneOthers`). Each file is checked
   outside the tick file's lock and checked again for its size and time inside it, just before the delete, with its archive copy
-  (still there, the same size and time). A receipt is read in full every time; only a refusal is remembered (by the file's size
-  and time and the same-size copies' names and times), so nothing is read again until one of them changes.
+  (still there, the same size and time). Every file's cheap answer comes first (a refusal remembered by the file's size and time
+  and the same-size copies' names and times, or no copy of the same size); a sha256 is read only when every file has a copy of
+  its size, and then in full (a receipt is never remembered), so a held day costs a folder listing a look, not a hash.
   - **The archive's identity:** an archive that is the ticks folder under another name (a link, a junction, subst, a mapped
     drive, a local share, a short name), inside it, or holding it is refused (`archive-unusable`): ChartBridge writes a marker
     (`tickguard.<id>.probe`, never a tick file's name) in the ticks folder and one in the archive, looks for each in the other
-    folder and below it, and deletes both. A marker that cannot be written refuses the archive too. The archive is looked at at
-    most once a minute (a new `rawArchive` line at once), so a share that does not answer costs one wait a minute. A PC whose
-    policy refuses SHA256 (FIPS enforced) holds everything: it fails safe.
+    folder and below it, and deletes both. A marker that cannot be written refuses the archive too. A refusal is kept a minute
+    (a new `rawArchive` line asks at once), so a share that does not answer costs one wait a minute; an archive found usable is
+    never taken from memory: it is looked at at every check and again right before a delete is allowed. Markers left by a run
+    cut short (over an hour old, by their exact name form) are deleted at the sender's start. The archive must be a writable
+    folder, never a drive's root (the look below it would meet system folders it cannot read, and hold everything: safe, but
+    nothing is released). A PC whose policy refuses SHA256 (FIPS enforced) holds everything: it fails safe.
   - **Held:** without a receipt for every such file of the session and contract, nothing of it is deleted. The Output window says
     `the tick file for <key>: kept, not deleted (<why it was due>): <reason>. ...` once for each reason; one line goes to
     `ticks/tickledger.txt`; `/diag` `tickFile.rawGuard.heldFiles` lists it with its reason. It is tried again at each look at the

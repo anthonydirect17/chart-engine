@@ -1442,7 +1442,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             string b = Path.GetFileName(file);
             b = b.Substring(0, b.Length - ".day.jsonl".Length);
             lock (Sync) foreach (KeyFiles k in Keys.Values) if (BaseOf(k.Key) == b) return k.Key;
-            return KeyOfBase(b);   // 0.9.3 (the review, N1): a day file whose key is not registered gets its own key, never the file base
+            return guardOff ? b : KeyOfBase(b);   // 0.9.3 (the review, N1): with the guard on a day file not registered gets its key; off, 0.9.2's base
         }
 
         // A day whose last part was answered without "stored":true is kept and sent again from its first part (The Desk ignores the
@@ -1883,16 +1883,37 @@ namespace NinjaTrader.NinjaScript.AddOns
             DateTime now = ChartBridgeBars.UtcNow();
             lock (ArchiveSync)
             {
-                if (archiveFor == set && archiveAt != DateTime.MinValue && (now - archiveAt).TotalMilliseconds < ArchiveCheckEveryMs && now >= archiveAt)
-                {
-                    if (archiveWhy == null) arch = set;
+                // the re-review, R1: only a refusal is kept for the minute; an archive found usable is looked at again at every
+                // check (and again just before a delete, Guard), so a folder re-pointed meanwhile is never trusted from memory
+                if (archiveFor == set && archiveWhy != null && archiveAt != DateTime.MinValue && (now - archiveAt).TotalMilliseconds < ArchiveCheckEveryMs && now >= archiveAt)
                     return archiveWhy;
-                }
                 string why = ProbeArchive(set);
-                archiveFor = set; archiveAt = now; archiveWhy = why;
+                archiveFor = set; archiveWhy = why; archiveAt = ChartBridgeBars.UtcNow();   // stamped after the probe (the re-review)
                 if (why == null) arch = set;
                 return why;
             }
+        }
+        // Once at the sender's start: check markers left by a run cut short (older than an hour) are deleted, in the ticks folder and
+        // the archive's top, by their exact name form (tickguard.<32 hex>.probe) only.
+        private static readonly Regex ProbeRx = new Regex("^tickguard\\.[0-9a-f]{32}\\.probe$");
+        private static int CleanProbes()
+        {
+            int n = 0;
+            List<string> folders = new List<string> { Folder };
+            string set = archiveSet;
+            if (!guardOff && set != null && ArchiveProblem(set) == null) folders.Add(set);
+            DateTime now = ChartBridgeBars.UtcNow();
+            foreach (string d in folders)
+            {
+                try
+                {
+                    if (!Directory.Exists(d)) continue;
+                    foreach (string f in Directory.GetFiles(d, ProbePrefix + "*.probe"))
+                        if (ProbeRx.IsMatch(Path.GetFileName(f)) && (now - File.GetLastWriteTimeUtc(f)).TotalMinutes > 60) { File.Delete(f); n++; }
+                }
+                catch (Exception) { }
+            }
+            return n;
         }
         // 0.9.3 (the review, B1): the archive is never the ticks folder under another name (a junction, a link, subst, a mapped
         // drive, a \\localhost share, an 8.3 short name), never inside it, and never holds it: a marker ChartBridge writes in the
@@ -1989,7 +2010,8 @@ namespace NinjaTrader.NinjaScript.AddOns
         private class Checked { public long Len, T, RLen, RT; public string Receipt; }
 
         // null: the archive holds a receipt for the file (ok: what was checked); else "<word>: <words>".
-        private static string NoReceipt(string path, string arch, out Checked ok)
+        private const string NeedsHash = "needs-hash";   // NoReceipt's cheap answer: every cheap test passed; only a sha256 can tell
+        private static string NoReceipt(string path, string arch, bool cheapOnly, out Checked ok)
         {
             ok = null;
             string kind = KindOf(path);
@@ -2015,6 +2037,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 }
                 string why;
                 if (same.Count == 0) why = "no-copy: the " + kind + " file has no copy of the same size in the archive folder";
+                else if (cheapOnly) return NeedsHash;
                 else
                 {
                     string sha = Sha256Hex(path); Interlocked.Increment(ref guardHashed);
@@ -2050,15 +2073,31 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (mine.Count == 0) return null;   // nothing that holds trades is about to go
             string arch, bad = ArchiveState(out arch);
             if (bad != null) return bad;
+            // the re-review, R2: every file's cheap answer first (a refusal remembered with the same signature, or no copy of the
+            // same size); a sha256 is read only when every file has a candidate, so a held day costs a listing a look, not a hash
+            foreach (string f in mine)
+            {
+                Checked ck0; string cheap = NoReceipt(f, arch, true, out ck0);
+                if (cheap != NeedsHash) { Interlocked.Increment(ref guardChecks); return cheap; }
+            }
             foreach (string f in mine)
             {
                 Interlocked.Increment(ref guardChecks);
-                Checked ck; string why = NoReceipt(f, arch, out ck);
+                Checked ck; string why = NoReceipt(f, arch, false, out ck);
                 if (why != null) return why;
                 checkedAs[f] = ck;
             }
-            return null;
+            Action hh = GuardHashedForHarness; if (hh != null) hh();
+            // the re-review, R1: the archive's identity looked at again right before a delete is allowed (the hashing took time)
+            string again;
+            lock (ArchiveSync)
+            {
+                again = ProbeArchive(arch);
+                if (again != null) { archiveFor = arch; archiveWhy = again; archiveAt = ChartBridgeBars.UtcNow(); }
+            }
+            return again;
         }
+        public static Action GuardHashedForHarness;   // the harness only: runs after the receipts are read, before the last identity look
         // Inside the lock, just before the delete: each guarded file still as it was checked, and its archive copy still there with
         // the size and time it was read with (null), or why not. 0.9.3 (the review, N3): this closes the window between the check
         // (outside the lock, so the writer never waits for a sha256) and the delete on both sides. What it cannot close: a hand
@@ -2299,6 +2338,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         private static void SenderLoop(int gen, ManualResetEvent stop)
         {
             Func<bool> stopping = () => Stopping(gen, stop);
+            try { CleanProbes(); } catch (Exception) { }   // 0.9.3: check markers of a run cut short
             try { LoadDays(); ScanFolder(); } catch (Exception ex) { error = "the ticks folder could not be read: " + ex.Message; }
             System.Diagnostics.Stopwatch since = System.Diagnostics.Stopwatch.StartNew();
             long lastCut = 0;

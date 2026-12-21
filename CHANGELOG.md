@@ -24,8 +24,10 @@ order path's included, is the 0.9.2 file byte for byte (`test/nt8-record.test.js
    (it was lost unseen); a day file whose key is not registered is said with its key, not its file base.
 4. **The archive's identity** (the independent review, B1): an archive that is the ticks folder under another name (a link, a
    junction, subst, a mapped drive, a local share, a short name), inside it, or holding it, is refused. ChartBridge writes a
-   marker in each folder (`tickguard.<id>.probe`) and looks for it in the other, then deletes both. The archive is looked at at
-   most once a minute, so a share that does not answer costs one wait a minute.
+   marker in each folder (`tickguard.<id>.probe`) and looks for it in the other, then deletes both, at every check and again
+   right before a delete is allowed (only a refusal is kept a minute, so a share that does not answer costs one wait a minute).
+   The archive is a writable folder, never a drive's root. A held day costs a folder listing a look; a sha256 is read only when
+   every file has a copy of its size.
 5. **`ticks/tickledger.txt`**, the capture-quality design's append-only ledger (its section 4.1), starts here with the events of
    this release only (`held`, `raw-deleted`, `pruned`, `held-gone`, `alert`, `alert-over`); its other lines come with that design's
    release.
