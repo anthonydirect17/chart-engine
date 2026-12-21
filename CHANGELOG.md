@@ -1,5 +1,30 @@
 # Changelog
 
+## ChartBridge 0.9.3 (2026-12-21): the raw guard, built, not installed
+
+Infrastructure Directive 005, T1.7: "Design protection against raw deletion before verified archival, including refusal and
+early-pruning paths. A nightly copy alone cannot guarantee preservation." ChartBridge 0.9.3 deletes no file of its tick folder that
+holds trades with no other copy it made itself (`.raw`, `.state`, a waiting `.day.jsonl`, a set aside `.day.jsonl.refused` or
+`.day.jsonl.unstored`) until the folder `rawArchive` names holds a copy of it of the same size and sha256, read by ChartBridge
+itself at that moment. It is BUILT, NOT INSTALLED, built on 0.9.2 (itself staged, not yet compiled on every PC); it goes to an
+independent review (deletion logic) and then to its install card (by hand on each trading PC while flat, outside market hours).
+Only `ChartBridgeTicks.cs` changes, and `ChartBridge.cs`'s version line and three comment lines; the order path is the 0.9.2 file
+byte for byte (`test/nt8-record.test.js`). The page is unchanged: `live/COMPAT.json` `minChartBridge` stays 0.6.2.
+
+1. **Every delete path guarded:** the raw deleted once packed, the files left of a packed day, the prune of another root's day
+   older than 14 days or refused by The Desk. Without a receipt for each such file, nothing of that session and contract is
+   deleted: kept, said once a reason in the Output window and in `ticks/tickledger.txt`, counted on `/diag` `tickFile.rawGuard`,
+   tried again at each look at the folder. A file that changes between its check and the delete is not deleted.
+2. **The disk:** held files never count against `tickFileMaxMB` (the capture never loses a trade to the guard); over
+   `rawHeldMaxMB` (2048) of held files, or under `rawMinFreeMB` (20480) free, an alert, and still nothing is deleted.
+3. **Not set:** with no `rawArchive` line, nothing that holds trades is deleted. `rawGuard = off` is 0.9.2's deletes exactly.
+4. **`ticks/tickledger.txt`**, the capture-quality design's append-only ledger (its section 4.1), starts here with the events of
+   this release only (`held`, `raw-deleted`, `pruned`, `held-gone`, `alert`, `alert-over`); its other lines come with that design's
+   release.
+
+The cases written before 0.9.3 run with `rawGuard = off` and pass unchanged (0.9.2's behaviour); `check/TicksHarness.cs`
+`TicksRawGuard` runs the guard on every path (`npm run check:orders`).
+
 ## ChartBridge 0.9.2 (2026-12-18): three more of the engine's exits, built, not installed
 
 Anthony 2026-12-18, "Teach ChartBridge exits": of the builds the pyramid cannot trade live, about 79% use an exit ChartBridge did

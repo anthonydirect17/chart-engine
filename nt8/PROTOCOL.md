@@ -1637,6 +1637,39 @@ what it says of NQ holds for every root captured.
   day is the master) keeps its raw until The Desk answers `"packed":true`, which The Desk does with `"packedVia":"master"` once
   the session's master day is packed (TheDesk PR #65); until then that PC asks once a day, and then deletes its raw as above.
   `/diag` `tickFile.packWait` lists the days waiting (per session and contract: `lastPart`, `asked`).
+- **The raw guard** (0.9.3, Infrastructure Directive 005 T1.7: "Design protection against raw deletion before verified archival,
+  including refusal and early-pruning paths. A nightly copy alone cannot guarantee preservation."). Every delete above of a file
+  that holds trades with no other copy ChartBridge made itself (`.raw`, `.state`, a waiting `.day.jsonl`, a set aside
+  `.day.jsonl.refused` or `.day.jsonl.unstored`) first asks for an **archive receipt**: a file in the folder `rawArchive` names, called
+  as the file is or as the file is plus `.` and the first 8 hex digits of its sha256 (the server's 17:55 copy, `archive-raw.ps1`,
+  writes both), of the same size and the same sha256, both read by ChartBridge itself at that moment (never a `.part` or a `.sha256`
+  file, never the file itself). The paths: the raw deleted once packed (`DeleteFiles` from `DayTaken` and `AskPacked`), the files
+  left of a packed day (`ScanFolder`), and the prune of another root's old or refused day (`PruneOthers`). Each file is checked
+  outside the tick file's lock and checked again for its size and time inside it, just before the delete.
+  - **Held:** without a receipt for every such file of the session and contract, nothing of it is deleted. The Output window says
+    `the tick file for <key>: kept, not deleted (<why it was due>): <reason>. ...` once for each reason; one line goes to
+    `ticks/tickledger.txt`; `/diag` `tickFile.rawGuard.heldFiles` lists it with its reason. It is tried again at each look at the
+    folder (every 3 minutes): a copy that appears later releases it then. A held day of another root is not registered again, so
+    its old final pull is never asked again. The answers read are kept by the file's size and time and the archive copies' names
+    and times, so nothing is read again until one of them changes.
+  - **The disk:** held files never count against `tickFileMaxMB`: the guard never costs the capture a trade. Over `rawHeldMaxMB`
+    (default 2048, at least 64) of held files, or under `rawMinFreeMB` (default 20480) free on the ticks folder's drive: an alert
+    (`ERROR: the tick file: ...` in the Output window, `/diag` `rawGuard.alert`, a ledger line), said once while it stands, and
+    still nothing is deleted.
+  - **Not set:** with no `rawArchive` line nothing that holds trades is deleted at all (each such delete is held and said);
+    `/diag` `rawGuard.note` says so. A `rawArchive` that is not a full path, or is the ticks folder or inside it, is not used (held).
+  - **`rawGuard = off`:** 0.9.2's deletes exactly, no receipt asked; `/diag` says so and the ledger marks each delete
+    `receipt=none`.
+  - Not guarded, as before: `.day.last` (a copy of a part The Desk stored), `.day.sent`, `.day.asked`, a day file The Desk
+    answered stored, and a day's earlier set replaced by a newer set of the same day (`FinishDay`, `SetAside`).
+  - **`ticks/tickledger.txt`** (the capture-quality design's ledger, its section 4.1): append only, never deleted or cut by
+    ChartBridge, at 16 MB it stops growing (`/diag` `ledgerFull`). One line an event, tab separated, reason words from a fixed
+    list, never a price or a path: `<key> held <packed|old|refused> <no-archive|archive-unusable|archive-unreachable|no-copy|copy-differs|changed|unreadable> rawBytes=<n> at=<UTC>`;
+    `<key> raw-deleted rawBytes=<n> receipt=<checked|none> at=<UTC>`; `<key> pruned <old|refused> rawBytes=<n> receipt=<checked|none> at=<UTC>`;
+    `<key> held-gone at=<UTC>` (the files left the folder by another hand); `folder alert <held-over-cap|disk-low> heldMB=<n> freeMB=<n> at=<UTC>`; `folder alert-over at=<UTC>`.
+  - `/diag` `tickFile.rawGuard`: `on`, `archive` (`not set`, `not usable: <why>`, `set, not reached`, `set and reached`, `not checked
+    yet`; never the path), `held`, `heldMB`, `heldMaxMB`, `freeMB`, `minFreeMB`, `checks`, `hashed`, `released`, `withoutReceipt`,
+    `ledgerFull`, `ledgerErrors`, `alert`, `note`, `heldFiles` (per key: `kind` packed or prune, `due`, `why`, `word`, `since`).
 
   The delete itself (review fixes before 0.6.13 shipped): `tickdays.txt` notes the day packed first; then, under the tick file's
   lock, the raw, `.day.last`, `.day.asked` and the state (last) are deleted, and only then is the key forgotten, so the bars

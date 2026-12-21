@@ -44,6 +44,21 @@
 //    Stored but not packed (2026-11-03): only the day's last part is kept (.day.last) and sent again at most once a day in the
 //    final pull's windows; when The Desk answers stored and packed the raw, its state and the part are deleted (AskPacked).
 //    Raw files older than 7 days are listed in /diag (tickFile.rawOld).
+// 4. The raw guard (0.9.3, Infrastructure Directive 005 T1.7: "Design protection against raw deletion before verified archival,
+//    including refusal and early-pruning paths. A nightly copy alone cannot guarantee preservation."). Before ChartBridge deletes a
+//    file that holds trades and has no other copy it made itself (a .raw, a .state, a .day.jsonl waiting, a day set aside as
+//    .day.jsonl.refused or .day.jsonl.unstored), on every path that deletes one (the raw deleted once packed, the leftovers of a
+//    packed day, the prune of another root's old or refused day), it asks for an archive receipt: a file in the folder config.txt's
+//    rawArchive names, called as the file is or as the file is plus "." and the first 8 hex digits of its sha256 (the layout of the
+//    server's 17:55 copy, archive-raw.ps1), of the same size and the same sha256, both read by ChartBridge itself at that moment.
+//    Without one nothing of that session and contract is deleted: the files are kept ("held"), the Output window and one line in
+//    ticks/tickevents.txt say why in words (once each reason), /diag tickFile.rawGuard counts them, and the delete is tried again at
+//    each look at the folder (a copy that appears later releases it then). A file that changed after it was checked is not deleted.
+//    Held files never count against tickFileMaxMB (the guard never costs the capture a trade); over rawHeldMaxMB (default 2048) of
+//    held files, or under rawMinFreeMB (default 20480) free on the drive, /diag and the Output window raise an alert, and still
+//    nothing is deleted. rawArchive not set: nothing is deleted at all (every such delete is held and said). rawGuard = off: 0.9.2's
+//    deletes exactly, said on /diag. A file that holds no trades of its own (.day.last, a copy of a part The Desk stored; .day.sent;
+//    .day.asked) and a day file replaced by a newer set of the same day are deleted as before.
 //
 // Only market data and the PC name leave this PC. This file never places, changes or cancels an order and never touches the order
 // lane. Written in C# 5 syntax on purpose so it compiles on every NinjaTrader 8 release.
@@ -56,6 +71,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -303,9 +319,10 @@ namespace NinjaTrader.NinjaScript.AddOns
         // the caretaker 1.7.0 that read the six are installed. It applies to what is sent from then on (a chunk or a day file written
         // before keeps its form; a chunk is made again from the raw at each send, so it follows the switch).
         public static bool Quotes { get { return quotesOn; } }
-        public static void ResetConfig() { off = false; morningOff = false; quotesOn = false; MaxBytes = 2048L * 1024 * 1024; OtherMaxBytes = 512L * 1024 * 1024; roots = new string[] { Root }; }
+        public static void ResetConfig() { off = false; morningOff = false; quotesOn = false; MaxBytes = 2048L * 1024 * 1024; OtherMaxBytes = 512L * 1024 * 1024; roots = new string[] { Root }; ResetGuardConfig(); }
         public static bool ReadConfig(string key, string val)
         {
+            if (ReadGuardConfig(key, val)) return true;   // 0.9.3: rawGuard, rawArchive, rawHeldMaxMB, rawMinFreeMB
             string v = (val ?? "").Trim().ToLowerInvariant();
             if (key == "tickFile") { off = v == "off" || v == "false" || v == "0"; return true; }
             if (key == "tickFileRoots") { roots = ParseRoots(val); return true; }
@@ -1493,28 +1510,52 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             string why = DeleteFiles(key, true);
             RecountDisk();
+            if (IsHeld(why)) return;   // 0.9.3: kept, said by the guard (NoteHeld)
             if (why != null) ChartBridgeServer.Log("could not delete the raw ticks of " + key + ": " + why);
-            else ChartBridgeServer.Log("The Desk stored and packed the tick file for " + key + "; the raw file is deleted");
+            else ChartBridgeServer.Log("The Desk stored and packed the tick file for " + key + "; the raw file is deleted" + DeletedWords());
         }
         // Deletes the raw, the last part, the asked file and the state (last), then forgets the key. Returns null, or why not.
+        // 0.9.3: the raw and the state only with an archive receipt each (Guard, read outside the lock: a sha256 of a whole raw
+        // file takes a moment, and the writer must never wait for it), and each still as it was checked (SameAsChecked, inside
+        // the lock); else nothing is deleted, the key is forgotten (ScanFolder tries again at each look: the day is noted packed)
+        // and the answer starts with HeldMark.
         private static string DeleteFiles(string key, bool hook)
         {
+            string raw, state;
+            lock (Sync)
+            {
+                KeyFiles k0; Keys.TryGetValue(key, out k0);
+                string b0 = Path.Combine(Folder, BaseOf(key));
+                raw = k0 != null ? k0.Raw : b0 + ".raw"; state = k0 != null ? k0.State : b0 + ".state";
+            }
+            Dictionary<string, long[]> checkedAs = new Dictionary<string, long[]>(StringComparer.Ordinal);
+            string held = Guard(new[] { raw, state }, checkedAs);
+            Action g = GuardStepForHarness; if (g != null) g();
             lock (Sync)
             {
                 AskedDay.Remove(key);
                 KeyFiles k; Keys.TryGetValue(key, out k);
                 string b = Path.Combine(Folder, BaseOf(key));
-                string raw = k != null ? k.Raw : b + ".raw", state = k != null ? k.State : b + ".state";
-                try { foreach (string f in new[] { raw, LastPartFile(key), AskedFile(key), state }) if (File.Exists(f)) File.Delete(f); }
-                catch (Exception ex) { return ex.Message; }
-                finally
+                if (k != null) { raw = k.Raw; state = k.State; } else { raw = b + ".raw"; state = b + ".state"; }
+                if (held == null) held = ChangedSinceChecked(new[] { raw, state }, checkedAs);
+                long rawBytes = SizeOf(raw);
+                if (held == null)
                 {
-                    Action h = DeleteStepForHarness;
-                    if (hook && h != null) h();
-                    Keys.Remove(key);
+                    try { foreach (string f in new[] { raw, LastPartFile(key), AskedFile(key), state }) if (File.Exists(f)) File.Delete(f); }
+                    catch (Exception ex) { return ex.Message; }
+                    finally
+                    {
+                        Action h = DeleteStepForHarness;
+                        if (hook && h != null) h();
+                        Keys.Remove(key);
+                    }
+                    NoteDeleted(BaseOf(key), key, "raw-deleted", null, rawBytes);
+                    return null;
                 }
-                return null;
+                Keys.Remove(key);
             }
+            NoteHeld(BaseOf(key), key, "packed", "The Desk stored and packed it", held, "packed", SizeOf(raw));
+            return HeldMark + held;
         }
 
         // On the sender thread. Returns how many days were asked.
@@ -1598,7 +1639,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                 {
                     string why = DeleteFiles(key, false);
                     RecountDisk();
-                    if (why == null) ChartBridgeServer.Log("the tick file for " + key + " is packed: its files left from a delete cut short are deleted");
+                    if (IsHeld(why)) continue;   // 0.9.3: kept until the archive holds its copy; tried again at the next look
+                    if (why == null) ChartBridgeServer.Log("the tick file for " + key + " is packed: its files left from a delete cut short are deleted" + DeletedWords());
                     else
                     {
                         bool first; lock (Sync) first = ScanDeleteSaid.Add(key);
@@ -1607,6 +1649,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                     continue;
                 }
                 if (!File.Exists(Path.Combine(Folder, name + ".raw"))) continue;
+                // 0.9.3: another root's day due to be pruned is the prune's (PruneOthers), not registered again while the guard holds
+                // it (its old final pull is never asked again); with rawGuard = off it is pruned at the next cut, as in 0.9.2
+                if (!guardOff && RootOfFile(name) != null && RootOfFile(name) != Root && PruneWhy(name, EtTodayDate()) != null) continue;
                 FilesOf(session, contract, 0, false);
             }
         }
@@ -1621,8 +1666,8 @@ namespace NinjaTrader.NinjaScript.AddOns
         public static int PruneOthers()
         {
             if (!Directory.Exists(Folder)) return 0;
-            DateTime today;
-            if (!DateTime.TryParseExact(EtToday(), "yyyy-MM-dd", Inv, DateTimeStyles.None, out today)) return 0;
+            DateTime today = EtTodayDate();
+            if (today == DateTime.MinValue) return 0;
             Dictionary<string, string> why = new Dictionary<string, string>(StringComparer.Ordinal);   // base -> why
             string[] files;
             try { files = Directory.GetFiles(Folder); } catch (Exception) { return 0; }
@@ -1633,33 +1678,40 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (!m.Success || m.Groups[2].Value.ToUpperInvariant() == Root) continue;
                 string b = name.Substring(0, name.IndexOf('.') < 0 ? name.Length : name.IndexOf('.'));
                 if (why.ContainsKey(b)) continue;
-                DateTime s;
-                if (!DateTime.TryParseExact(m.Groups[1].Value, "yyyy-MM-dd", Inv, DateTimeStyles.None, out s)) continue;
-                int age = (int)(today - s.Date).TotalDays;
-                if (File.Exists(Path.Combine(Folder, b + ".day.jsonl.refused"))) why[b] = "The Desk refused its day";
-                else if (age > OtherKeepDays) why[b] = "its session is " + age + " days old (an other root keeps " + OtherKeepDays + ")";
+                string w = PruneWhy(b, today);
+                if (w != null) why[b] = w;
             }
             int n = 0;
             foreach (KeyValuePair<string, string> kv in why.OrderBy(x => x.Key, StringComparer.Ordinal))
             {
-                string b = kv.Key, err = null, key = b;
+                string b = kv.Key, err = null, key = KeyOfBase(b);
+                // 0.9.3: every file of the session and contract that holds trades needs its archive receipt first (read outside the
+                // lock); without one nothing of it is deleted, and it is tried again at the next cut
+                string[] mine = files.Where(f => Path.GetFileName(f).StartsWith(b + ".", StringComparison.Ordinal)).ToArray();
+                Dictionary<string, long[]> checkedAs = new Dictionary<string, long[]>(StringComparer.Ordinal);
+                string held = Guard(mine, checkedAs);
+                Action g = GuardStepForHarness; if (g != null) g();
+                long rawBytes = SizeOf(Path.Combine(Folder, b + ".raw"));
                 lock (Sync)
                 {
                     KeyFiles k = Keys.Values.FirstOrDefault(x => BaseOf(x.Key) == b);
                     if (k != null) key = k.Key;
-                    foreach (string f in files)
-                    {
-                        string name = Path.GetFileName(f);
-                        if (!name.StartsWith(b + ".", StringComparison.Ordinal)) continue;
-                        try { if (File.Exists(f)) File.Delete(f); } catch (Exception ex) { err = ex.Message; }
-                    }
+                    if (held == null) held = ChangedSinceChecked(mine, checkedAs);
+                    if (held == null)
+                        foreach (string f in mine)
+                        {
+                            try { if (File.Exists(f)) File.Delete(f); } catch (Exception ex) { err = ex.Message; }
+                        }
                     if (k != null) { Keys.Remove(k.Key); AskedDay.Remove(k.Key); }
-                    if (err == null) PrunedSaid.Remove(b);
+                    if (held == null && err == null) PrunedSaid.Remove(b);
                 }
+                string word = kv.Value.StartsWith("The Desk refused", StringComparison.Ordinal) ? "refused" : "old";
+                if (held != null) { NoteHeld(b, key, "prune", kv.Value, held, word, rawBytes); continue; }
                 if (err == null)
                 {
                     n++; Interlocked.Increment(ref pruned);
-                    ChartBridgeServer.Log("the tick file for " + key + ": its files are deleted (" + kv.Value + "): a root other than NQ keeps no day The Desk refused and nothing older than " + OtherKeepDays + " days, so it never takes NQ's room");
+                    NoteDeleted(b, key, "pruned", word, rawBytes);
+                    ChartBridgeServer.Log("the tick file for " + key + ": its files are deleted (" + kv.Value + "): a root other than NQ keeps no day The Desk refused and nothing older than " + OtherKeepDays + " days, so it never takes NQ's room" + DeletedWords());
                 }
                 else
                 {
@@ -1670,27 +1722,60 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (why.Count > 0) RecountDisk();
             return n;
         }
+        // Why another root's session and contract (its file base) is due to be pruned, or null: The Desk refused its day, or its
+        // session is more than OtherKeepDays New York days old. NQ is never pruned.
+        private static string PruneWhy(string b, DateTime today)
+        {
+            Match m = FileRx.Match(b ?? "");
+            if (!m.Success || m.Groups[2].Value.ToUpperInvariant() == Root) return null;
+            DateTime s;
+            if (!DateTime.TryParseExact(m.Groups[1].Value, "yyyy-MM-dd", Inv, DateTimeStyles.None, out s)) return null;
+            int age = (int)(today - s.Date).TotalDays;
+            if (File.Exists(Path.Combine(Folder, b + ".day.jsonl.refused"))) return "The Desk refused its day";
+            if (age > OtherKeepDays) return "its session is " + age + " days old (an other root keeps " + OtherKeepDays + ")";
+            return null;
+        }
+        private static DateTime EtTodayDate()
+        {
+            DateTime today;
+            return DateTime.TryParseExact(EtToday(), "yyyy-MM-dd", Inv, DateTimeStyles.None, out today) ? today : DateTime.MinValue;
+        }
         private static readonly HashSet<string> PrunedSaid = new HashSet<string>();
 
         // diskBytes counts every file of the folder (the raw files, the states and the .day.jsonl files waiting): counted again at
         // every cut, after a day file is written and after files are deleted; the writer adds what it appends in between.
-        private static void RecountDisk() { long o; Interlocked.Exchange(ref diskBytes, FolderBytes(out o)); Interlocked.Exchange(ref otherBytes, o); }
-
-        private static long FolderBytes() { long o; return FolderBytes(out o); }
-        // The folder's bytes, and of them (other) the files of a root other than NQ (review D7: by the file's name, <session>_<root>_...).
-        private static long FolderBytes(out long other)
+        // 0.9.3: the held files (the raw guard) are counted apart (heldBytes), never against tickFileMaxMB: the guard never costs the
+        // capture a trade; their own cap and the drive's free space raise an alert instead (GuardAfterCount).
+        private static void RecountDisk()
         {
-            long n = 0; other = 0;
+            long o, h; HashSet<string> seen; bool listed;
+            long n = FolderBytes(out o, out h, out seen, out listed);
+            Interlocked.Exchange(ref diskBytes, n); Interlocked.Exchange(ref otherBytes, o); Interlocked.Exchange(ref heldBytes, h);
+            GuardAfterCount(seen, listed);
+        }
+
+        private static long FolderBytes() { long o, h; HashSet<string> s; bool l; return FolderBytes(out o, out h, out s, out l); }
+        // The folder's bytes, and of them (other) the files of a root other than NQ (review D7: by the file's name, <session>_<root>_...).
+        // 0.9.3: less the held files (held: their bytes; seen: the held bases with a file in the folder; listed: the folder was read).
+        private static long FolderBytes(out long other, out long held, out HashSet<string> seen, out bool listed)
+        {
+            long n = 0; other = 0; held = 0; seen = new HashSet<string>(StringComparer.Ordinal); listed = false;
+            HashSet<string> hb; lock (HeldSync) hb = new HashSet<string>(HeldBases.Keys, StringComparer.Ordinal);
             try
             {
                 if (Directory.Exists(Folder))
+                {
                     foreach (string f in Directory.GetFiles(Folder))
                     {
                         long len = new FileInfo(f).Length;
+                        string nm = Path.GetFileName(f), bs = BaseOfName(nm);
+                        if (bs != null && hb.Contains(bs)) { held += len; seen.Add(bs); continue; }
                         n += len;
-                        string r = RootOfFile(Path.GetFileName(f));
+                        string r = RootOfFile(nm);
                         if (r != null && r != Root) other += len;
                     }
+                    listed = true;
+                }
             }
             catch (Exception) { }
             return n;
@@ -1701,6 +1786,352 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             Match m = FileRx.Match(name ?? "");
             return m.Success ? m.Groups[2].Value.ToUpperInvariant() : null;
+        }
+
+        // ---------------------------------------------------------- 4. the raw guard (0.9.3, Directive 005 T1.7)
+        // config.txt (read at the start, as every line):
+        //   rawGuard = on | off      on by default; off: 0.9.2's deletes exactly (no receipt asked), said on /diag. Any other value
+        //                            leaves it on.
+        //   rawArchive = <full path> the folder that holds this PC's archive copies (a drive letter path or a share; never inside
+        //                            the ticks folder: a file would be its own receipt). Not set: nothing that holds trades is
+        //                            deleted. Its path is never shown on /diag or written to the ledger.
+        //   rawHeldMaxMB = 2048      over this many MB of held files: an alert (nothing deleted). At least 64.
+        //   rawMinFreeMB = 20480     under this many MB free on the ticks folder's drive: an alert (nothing deleted).
+        private static bool guardOff;
+        private static string archiveSet;   // the rawArchive line as written, or null
+        public static long HeldMaxBytes = 2048L * 1048576, MinFreeBytes = 20480L * 1048576;
+        public static bool GuardOn { get { return !guardOff; } }
+        // The bytes free on the drive of a folder, or -1 when not known (the harness replaces it).
+        public static Func<string, long> FreeBytesOf = DriveFree;
+        private static long DriveFree(string folder)
+        {
+            try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(folder))).AvailableFreeSpace; } catch (Exception) { return -1; }
+        }
+        private static void ResetGuardConfig() { guardOff = false; archiveSet = null; HeldMaxBytes = 2048L * 1048576; MinFreeBytes = 20480L * 1048576; }
+        private static bool ReadGuardConfig(string key, string val)
+        {
+            string v = (val ?? "").Trim();
+            if (key == "rawGuard")
+            {
+                string l = v.ToLowerInvariant();
+                if (l == "off" || l == "false" || l == "0") guardOff = true;
+                else if (l == "on" || l == "true" || l == "1") guardOff = false;
+                return true;   // any other value leaves it as it is (on unless an earlier line turned it off)
+            }
+            if (key == "rawArchive") { v = v.Trim('"').Trim(); archiveSet = v.Length == 0 ? null : v; return true; }
+            long mb;
+            if (key == "rawHeldMaxMB") { if (long.TryParse(v, NumberStyles.Integer, Inv, out mb) && mb >= 64) HeldMaxBytes = mb * 1048576; return true; }
+            if (key == "rawMinFreeMB") { if (long.TryParse(v, NumberStyles.Integer, Inv, out mb) && mb >= 0) MinFreeBytes = mb * 1048576; return true; }
+            return false;
+        }
+
+        // Why the rawArchive line cannot be used, or null: not a full path (a drive letter path or a share on Windows), or the ticks
+        // folder itself or a folder inside it.
+        public static string ArchiveProblem(string v)
+        {
+            try
+            {
+                if (v == null || v.Length == 0) return "it is empty";
+                if (v.IndexOfAny(Path.GetInvalidPathChars()) >= 0 || !Path.IsPathRooted(v)) return "it is not a full path";
+                if (Path.DirectorySeparatorChar == '\\' && !(v.Length > 2 && char.IsLetter(v[0]) && v[1] == ':' && (v[2] == '\\' || v[2] == '/')) && !v.StartsWith("\\\\"))
+                    return "it is not a drive letter path or a share";
+                string a = Path.GetFullPath(v).TrimEnd('\\', '/'), t = Path.GetFullPath(Folder).TrimEnd('\\', '/');
+                if (string.Equals(a, t, StringComparison.OrdinalIgnoreCase) || a.StartsWith(t + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+                    a.StartsWith(t + "/", StringComparison.OrdinalIgnoreCase))
+                    return "it is the ticks folder or inside it (a file would be its own receipt)";
+                return null;
+            }
+            catch (Exception) { return "it is not a path"; }
+        }
+
+        private static volatile string archiveSeen = "not checked yet";   // the archive folder at the last check (never its path)
+        // The archive folder to read, or why there is none: "<word>: <words>".
+        private static string ArchiveState(out string arch)
+        {
+            arch = null;
+            string set = archiveSet;
+            if (set == null) { archiveSeen = "not set"; return "no-archive: no archive folder is set (rawArchive in config.txt)"; }
+            string bad = ArchiveProblem(set);
+            if (bad != null) { archiveSeen = "not usable"; return "archive-unusable: the rawArchive line cannot be used: " + bad; }
+            bool there;
+            try { there = Directory.Exists(set); } catch (Exception) { there = false; }
+            if (!there) { archiveSeen = "set, not reached"; return "archive-unreachable: the archive folder cannot be reached (a drive not there, or no access)"; }
+            archiveSeen = "set and reached";
+            arch = set;
+            return null;
+        }
+
+        // The files a receipt is asked for: those that hold trades with no other copy ChartBridge made itself.
+        private static readonly string[] GuardedEnds = { ".raw", ".state", ".day.jsonl", ".day.jsonl.refused", ".day.jsonl.unstored" };
+        public static bool Guarded(string file)
+        {
+            string n = Path.GetFileName(file ?? "");
+            if (RootOfFile(n) == null) return false;
+            foreach (string e in GuardedEnds) if (n.EndsWith(e, StringComparison.Ordinal)) return true;
+            return false;
+        }
+        private static string KindOf(string file)
+        {
+            string n = Path.GetFileName(file ?? "");
+            if (n.EndsWith(".raw", StringComparison.Ordinal)) return "raw";
+            if (n.EndsWith(".state", StringComparison.Ordinal)) return "state";
+            if (n.EndsWith(".refused", StringComparison.Ordinal)) return "refused day";
+            if (n.EndsWith(".unstored", StringComparison.Ordinal)) return "unstored day";
+            return "day";
+        }
+
+        private static string Sha256Hex(string path)
+        {
+            using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16))
+            using (SHA256 h = SHA256.Create())
+            {
+                byte[] d = h.ComputeHash(fs);
+                StringBuilder b = new StringBuilder(64);
+                foreach (byte x in d) b.Append(x.ToString("x2", Inv));
+                return b.ToString();
+            }
+        }
+        private static bool Hex8(string s)
+        {
+            if (s.Length != 8) return false;
+            foreach (char c in s) if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return false;
+            return true;
+        }
+
+        // The last answer for each file, with what it was read from (the file's size and time, and each archive copy of the same
+        // size, its name, size and time): the same signature again gives the same answer with nothing read (no sha256 again).
+        private class Verdict { public string Sig, Why; }
+        private static readonly object HeldSync = new object();
+        private static readonly Dictionary<string, Verdict> Verdicts = new Dictionary<string, Verdict>(StringComparer.OrdinalIgnoreCase);
+        private static long guardChecks, guardHashed, guardReleased, guardNoReceipt;
+
+        // null: the archive holds a receipt for the file (checkedAs: its size and time when checked); else "<word>: <words>".
+        private static string NoReceipt(string path, string arch, out long[] checkedAs)
+        {
+            checkedAs = null;
+            string kind = KindOf(path);
+            try
+            {
+                FileInfo src = new FileInfo(path);
+                long len = src.Length, t = src.LastWriteTimeUtc.Ticks;
+                string name = Path.GetFileName(path);
+                List<FileInfo> same = new List<FileInfo>();
+                foreach (string c in Directory.GetFiles(arch, name + "*"))
+                {
+                    string cn = Path.GetFileName(c);
+                    if (cn != name && !(cn.Length == name.Length + 9 && cn[name.Length] == '.' && Hex8(cn.Substring(name.Length + 1)))) continue;   // never .part, .sha256 or another name
+                    if (string.Equals(Path.GetFullPath(c), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase)) continue;   // never the file itself
+                    FileInfo ci = new FileInfo(c);
+                    if (ci.Length == len) same.Add(ci);
+                }
+                string sig = len.ToString(Inv) + "|" + t.ToString(Inv) + "|" + string.Join("|", same.Select(c => Path.GetFileName(c.FullName) + ":" + c.LastWriteTimeUtc.Ticks.ToString(Inv)).OrderBy(x => x, StringComparer.Ordinal).ToArray());
+                lock (HeldSync)
+                {
+                    Verdict v;
+                    if (Verdicts.TryGetValue(path, out v) && v.Sig == sig) { if (v.Why == null) checkedAs = new[] { len, t }; return v.Why; }
+                }
+                string why;
+                if (same.Count == 0) why = "no-copy: the " + kind + " file has no copy of the same size in the archive folder";
+                else
+                {
+                    string sha = Sha256Hex(path); Interlocked.Increment(ref guardHashed);
+                    FileInfo after = new FileInfo(path);
+                    if (!after.Exists || after.Length != len || after.LastWriteTimeUtc.Ticks != t) return "changed: the " + kind + " file changed while it was checked";
+                    why = "copy-differs: the archive's copy of the " + kind + " file has the same size but another sha256";
+                    foreach (FileInfo c in same)
+                    {
+                        string cn = Path.GetFileName(c.FullName);
+                        if (cn != name && !cn.EndsWith("." + sha.Substring(0, 8), StringComparison.OrdinalIgnoreCase)) continue;   // a copy of another version
+                        Interlocked.Increment(ref guardHashed);
+                        if (Sha256Hex(c.FullName) == sha) { why = null; break; }
+                    }
+                }
+                lock (HeldSync) Verdicts[path] = new Verdict { Sig = sig, Why = why };
+                if (why == null) checkedAs = new[] { len, t };
+                return why;
+            }
+            catch (Exception ex) { return "unreadable: the " + kind + " file or its archive copy could not be read (" + (ex is UnauthorizedAccessException ? "no access" : ex is IOException ? "in use, or not there" : "an error") + ")"; }
+        }
+
+        // The receipts of the files about to be deleted (the guarded ones that are there). null: each has one, or the guard is off;
+        // else "<word>: <words>" for the first without. checkedAs: each file's size and time when checked.
+        private static string Guard(IEnumerable<string> files, Dictionary<string, long[]> checkedAs)
+        {
+            if (guardOff) return null;
+            List<string> mine = files.Where(f => Guarded(f) && File.Exists(f)).ToList();
+            if (mine.Count == 0) return null;   // nothing that holds trades is about to go
+            string arch, bad = ArchiveState(out arch);
+            if (bad != null) return bad;
+            foreach (string f in mine)
+            {
+                Interlocked.Increment(ref guardChecks);
+                long[] st; string why = NoReceipt(f, arch, out st);
+                if (why != null) return why;
+                checkedAs[f] = st;
+            }
+            return null;
+        }
+        // Inside the lock, just before the delete: each guarded file still as it was checked (null), or why not.
+        private static string ChangedSinceChecked(IEnumerable<string> files, Dictionary<string, long[]> checkedAs)
+        {
+            if (guardOff) return null;
+            foreach (string f in files)
+            {
+                if (!Guarded(f) || !File.Exists(f)) continue;
+                long[] st;
+                if (!checkedAs.TryGetValue(f, out st)) return "changed: the " + KindOf(f) + " file appeared after the check";
+                FileInfo fi = new FileInfo(f);
+                if (fi.Length != st[0] || fi.LastWriteTimeUtc.Ticks != st[1]) return "changed: the " + KindOf(f) + " file changed while it was checked";
+            }
+            return null;
+        }
+
+        public static Action GuardStepForHarness;   // the harness only: runs between the receipts' check and the delete (a file changed there)
+        public const string HeldMark = "held: ";
+        private static bool IsHeld(string why) { return why != null && why.StartsWith(HeldMark, StringComparison.Ordinal); }
+        private static string WordOf(string why) { int i = why.IndexOf(':'); return i > 0 ? why.Substring(0, i) : why; }
+        private static string TextOf(string why) { int i = why.IndexOf(": ", StringComparison.Ordinal); return i > 0 ? why.Substring(i + 2) : why; }
+        private static string DeletedWords() { return guardOff ? " (rawGuard = off: without an archive receipt)" : " (each file that holds trades had its archive copy checked: the same size and sha256)"; }
+
+        // The sessions and contracts held, by file base.
+        private class HeldDay { public string Key, Kind, Due, Why, Word, Since; }
+        private static readonly Dictionary<string, HeldDay> HeldBases = new Dictionary<string, HeldDay>(StringComparer.Ordinal);
+        private static long heldBytes;
+        private static volatile string guardAlert;
+
+        // A delete held: said once for each reason (the Output window and one ledger line), kept in /diag.
+        private static void NoteHeld(string b, string key, string kind, string due, string held, string dueWord, long rawBytes)
+        {
+            string text = TextOf(held), word = WordOf(held);
+            bool say;
+            lock (HeldSync)
+            {
+                HeldDay h;
+                say = !HeldBases.TryGetValue(b, out h) || h.Why != text;
+                if (h == null) h = new HeldDay { Since = EtToday() };
+                h.Key = key; h.Kind = kind; h.Due = due; h.Why = text; h.Word = word;
+                HeldBases[b] = h;
+            }
+            if (!say) return;
+            Ledger(key, "held", dueWord, word, "rawBytes=" + rawBytes.ToString(Inv));
+            ChartBridgeServer.Log("the tick file for " + key + ": kept, not deleted (" + due + "): " + text + ". It is deleted only once the archive holds a copy of each file of the same size and sha256 (rawArchive in config.txt); tried again at each look at the folder");
+            RecountDisk();
+        }
+        // A delete done (packed or pruned): the ledger line, and the hold released.
+        private static void NoteDeleted(string b, string key, string evt, string word, long rawBytes)
+        {
+            bool was;
+            lock (HeldSync) { was = HeldBases.Remove(b); Verdicts.Remove(Path.Combine(Folder, b + ".raw")); Verdicts.Remove(Path.Combine(Folder, b + ".state")); }
+            if (was) Interlocked.Increment(ref guardReleased);
+            if (guardOff) Interlocked.Increment(ref guardNoReceipt);
+            List<string> f = new List<string>();
+            if (word != null) f.Add(word);
+            f.Add("rawBytes=" + rawBytes.ToString(Inv)); f.Add("receipt=" + (guardOff ? "none" : "checked"));
+            Ledger(key, evt, f.ToArray());
+        }
+
+        // ticks/tickledger.txt (the capture-quality design's ledger, section 4.1): append only, one line an event, tab separated:
+        // <key> TAB <event> TAB <words and counts> TAB at=<UTC>. Reason words come from a fixed list, never free text, never a price
+        // or a path: held <packed|old|refused> <no-archive|archive-unusable|archive-unreachable|no-copy|copy-differs|changed|unreadable>
+        // rawBytes=<n>; raw-deleted rawBytes=<n> receipt=<checked|none>; pruned <old|refused> rawBytes=<n> receipt=<checked|none>;
+        // held-gone (the files left the folder by another hand); alert <held-over-cap|disk-low> heldMB=<n> freeMB=<n>; alert-over.
+        // Never deleted or cut by ChartBridge; at LedgerMaxBytes it stops growing and /diag says so.
+        public const string LedgerName = "tickledger.txt";
+        public static long LedgerMaxBytes = 16L * 1048576;
+        private static readonly object LedgerSync = new object();
+        private static volatile bool ledgerFull;
+        private static long ledgerErrors;
+        private static void Ledger(string key, string evt, params string[] fields)
+        {
+            try
+            {
+                lock (LedgerSync)
+                {
+                    Directory.CreateDirectory(Folder);
+                    string path = Path.Combine(Folder, LedgerName);
+                    FileInfo fi = new FileInfo(path);
+                    if (fi.Exists && fi.Length >= LedgerMaxBytes) { ledgerFull = true; return; }
+                    ledgerFull = false;
+                    string at = DateTime.SpecifyKind(ChartBridgeBars.UtcNow(), DateTimeKind.Utc).ToString("yyyy-MM-ddTHH:mm:ssZ", Inv);
+                    List<string> parts = new List<string> { key, evt };
+                    parts.AddRange(fields);
+                    parts.Add("at=" + at);
+                    File.AppendAllText(path, string.Join("\t", parts.Select(x => (x ?? "").Replace('\t', ' ').Replace('\n', ' ').Replace('\r', ' ')).ToArray()) + "\n");
+                }
+            }
+            catch (Exception) { Interlocked.Increment(ref ledgerErrors); }
+        }
+
+        // The key of a file base ("2026-10-06_ES_12-26" is "2026-10-06 ES 12-26").
+        private static string KeyOfBase(string b) { return b != null && b.Length > 11 ? b.Substring(0, 10) + " " + b.Substring(11).Replace('_', ' ') : b; }
+        private static long SizeOf(string path) { try { FileInfo f = new FileInfo(path); return f.Exists ? f.Length : 0; } catch (Exception) { return 0; } }
+        private static string BaseOfName(string name) { return RootOfFile(name) == null ? null : name.Substring(0, name.IndexOf('.') < 0 ? name.Length : name.IndexOf('.')); }
+
+        // After each count of the folder: the held bases whose files are gone are forgotten, and the alerts (held over the cap, the
+        // drive low) said when they change. Nothing is ever deleted here.
+        private static void GuardAfterCount(HashSet<string> seen, bool listed)
+        {
+            if (listed)
+            {
+                List<KeyValuePair<string, HeldDay>> gone;
+                lock (HeldSync) { gone = HeldBases.Where(kv => !seen.Contains(kv.Key)).ToList(); foreach (var kv in gone) HeldBases.Remove(kv.Key); }
+                foreach (var kv in gone)
+                {
+                    Ledger(kv.Value.Key, "held-gone");
+                    ChartBridgeServer.Log("the tick file for " + kv.Value.Key + ": its held files are no longer in the ticks folder (ChartBridge did not delete them)");
+                }
+            }
+            if (guardOff) { guardAlert = null; return; }
+            long held = Interlocked.Read(ref heldBytes), free = FreeBytesOf(Folder);
+            string a = null, word = null;
+            if (held > HeldMaxBytes) { word = "held-over-cap"; a = "the files held for want of an archive copy are " + (held / 1048576) + " MB, over rawHeldMaxMB (" + (HeldMaxBytes / 1048576) + " MB): nothing is deleted; the archive needs a look (/diag tickFile.rawGuard)"; }
+            else if (free >= 0 && free < MinFreeBytes) { word = "disk-low"; a = "the ticks folder's drive has " + (free / 1048576) + " MB free, under rawMinFreeMB (" + (MinFreeBytes / 1048576) + " MB)" + (held > 0 ? ", with " + (held / 1048576) + " MB of files held for want of an archive copy" : "") + ": nothing is deleted for it"; }
+            string was = guardAlert;
+            if (a == was) return;
+            guardAlert = a;
+            if (a != null)
+            {
+                Ledger("folder", "alert", word, "heldMB=" + (held / 1048576), "freeMB=" + (free < 0 ? "unknown" : (free / 1048576).ToString(Inv)));
+                ChartBridgeServer.Log("ERROR: the tick file: " + a);
+            }
+            else if (was != null)
+            {
+                Ledger("folder", "alert-over");
+                ChartBridgeServer.Log("the tick file: the raw guard's alert is over");
+            }
+        }
+
+        private static string GuardDiagJson()
+        {
+            StringBuilder b = new StringBuilder();
+            long held = Interlocked.Read(ref heldBytes), free = FreeBytesOf(Folder);
+            string archive = guardOff ? "not asked (rawGuard = off)" : archiveSet == null ? "not set" : ArchiveProblem(archiveSet) != null ? "not usable: " + ArchiveProblem(archiveSet) : archiveSeen;
+            string note = guardOff ? "rawGuard = off: the raw, state and day files are deleted without an archive receipt (0.9.2's behaviour)"
+                        : archiveSet == null ? "rawArchive is not set: no raw, state or day file is deleted until it names the archive folder"
+                        : null;
+            List<KeyValuePair<string, HeldDay>> list; lock (HeldSync) list = HeldBases.OrderBy(kv => kv.Key, StringComparer.Ordinal).ToList();
+            b.Append("{\"on\":").Append(guardOff ? "false" : "true")
+             .Append(",\"archive\":").Append(CbJson.Str(archive))
+             .Append(",\"held\":").Append(list.Count)
+             .Append(",\"heldMB\":").Append(CbJson.Num(Math.Round(held / 1048576.0, 1))).Append(",\"heldMaxMB\":").Append(HeldMaxBytes / 1048576)
+             .Append(",\"freeMB\":").Append(free < 0 ? "null" : (free / 1048576).ToString(Inv)).Append(",\"minFreeMB\":").Append(MinFreeBytes / 1048576)
+             .Append(",\"checks\":").Append(Interlocked.Read(ref guardChecks)).Append(",\"hashed\":").Append(Interlocked.Read(ref guardHashed))
+             .Append(",\"released\":").Append(Interlocked.Read(ref guardReleased)).Append(",\"withoutReceipt\":").Append(Interlocked.Read(ref guardNoReceipt))
+             .Append(",\"ledgerFull\":").Append(ledgerFull ? "true" : "false").Append(",\"ledgerErrors\":").Append(Interlocked.Read(ref ledgerErrors))
+             .Append(",\"alert\":").Append(guardAlert == null ? "null" : CbJson.Str(guardAlert))
+             .Append(",\"note\":").Append(note == null ? "null" : CbJson.Str(note))
+             .Append(",\"heldFiles\":{")
+             .Append(string.Join(",", list.Select(kv => CbJson.Str(kv.Value.Key) + ":{\"kind\":" + CbJson.Str(kv.Value.Kind) + ",\"due\":" + CbJson.Str(kv.Value.Due) +
+                 ",\"why\":" + CbJson.Str(kv.Value.Why) + ",\"word\":" + CbJson.Str(kv.Value.Word) + ",\"since\":" + CbJson.Str(kv.Value.Since) + "}").ToArray()))
+             .Append("}}");
+            return b.ToString();
+        }
+        private static void ResetGuardRun()
+        {
+            lock (HeldSync) { HeldBases.Clear(); Verdicts.Clear(); }
+            Interlocked.Exchange(ref heldBytes, 0); Interlocked.Exchange(ref guardChecks, 0); Interlocked.Exchange(ref guardHashed, 0);
+            Interlocked.Exchange(ref guardReleased, 0); Interlocked.Exchange(ref guardNoReceipt, 0); Interlocked.Exchange(ref ledgerErrors, 0);
+            guardAlert = null; archiveSeen = "not checked yet"; ledgerFull = false;
         }
 
         // ---------------------------------------------------------- the threads
@@ -1723,6 +2154,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 long ignored; while (DropTimes.TryDequeue(out ignored)) { }
                 runStartUtc = ChartBridgeBars.UtcNow();
                 error = ""; lastDay = ""; deskHasNone = false; retryAt = DateTime.MinValue;
+                ResetGuardRun();   // 0.9.3: the raw guard's holds and counts are this run's (a held file is held again at the first look)
                 lock (Sync) { PrunedSaid.Clear(); WrittenByRoot.Clear(); Keys.Clear(); Recheck.Clear(); AsideFailed.Clear(); LastSent.Clear(); RetryAtDay.Clear(); TriesDay.Clear(); SessionDrops.Clear(); DayAgainAt.Clear(); DayAgainTries.Clear(); AskedDay.Clear(); RawGoneSaid.Clear(); ScanDeleteSaid.Clear(); packAgainAt = DateTime.MinValue; }
                 if (!On) { dayState = "off"; return; }
                 dayState = "starting";
@@ -1804,7 +2236,8 @@ namespace NinjaTrader.NinjaScript.AddOns
              .Append(",\"queueOther\":").Append(Volatile.Read(ref queuedOther)).Append(",\"queueOtherMax\":").Append(OtherQueueMax)
              .Append(",\"droppedQueueOther\":").Append(Interlocked.Read(ref droppedQueueOther)).Append(",\"droppedDiskOther\":").Append(Interlocked.Read(ref droppedDiskOther))
              .Append(",\"otherMB\":").Append(CbJson.Num(Math.Round(Interlocked.Read(ref otherBytes) / 1048576.0, 1))).Append(",\"otherMaxMB\":").Append(OtherBudget / 1048576)
-             .Append(",\"otherKeepDays\":").Append(OtherKeepDays).Append(",\"pruned\":").Append(Interlocked.Read(ref pruned));
+             .Append(",\"otherKeepDays\":").Append(OtherKeepDays).Append(",\"pruned\":").Append(Interlocked.Read(ref pruned))
+             .Append(",\"rawGuard\":").Append(GuardDiagJson());   // 0.9.3: the raw guard (counts and words; never the archive's path)
             List<KeyFiles> keys; lock (Sync) keys = Keys.Values.OrderBy(k => k.Key, StringComparer.Ordinal).ToList();
             // 0.8.0: the counts per root: every root of tickFileRoots, and any other root a file or a day of this folder is of (one
             // left from before the list changed). written: trades written this run; files: raw files known; bytes: their size;
@@ -1853,7 +2286,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 return CbJson.Str(d.Key) + ":{\"lastPart\":" + (File.Exists(LastPartFile(d.Key)) ? "true" : "false") + ",\"asked\":" + (asked.Length > 0 ? CbJson.Str(asked) : "null") + "}";
             }).ToArray()));
             b.Append("},\"rawOld\":[").Append(string.Join(",", old.Select(x => CbJson.Str(x)).ToArray())).Append(']')
-             .Append(",\"rawOldNote\":").Append(old.Count > 0 ? CbJson.Str(old.Count + " raw file(s) older than " + RawOldDays + " days: a raw file is deleted only after its day is packed and stored at The Desk") : "null")
+             .Append(",\"rawOldNote\":").Append(old.Count > 0 ? CbJson.Str(old.Count + " raw file(s) older than " + RawOldDays + " days: a raw file is deleted only after its day is packed and stored at The Desk" + (guardOff ? "" : " and the archive holds a checked copy (rawGuard)")) : "null")
              .Append(",\"dayState\":").Append(CbJson.Str(dayState ?? ""))
              .Append(",\"lastDay\":").Append(CbJson.Str(lastDay ?? ""))
              .Append(",\"deskHasNoTicks\":").Append(deskHasNone ? "true" : "false")
