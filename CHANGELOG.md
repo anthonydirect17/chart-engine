@@ -1,5 +1,19 @@
 # Changelog
 
+## ChartBridge 0.9.4 (2026-12-22): an agent's own flatten leaves other orders alone, built, not installed
+
+Legion amendment 002: "Agents cannot manage, modify, cancel or otherwise interfere with discretionary positions or orders."
+Anthony, 2026-12-22: yes. Built on 0.9.3. Order path, so an independent review and Anthony's OK come before any merge or install.
+
+- **An agent's `flatten` message** cancels only the agent's own orders before it closes, as Kill all, the day stops and the time
+  stop already do. An order placed by hand, the bot's or the copier's stays, and can still fill. Before, every order on that
+  account and contract was cancelled.
+- **Unchanged:** the flat time (and a position held outside the hours or from an earlier session) still cancels every order
+  there first. The close still takes the agent's whole ledger on that contract, a contract added by hand included (F7, Anthony
+  2026-11-11: "When the bot is trading the account, its the bots account for that day. I would never touch it.").
+- Only `ChartBridgeAgents.cs` changes (one call and its comment), and `ChartBridge.cs`'s version line. The page is unchanged:
+  `live/COMPAT.json` `minChartBridge` stays 0.6.2.
+
 ## ChartBridge 0.9.3 (2026-12-21): the raw guard, built, not installed
 
 Infrastructure Directive 005, T1.7: "Design protection against raw deletion before verified archival, including refusal and

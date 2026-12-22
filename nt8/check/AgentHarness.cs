@@ -8611,6 +8611,32 @@ public static partial class AgentHarness
             lock (prop1.Orders) prop1.Orders.Remove(hand);
             Settle(prop1);
         });
+        Part("the agent's own flatten cancels only its own orders (0.9.4, Legion amendment 002)", () =>
+        {
+            PropStart("PROP-1", true);
+            Mode("manrae", "auto");
+            Order e = PlacedOn(prop1, Good(NewId()));
+            Fill(e, 1, 24999);
+            Advance(500);
+            Order hand = prop1.CreateOrder(mnq, OrderAction.Sell, OrderType.Limit, OrderEntry.Manual, TimeInForce.Day, 1, 25050, 0, "", "Exit", NinjaTrader.Core.Globals.MaxDate, null);
+            hand.OrderState = OrderState.Working; lock (prop1.Orders) prop1.Orders.Add(hand);
+            int calls = prop1.Calls.Count;
+            A("{\"type\":\"flatten\"}");
+            Advance(500);
+            foreach (Order o in Legs(prop1, e)) if (IsLive(o)) { o.OrderState = OrderState.Cancelled; Update(o); }
+            Advance(4000);
+            List<string> since = prop1.Calls.Skip(calls).ToList();
+            Check(e != null && since.Any(c => c.StartsWith("cancel") && c.Contains(" stop ")) && !since.Any(c => c.Contains("Exit")) && hand.OrderState == OrderState.Working,
+                  "own flatten: its own legs cancelled, the hand order left alone: " + string.Join(" | ", since));
+            List<string> closes = since.Where(c => c.Contains(" ag:manrae flat ")).ToList();
+            Check(closes.Count == 1 && closes[0].Contains(" ag:manrae flat Sell Market 1 "), "own flatten: its 1 contract is closed at market, once, with the hand order still resting: " + string.Join(" | ", since));
+            { Order cl = FlatOn(prop1); if (cl != null) Fill(cl, 1, 25001); }       // the stand-in broker fills nothing by itself
+            Advance(2000);
+            Check(PosOf(prop1, mnq) == 0 && prop1.Calls.Skip(calls).Count(c => c.Contains(" ag:manrae flat ")) == 1 && hand.OrderState == OrderState.Working,
+                  "own flatten: then it is flat, one close only, the hand order still works: position " + PosOf(prop1, mnq));
+            lock (prop1.Orders) prop1.Orders.Remove(hand);
+            Settle(prop1);
+        });
         Part("day stop: an account already at its mark takes no new entry (several traders share one account's day)", () =>
         {
             PropStart("PROP-1", true);

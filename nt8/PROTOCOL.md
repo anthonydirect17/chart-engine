@@ -3594,7 +3594,7 @@ not even the window. A change is saved, logged and sent to the agent in a new `w
 | `skip` | `id`, `setup` (optional), `reason` | a decision not to trade; logged and shown |
 | `withdraw` | `id`, `reason` | expires an open proposal, cancels an unfilled entry |
 | `note` | `kind` (`look`, `thinking`, `lesson`, `notebook`, `status`), `text` (1 to 1,000) | display only, never the order path; the last 200 per agent are kept for pages that sign in later |
-| `flatten` | `account` (optional, 0.6.0: one seat; without it, every seat) | auto only, not while killed: cancel the agent's orders on its account and root, then market out |
+| `flatten` | `account` (optional, 0.6.0: one seat; without it, every seat) | auto only, not while killed: cancel the agent's orders on its account and root, then market out. From 0.9.4 its own orders only: an order placed by hand, the bot's or the copier's stays and can still fill (before, every order there was cancelled) |
 
 | ChartBridge to the agent | fields | when |
 |---|---|---|
@@ -3869,7 +3869,8 @@ Where the contract left a detail open, the safest simple choice was taken and is
   under the order lock, with both position readings agreeing and every fill through, what it holds is closed at market as
   `CB#<tag> ag:<id> flat` (readings apart 3 s: the smaller, never more than either shows; a close that ends unfilled is sent
   again 3 s later). On a pair the agent does not own only its own orders are cancelled and no position is ever closed. The
-  `info` and the `error` go to every signed-in page (v2 pages too). The agent's own `flatten` (auto) is the same job.
+  `info` and the `error` go to every signed-in page (v2 pages too). The agent's own `flatten` (auto) is the same job,
+  but from 0.9.4 with its own orders only, as Kill all; the flat time still cancels every order on the contract.
 - **The owner, as built** (lead's default): an agent owns (account, root) while its entry may fill there, while its trade is
   open there (followed from the executions, as the bot's), while its own stop or target works there with a position by either
   reading (also after a restart, by name), and from its first entry until the pair is flat by both readings with nothing of the

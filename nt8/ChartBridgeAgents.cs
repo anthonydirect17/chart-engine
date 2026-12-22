@@ -4871,7 +4871,8 @@ namespace NinjaTrader.NinjaScript.AddOns
         }
 
         // flatten from the agent: auto only, not while killed: cancel its orders on its account and roots, then market out. 0.6.0:
-        // every seat at once (one message for the whole group), or account: that seat only.
+        // every seat at once (one message for the whole group), or account: that seat only. 0.9.4 (Legion amendment 002): its own
+        // orders only, as Kill all: an order placed by hand, the bot's or the copier's stays.
         private void OnAgentFlatten(Dictionary<string, Val> d)
         {
             string m, seat = S(d, "account");
@@ -4879,7 +4880,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             lock (Sync) { m = mode; k = killed; }
             string why = m != "auto" && !LaneMayClose() ? "flatten is for auto mode only" : k ? "the kill switch is on" : null;   // 0.9.1: a lane that disarmed itself in a trade may still close it (LaneMayClose)
             if (why == null && d.ContainsKey("account") && (seat == null || !HasSeat(seat))) why = "account must be one of agent " + Id + "'s seats (" + string.Join(", ", AllSeats().Select(x => x.Name)) + ")";
-            if (why == null && StartFlatten("flatten from agent " + Id, false, seat) == 0) why = "agent " + Id + " has nothing to flatten" + (seat != null ? " on " + seat : "");
+            if (why == null && StartFlatten("flatten from agent " + Id, false, seat, false, true) == 0) why = "agent " + Id + " has nothing to flatten" + (seat != null ? " on " + seat : "");
             if (why != null) { ToAgent(Reject(null, why)); return; }
             AgentLog("flatten from the agent (auto) on " + (seat ?? AccountWords()));
         }
