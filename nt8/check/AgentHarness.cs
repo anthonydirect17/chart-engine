@@ -8637,6 +8637,73 @@ public static partial class AgentHarness
             lock (prop1.Orders) prop1.Orders.Remove(hand);
             Settle(prop1);
         });
+        foreach (string by in new[] { "own flatten", "kill all" })
+        Part("0.9.4 review, 1: a market close by hand on its way when the flatten steps: " + by, () =>
+        {
+            PropStart("PROP-1", true);
+            Mode("manrae", "auto");
+            Order e = PlacedOn(prop1, Good(NewId()));
+            Fill(e, 1, 24999);
+            Advance(500);
+            Order hand = prop1.CreateOrder(mnq, OrderAction.Sell, OrderType.Market, OrderEntry.Manual, TimeInForce.Day, 1, 0, 0, "", "Close", NinjaTrader.Core.Globals.MaxDate, null);
+            hand.OrderState = OrderState.Submitted; lock (prop1.Orders) prop1.Orders.Add(hand);
+            Hold = (k, o) => k == "cancel" && o == hand;   // too late to cancel: a new market order
+            int calls = prop1.Calls.Count;
+            if (by == "own flatten") A("{\"type\":\"flatten\"}"); else P("{\"type\":\"agentKillAllProp\",\"cid\":\"kh\"}");
+            Advance(500);
+            foreach (Order o in Legs(prop1, e)) if (IsLive(o)) { o.OrderState = OrderState.Cancelled; Update(o); }
+            Advance(500); Advance(500); Advance(500);
+            Check(FlatOn(prop1) == null && !prop1.Calls.Skip(calls).Any(c => c.Contains("Close")), by + ": no close beside the hand's market close, which is not cancelled: " + string.Join(" | ", prop1.Calls.Skip(calls)));
+            Fill(hand, 1, 25000);
+            Advance(6000);
+            Check(PosOf(prop1, mnq) == 0 && FlatOn(prop1) == null, by + ": the hand's close fills: flat, nothing more sent, never short: position " + PosOf(prop1, mnq));
+            Hold = null; Settle(prop1);
+            P("{\"type\":\"agentKill\",\"cid\":\"k\",\"agent\":\"manrae\",\"on\":false}");
+        });
+        Part("0.9.4 review, 1: a market close by hand that hangs holds the agent's close back 3 s, no longer", () =>
+        {
+            PropStart("PROP-1", true);
+            Mode("manrae", "auto");
+            Order e = PlacedOn(prop1, Good(NewId()));
+            Fill(e, 1, 24999);
+            Advance(500);
+            Order hand = prop1.CreateOrder(mnq, OrderAction.Sell, OrderType.Market, OrderEntry.Manual, TimeInForce.Day, 1, 0, 0, "", "Close", NinjaTrader.Core.Globals.MaxDate, null);
+            hand.OrderState = OrderState.Submitted; lock (prop1.Orders) prop1.Orders.Add(hand);
+            A("{\"type\":\"flatten\"}");
+            Advance(500);
+            foreach (Order o in Legs(prop1, e)) if (IsLive(o)) { o.OrderState = OrderState.Cancelled; Update(o); }
+            Advance(1000); Advance(1000);
+            Check(FlatOn(prop1) == null, "own flatten: the close waits while the hand's market close is on its way");
+            for (int i = 0; i < 6; i++) { Last2(); Advance(500); }
+            Order cl = FlatOn(prop1);
+            Check(cl != null && cl.Quantity == 1, "own flatten: past 3 s the agent's close goes: a hanging order never keeps the position open");
+            if (cl != null) Fill(cl, 1, 25000);
+            Settle(prop1);
+        });
+        Part("0.9.4 review, 2: the flat time and the agent's own flatten at the same minute, a hand stop resting", () =>
+        {
+            foreach (bool own in new[] { true, false })
+            {
+                PropStart("PROP-1", true);
+                Mode("manrae", "auto");
+                Order e = PlacedOn(prop1, Good(NewId()));
+                Fill(e, 1, 24999);
+                Advance(500);
+                Order hand = prop1.CreateOrder(mnq, OrderAction.Sell, OrderType.StopMarket, OrderEntry.Manual, TimeInForce.Day, 1, 0, 24990, "", "Stop hand", NinjaTrader.Core.Globals.MaxDate, null);
+                hand.OrderState = OrderState.Working; lock (prop1.Orders) prop1.Orders.Add(hand);
+                int s0 = N(page);
+                et = new DateTime(2026, 10, 9, 15, 55, 0);
+                if (own) A("{\"type\":\"flatten\"}");   // else ChartBridge's own pass at its flat time comes first
+                Advance(500); Advance(500);
+                Order cl = FlatOn(prop1); if (cl != null) Fill(cl, 1, 25000);
+                Advance(5000);
+                if (own) Check(PosOf(prop1, mnq) == 0 && hand.OrderState == OrderState.Working && Any(page, s0, "Agent manrae flattens itself; orders that are not its own stay and can still fill: 1 on MNQ PROP-1"),
+                               "the agent flattened first: the hand stop stays, and the pages are told: " + hand.OrderState);
+                else Check(PosOf(prop1, mnq) == 0 && hand.OrderState == OrderState.Cancelled, "the flat time first: every order there is cancelled, the hand's too, as before: " + hand.OrderState);
+                Settle(prop1);
+                et = new DateTime(2026, 10, 9, 10, 0, 0);
+            }
+        });
         Part("day stop: an account already at its mark takes no new entry (several traders share one account's day)", () =>
         {
             PropStart("PROP-1", true);

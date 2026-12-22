@@ -1423,9 +1423,10 @@ namespace NinjaTrader.NinjaScript.AddOns
             public Instrument Inst;   // the contract (the served one, or another month the agent's own trade holds; review A5)
             public bool Owned;   // it owned the pair: close its position; else only its own orders are cancelled (checked again: review A1)
             // The review of 0.6.17 (F2; Anthony 2026-11-11: "yes, okay"): on a pair it owns, cancel only the agent's own orders, never
-            // another order that rests there (one placed by hand stays and can still fill). Kill all sets it; the flat time's
-            // flatten and the agent's own flatten are as they were (every order that may fill on its pair).
+            // another order that rests there (one placed by hand stays and can still fill). Kill all, the day stops, the time stop and
+            // since 0.9.4 the agent's own flatten set it; only the flat time's flatten cancels every order that may fill on its pair.
             public bool OwnOnly;
+            public double HandSinceMs = -1;   // 0.9.4: since when its close waits for another's market close on its way (HandClosing)
             public bool WasMissing;   // the account left NinjaTrader's list since the job started (checked again when it is back)
             public int StartQty, LegQty;   // the position when the job started, and the agent's stop legs' contracts then (the cap without a ledger)
             public int ClosedQty;          // contracts its closes filled (taken off LegQty's cap; review A C2)
@@ -2194,6 +2195,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                             if (now - j.ApartSinceMs >= ChartBridgeAgents.FlatRetryMs && Math.Sign(p1) == Math.Sign(p2) && p1 != 0)
                             { qty = Math.Min(Math.Abs(p1), Math.Abs(p2)); dir = Math.Sign(p1); }
                         }
+                        if (qty > 0 && HandClosing(a, inst, dir, j, now)) qty = 0;   // 0.9.4: looked at again on the next pass
                         if (qty > 0 && now - j.LastCloseMs >= ChartBridgeAgents.FlatRetryMs)
                         {
                             // review A1: asked again before every close, and never more than the agent's own trade holds
@@ -2263,6 +2265,33 @@ namespace NinjaTrader.NinjaScript.AddOns
                 return x;
             }
 
+            // 0.9.4 (the review of 0.9.4, finding 1): an own orders only job leaves another's order alone, so a market close by hand that is
+            // already on its way and the agent's close could both fill and turn the account to the other side. While such an order (a
+            // market order, on the closing side, not the agent's) may still fill, the close waits for it, FlatRetryMs at most: past
+            // that it goes, so an order that hangs never keeps the position open.
+            private bool HandClosing(Account a, Instrument inst, int dir, FlatJob j, double now)
+            {
+                if (!j.OwnOnly || !ChartBridgeOrders.AgentMayFill(a, inst).Any(o => o != j.Close && !IsMine(o) && o.OrderType == OrderType.Market &&
+                    (o.OrderAction == OrderAction.Sell || o.OrderAction == OrderAction.SellShort) == (dir > 0))) { j.HandSinceMs = -1; return false; }
+                if (j.HandSinceMs < 0) { j.HandSinceMs = now; AgentLog("flatten on " + j.Root + " " + a.Name + ": a market order that is not the agent's is already closing there: the agent's own close waits for it, 3 s at most"); }
+                return now - j.HandSinceMs < ChartBridgeAgents.FlatRetryMs;
+            }
+
+            // 0.9.4: the orders resting where the agent holds a position that are not its own, in words (null: none): its own flatten leaves them.
+            public string OthersStay()
+            {
+                Account a = FindAccount(Account);
+                if (a == null) return null;
+                List<string> say = new List<string>();
+                foreach (string root in FlatRoots())
+                    foreach (Instrument inst in FlatContracts(root))
+                    {
+                        int n = OwnsContract(root, inst, a) ? ChartBridgeOrders.AgentMayFill(a, inst).Count(o => !IsMine(o)) : 0;
+                        if (n > 0) say.Add(n + " on " + root + " " + a.Name);
+                    }
+                return say.Count == 0 ? null : string.Join(", ", say);
+            }
+
             // The flatten's one market order: closes what the position holds, never more (an exit: no entry gate, a Connected account).
             // Under the order lock, the position and the orders that may fill are read again first: nothing new may slip in between.
             private Order SendClose(Account a, Instrument inst, int dir, int qty, string root, FlatJob j)
@@ -2277,7 +2306,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     // resting there blocked the close, so the agent's stop was cancelled and its position never closed.) The size
                     // guard stays: never more than the position holds now, and never against its side.
                     bool other = ChartBridgeOrders.AgentMayFill(a, inst).Any(o => o != j.Close && (!j.OwnOnly || IsMine(o)));
-                    if (other || Math.Sign(p1) != dir || Math.Sign(p2) != dir || qty > Math.Min(Math.Abs(p1), Math.Abs(p2))) return null;   // changed meanwhile: the next pass looks again
+                    if (other || HandClosing(a, inst, dir, j, Now()) || Math.Sign(p1) != dir || Math.Sign(p2) != dir || qty > Math.Min(Math.Abs(p1), Math.Abs(p2))) return null;   // changed meanwhile: the next pass looks again
                     x = a.CreateOrder(inst, dir > 0 ? OrderAction.Sell : OrderAction.Buy, OrderType.Market, OrderEntry.Manual, TimeInForce.Day, qty, 0, 0, "",
                         "CB#" + tag + " ag:" + Id + " flat", NinjaTrader.Core.Globals.MaxDate, null);
                     ChartBridgeAgents.NoteTag(tag, Id);
@@ -4880,9 +4909,13 @@ namespace NinjaTrader.NinjaScript.AddOns
             lock (Sync) { m = mode; k = killed; }
             string why = m != "auto" && !LaneMayClose() ? "flatten is for auto mode only" : k ? "the kill switch is on" : null;   // 0.9.1: a lane that disarmed itself in a trade may still close it (LaneMayClose)
             if (why == null && d.ContainsKey("account") && (seat == null || !HasSeat(seat))) why = "account must be one of agent " + Id + "'s seats (" + string.Join(", ", AllSeats().Select(x => x.Name)) + ")";
+            string stay = why != null ? null : string.Join(", ", AllSeats().Where(x => seat == null || x.Name == seat).Select(x => x.OthersStay()).Where(x => x != null));
             if (why == null && StartFlatten("flatten from agent " + Id, false, seat, false, true) == 0) why = "agent " + Id + " has nothing to flatten" + (seat != null ? " on " + seat : "");
             if (why != null) { ToAgent(Reject(null, why)); return; }
             AgentLog("flatten from the agent (auto) on " + (seat ?? AccountWords()));
+            if (string.IsNullOrEmpty(stay)) return;
+            string left = "Agent " + Id + " flattens itself; orders that are not its own stay and can still fill: " + stay;
+            Log(left); AgentLog(left); ChartBridgeServer.SendToTraders(StatusJson("info", left));
         }
 
         // ---------------------------------------------------------- 0.8.0 (Bot-Lab reset build item 11): the runner's expected position

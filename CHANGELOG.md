@@ -7,11 +7,17 @@ Anthony, 2026-12-22: yes. Built on 0.9.3. Order path, so an independent review a
 
 - **An agent's `flatten` message** cancels only the agent's own orders before it closes, as Kill all, the day stops and the time
   stop already do. An order placed by hand, the bot's or the copier's stays, and can still fill. Before, every order on that
-  account and contract was cancelled.
+  account and contract was cancelled. The pages get one line naming what stays.
+- **Never closed twice** (the independent review): when a market close by hand is already on its way, the agent's close waits for it,
+  3 s at most. This also covers Kill all, Stop all, the day stops, the time stop and a lane's flatten, which had the same race.
 - **Unchanged:** the flat time (and a position held outside the hours or from an earlier session) still cancels every order
-  there first. The close still takes the agent's whole ledger on that contract, a contract added by hand included (F7, Anthony
+  there first, when ChartBridge's own pass starts it. An agent that flattened itself just before owns nothing there any more, so an order
+  by hand then stays. The close still takes the agent's whole ledger on that contract, a contract added by hand included (F7, Anthony
   2026-11-11: "When the bot is trading the account, its the bots account for that day. I would never touch it.").
-- Only `ChartBridgeAgents.cs` changes (one call and its comment), and `ChartBridge.cs`'s version line. The page is unchanged:
+- **What follows from it:** while an order by hand rests there, the agent's next entry is refused by the owner lock, as for any
+  other order there. In a No hedging group an exit left by hand is still cancelled once the account is flat, so it cannot open a
+  position (`ChartBridgeGroups.cs`, Anthony 2026-10-15); outside such a group nothing cancels it.
+- Only `ChartBridgeAgents.cs` changes, and `ChartBridge.cs`'s version line. The page is unchanged:
   `live/COMPAT.json` `minChartBridge` stays 0.6.2.
 
 ## ChartBridge 0.9.3 (2026-12-21): the raw guard, built, not installed

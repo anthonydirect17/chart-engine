@@ -795,7 +795,7 @@ test('0.9.3: the raw guard: only ChartBridgeTicks.cs changes (and ChartBridge.cs
   assert.match(read('check/BarsHarness.cs'), /TicksRawGuard\(dir\);/);
 });
 
-test('0.9.4: an agent\'s own flatten, its own orders only: one call and its comment in ChartBridgeAgents.cs, and ChartBridge.cs\'s version line; every other add-on file is the 0.9.3 file byte for byte', () => {
+test('0.9.4: an agent\'s own flatten, its own orders only: ChartBridgeAgents.cs, and ChartBridge.cs\'s version line; every other add-on file is the 0.9.3 file byte for byte', () => {
   if (!/public const string Version = "0\.9\.4";/.test(read('ChartBridge.cs'))) return;   // a later release may change them
   const sha = t => crypto.createHash('sha256').update(t).digest('hex');
   const want = {
@@ -820,11 +820,9 @@ test('0.9.4: an agent\'s own flatten, its own orders only: one call and its comm
   const addons = JSON.parse(read('install-files.json')).addons.map(f => f.replace(/^nt8\//, ''));
   assert.deepStrictEqual(addons.filter(f => !want[f]).sort(), ['ChartBridge.cs', 'ChartBridgeAgents.cs'], 'every add-on file is checked or named as changed');
   for (const [f, h] of Object.entries(want)) assert.strictEqual(sha(read(f).replace(/\r/g, '')), h, f + ' is the 0.9.3 file');
-  const back = (t, now, was) => { assert.strictEqual(t.split(now).length, 2, 'once: ' + now.slice(0, 60)); return t.replace(now, () => was); };
-  let a = read('ChartBridgeAgents.cs').replace(/\r/g, '');
-  a = back(a, 'StartFlatten("flatten from agent " + Id, false, seat, false, true)', 'StartFlatten("flatten from agent " + Id, false, seat)');
-  a = back(a, ' 0.9.4 (Legion amendment 002): its own\n        // orders only, as Kill all: an order placed by hand, the bot\'s or the copier\'s stays.\n', '\n');
-  assert.strictEqual(sha(a), 'abb32590f761f495e7109057a286d5662c3152d45595451dd3ad5d65addfcca1', 'ChartBridgeAgents.cs is the 0.9.3 file but that call');
+  const a = read('ChartBridgeAgents.cs').replace(/\r/g, '');
+  assert.match(a, /StartFlatten\("flatten from agent " \+ Id, false, seat, false, true\)/, 'the agent\'s own flatten: its own orders only');
+  assert.strictEqual(a.split('HandClosing(a, inst, dir, j, ').length, 3, 'the wait is asked before the close and again under the order lock');
   assert.match(a, /if \(flatHours\) StartFlatten\(AtFlatTime\(r, etNow\)[^\n]*, true, null, AtFlatTime\(r, etNow\)\);/, 'the flat time is unchanged');
   const cb = read('ChartBridge.cs').replace(/\r/g, '');
   const vNow = /public const string Version = "0\.9\.4";   \/\/ 0\.9\.4 \(Legion amendment 002[^\n]*?the flat time is unchanged\. 0\.9\.3 \(/.exec(cb);

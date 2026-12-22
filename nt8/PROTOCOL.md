@@ -3870,7 +3870,9 @@ Where the contract left a detail open, the safest simple choice was taken and is
   `CB#<tag> ag:<id> flat` (readings apart 3 s: the smaller, never more than either shows; a close that ends unfilled is sent
   again 3 s later). On a pair the agent does not own only its own orders are cancelled and no position is ever closed. The
   `info` and the `error` go to every signed-in page (v2 pages too). The agent's own `flatten` (auto) is the same job,
-  but from 0.9.4 with its own orders only, as Kill all; the flat time still cancels every order on the contract.
+  but from 0.9.4 with its own orders only, as Kill all; the pages get one `info` line when an order that is not its own stays.
+  The flat time still cancels every order on the contract, when its own pass starts the flatten: an agent that flattened itself
+  first owns nothing there any more, so what rests there by hand stays.
 - **The owner, as built** (lead's default): an agent owns (account, root) while its entry may fill there, while its trade is
   open there (followed from the executions, as the bot's), while its own stop or target works there with a position by either
   reading (also after a restart, by name), and from its first entry until the pair is flat by both readings with nothing of the
@@ -4185,8 +4187,10 @@ trade), under its placement gate and in this order:
    fill** (the review's F2; Anthony 2026-11-11: "yes, okay"), and it does **not hold back the agent's own close** (the review
    of 90, S1: before the fix such an order left the agent's position open with its stop cancelled). If that order fills
    first and makes the account flat, no close is sent; if it fills after the close, that position is the hand's own and
-   ChartBridge sends nothing for it. The flat time's flatten and the agent's own `flatten` are unchanged: on a pair the
-   agent owns they cancel every order that may fill there. It runs whatever the mode and with the kill switch on, and is
+   ChartBridge sends nothing for it. From 0.9.4 the agent's own `flatten` works the same way, and in every such flatten a
+   market order on the closing side that is not the agent's and may still fill holds the agent's close back, 3 s at most (else both
+   could fill and turn the account to the other side). Only the flat time's flatten cancels every order that may fill on a pair
+   the agent owns. It runs whatever the mode and with the kill switch on, and is
    loud until flat ("NOT FLAT?", every 10 s). A flatten that cannot be started is said loudly ("its flatten could NOT be
    started (...): act in NinjaTrader now"); the agent is killed and in Shadow all the same.
 
